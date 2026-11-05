@@ -4,6 +4,7 @@ import {
   historyKeymap,
   indentLess,
   indentMore,
+  redo,
   selectLine,
   toggleComment,
 } from "@codemirror/commands";
@@ -70,6 +71,17 @@ export function vscodeKeymap(): readonly KeyBinding[] {
     { key: "Mod-Shift-l", run: selectSelectionMatches, preventDefault: true },
     { key: "Mod-Alt-ArrowUp", run: addCursorAbove, preventDefault: true },
     { key: "Mod-Alt-ArrowDown", run: addCursorBelow, preventDefault: true },
+
+    // 重做：historyKeymap 在 Windows 上只绑了 Ctrl+Y，Ctrl+Shift+Z 会退回成 Ctrl+Z 变成撤销；VS Code 两个都是重做。
+    // 不用 "Mod-Shift-z" 绑定：开着大写锁定时 Shift+Z 给的是小写 z，会先匹配到 Ctrl+Z 的撤销
+    {
+      any: (view, event) => {
+        if (!(event.ctrlKey || event.metaKey) || !event.shiftKey || event.altKey || event.key.toLowerCase() !== "z") return false;
+        event.preventDefault();
+        redo(view);
+        return true;
+      },
+    },
 
     // 行操作（移动行、删除行等在 defaultKeymap 里：Alt+↑↓、Ctrl+Shift+K）
     { key: "Mod-l", run: selectLine, preventDefault: true },
