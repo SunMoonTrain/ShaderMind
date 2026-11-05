@@ -20,6 +20,38 @@ export interface EditorSettings {
   autocomplete: boolean;
   /** 停止输入后多久重新编译（毫秒） */
   compileDelay: number;
+
+  // ---- AI 助手（API 密钥不在这里，存在 Windows 凭据管理器里）
+  /** 总开关：关闭时不显示助手面板、不发任何网络请求，其余行为和没有这个功能时一样 */
+  aiEnabled: boolean;
+  /** 主模型：修改、修复、自检都用它 */
+  aiModel: string;
+  /** 单次回复的 max_tokens */
+  aiMaxTokens: number;
+  /** 上下文里保留最近几轮对话（只存「用户说了什么 + 一句话说明」，不存旧代码） */
+  aiHistoryTurns: number;
+  /** 修改块对不上时，回传原因让模型重给的次数 */
+  aiPatchRetries: number;
+  /** 改完编译不过时，把报错回传给模型自动修的最多次数；0 = 不自动修 */
+  aiFixAttempts: number;
+  /** 单次用户请求里调用模型的总次数上限（修改 + 重给 + 修复 + 自检加起来），防止循环烧额度 */
+  aiMaxCalls: number;
+  /** 提示词缓存：工具定义和系统提示词每次都一样，缓存后重复的部分便宜很多 */
+  aiPromptCache: boolean;
+  /** 截帧自检轮数：通过编译后按固定时间截一帧，本地预检 + 模型自检，不符合就再改一轮；0 = 关闭 */
+  aiSelfCheckRounds: number;
+  /** 截帧自检时把 iTime 固定在这个秒数，同一份代码每次截出的画面相同 */
+  aiCaptureTime: number;
+  /** 截帧时间点的画面判为单色时，再依次看这些时间点（秒，不花额度）：有一个不是单色就用那一帧继续，都是才算不通过 */
+  aiCaptureBackupTimes: number[];
+  /** 本地预检：截帧的颜色方差（R、G、B 里最大的那个）低于这个值就算单色（几乎全黑 / 全白 / 一种颜色） */
+  aiFlatThreshold: number;
+  /** 本地预检不通过时，把「画面几乎全黑」回传给模型重改的最多次数（不算自检轮数）；0 = 不打回，只提示 */
+  aiPrecheckRetries: number;
+  /** 发给模型的截图宽度（像素），高度按预览比例；画布比它窄时不放大 */
+  aiCaptureWidth: number;
+  /** 截图压成 JPEG 的质量（0..1） */
+  aiCaptureQuality: number;
 }
 
 export interface FontPreset {
@@ -58,9 +90,40 @@ export const DEFAULT_SETTINGS: EditorSettings = {
   valueSliders: true,
   autocomplete: true,
   compileDelay: 300,
+  aiEnabled: false,
+  aiModel: "claude-sonnet-5-5",
+  aiMaxTokens: 32000,
+  aiHistoryTurns: 6,
+  aiPatchRetries: 1,
+  aiFixAttempts: 3,
+  aiMaxCalls: 6,
+  aiPromptCache: true,
+  aiSelfCheckRounds: 1,
+  aiCaptureTime: 1.0,
+  // 避开整数秒和 0.5 秒的倍数（周期效果常在这些时刻回到起点），前后都有（一次性的效果可能很快结束，也可能很晚才出现）
+  aiCaptureBackupTimes: [0.37, 1.73, 3.19],
+  aiFlatThreshold: 0.001,
+  aiPrecheckRetries: 1,
+  aiCaptureWidth: 512,
+  aiCaptureQuality: 0.85,
 };
 
 export const FONT_SIZE_RANGE = { min: 9, max: 32 };
+export const AI_MAX_TOKENS_RANGE = { min: 1024, max: 64000 };
+export const AI_HISTORY_RANGE = { min: 0, max: 20 };
+export const AI_PATCH_RETRY_RANGE = { min: 0, max: 3 };
+export const AI_FIX_RANGE = { min: 0, max: 5 };
+export const AI_MAX_CALLS_RANGE = { min: 1, max: 12 };
+export const AI_SELF_CHECK_RANGE = { min: 0, max: 3 };
+export const AI_CAPTURE_TIME_RANGE = { min: 0, max: 600 };
+/** 备用时间点最多几个：每个都要多画一帧 */
+export const AI_BACKUP_TIMES_MAX = 8;
+export const AI_FLAT_THRESHOLD_RANGE = { min: 0, max: 0.05 };
+export const AI_PRECHECK_RETRY_RANGE = { min: 0, max: 3 };
+export const AI_CAPTURE_WIDTH_RANGE = { min: 128, max: 1568 };
+export const AI_CAPTURE_QUALITY_RANGE = { min: 0.5, max: 0.95 };
+/** AI 助手面板占编辑区高度的比例（拖动面板上沿调整，和分栏比例一样存在配置里） */
+export const AI_PANEL_RATIO = { min: 0.15, max: 0.7, default: 0.38 };
 
 /** 中文注释用的回退字体放在最后，保证等宽英文 + 清晰的中文。 */
 const FALLBACK_STACK = '"Cascadia Mono", Consolas, "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", monospace';
@@ -96,6 +159,21 @@ const clampNum = (v: unknown, min: number, max: number, fallback: number) =>
   typeof v === "number" && Number.isFinite(v) ? Math.min(Math.max(v, min), max) : fallback;
 const bool = (v: unknown, fallback: boolean) => (typeof v === "boolean" ? v : fallback);
 
+/** 备用时间点：丢掉不是数字、超出范围的，最多留 AI_BACKUP_TIMES_MAX 个 */
+const cleanTimes = (times: unknown[]) =>
+  times
+    .filter((t): t is number => typeof t === "number" && t >= AI_CAPTURE_TIME_RANGE.min && t <= AI_CAPTURE_TIME_RANGE.max)
+    .slice(0, AI_BACKUP_TIMES_MAX);
+
+/** 设置面板里手填的备用时间点：逗号或空格分隔的秒数，填错的丢掉 */
+export const parseTimes = (text: string) =>
+  cleanTimes(
+    text
+      .split(/[\s,，、]+/)
+      .filter(Boolean)
+      .map(Number),
+  );
+
 export function sanitizeSettings(value: unknown): EditorSettings {
   const d = DEFAULT_SETTINGS;
   if (!value || typeof value !== "object") return { ...d };
@@ -116,5 +194,21 @@ export function sanitizeSettings(value: unknown): EditorSettings {
     valueSliders: bool(r.valueSliders, d.valueSliders),
     autocomplete: bool(r.autocomplete, d.autocomplete),
     compileDelay: Math.round(clampNum(r.compileDelay, 50, 3000, d.compileDelay)),
+    aiEnabled: bool(r.aiEnabled, d.aiEnabled),
+    aiModel: typeof r.aiModel === "string" && r.aiModel.trim() ? r.aiModel.trim() : d.aiModel,
+    aiMaxTokens: Math.round(clampNum(r.aiMaxTokens, AI_MAX_TOKENS_RANGE.min, AI_MAX_TOKENS_RANGE.max, d.aiMaxTokens)),
+    aiHistoryTurns: Math.round(clampNum(r.aiHistoryTurns, AI_HISTORY_RANGE.min, AI_HISTORY_RANGE.max, d.aiHistoryTurns)),
+    aiPatchRetries: Math.round(clampNum(r.aiPatchRetries, AI_PATCH_RETRY_RANGE.min, AI_PATCH_RETRY_RANGE.max, d.aiPatchRetries)),
+    aiFixAttempts: Math.round(clampNum(r.aiFixAttempts, AI_FIX_RANGE.min, AI_FIX_RANGE.max, d.aiFixAttempts)),
+    aiMaxCalls: Math.round(clampNum(r.aiMaxCalls, AI_MAX_CALLS_RANGE.min, AI_MAX_CALLS_RANGE.max, d.aiMaxCalls)),
+    aiPromptCache: bool(r.aiPromptCache, d.aiPromptCache),
+    aiSelfCheckRounds: Math.round(clampNum(r.aiSelfCheckRounds, AI_SELF_CHECK_RANGE.min, AI_SELF_CHECK_RANGE.max, d.aiSelfCheckRounds)),
+    aiCaptureTime: clampNum(r.aiCaptureTime, AI_CAPTURE_TIME_RANGE.min, AI_CAPTURE_TIME_RANGE.max, d.aiCaptureTime),
+    aiCaptureBackupTimes: Array.isArray(r.aiCaptureBackupTimes) ? cleanTimes(r.aiCaptureBackupTimes) : d.aiCaptureBackupTimes,
+    aiFlatThreshold: clampNum(r.aiFlatThreshold, AI_FLAT_THRESHOLD_RANGE.min, AI_FLAT_THRESHOLD_RANGE.max, d.aiFlatThreshold),
+    aiPrecheckRetries: Math.round(clampNum(r.aiPrecheckRetries, AI_PRECHECK_RETRY_RANGE.min, AI_PRECHECK_RETRY_RANGE.max, d.aiPrecheckRetries)),
+    aiCaptureWidth: Math.round(clampNum(r.aiCaptureWidth, AI_CAPTURE_WIDTH_RANGE.min, AI_CAPTURE_WIDTH_RANGE.max, d.aiCaptureWidth)),
+    aiCaptureQuality:
+      Math.round(clampNum(r.aiCaptureQuality, AI_CAPTURE_QUALITY_RANGE.min, AI_CAPTURE_QUALITY_RANGE.max, d.aiCaptureQuality) * 100) / 100,
   };
 }

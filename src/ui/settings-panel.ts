@@ -1,10 +1,24 @@
+import { deleteKey, keyStatus, saveKey } from "../ai/api";
 import { THEMES } from "../editor/themes";
 import {
+  AI_BACKUP_TIMES_MAX,
+  AI_CAPTURE_QUALITY_RANGE,
+  AI_CAPTURE_WIDTH_RANGE,
+  AI_CAPTURE_TIME_RANGE,
+  AI_FIX_RANGE,
+  AI_FLAT_THRESHOLD_RANGE,
+  AI_HISTORY_RANGE,
+  AI_MAX_CALLS_RANGE,
+  AI_PRECHECK_RETRY_RANGE,
+  AI_SELF_CHECK_RANGE,
+  AI_MAX_TOKENS_RANGE,
+  AI_PATCH_RETRY_RANGE,
   DEFAULT_SETTINGS,
   FONT_PRESETS,
   FONT_SIZE_RANGE,
   fontStack,
   isFontAvailable,
+  parseTimes,
   type EditorSettings,
 } from "../settings";
 import { icon } from "./icons";
@@ -26,6 +40,8 @@ export const SHORTCUTS: [string, string][] = [
   ["Ctrl+Shift+P / F1", "命令面板"],
   ["Ctrl+,", "设置"],
   ["Ctrl+S / Ctrl+Shift+S", "保存 / 另存为"],
+  ["Ctrl+Z", "撤销"],
+  ["Ctrl+Y / Ctrl+Shift+Z", "重做"],
   ["Ctrl+O", "打开文件"],
   ["Ctrl+D", "选中下一个相同内容（多光标）"],
   ["Ctrl+Shift+L", "选中所有相同内容"],
@@ -69,6 +85,8 @@ export class SettingsPanel {
   private settings: EditorSettings = { ...DEFAULT_SETTINGS };
   private fontAvailability = new Map<string, boolean>();
   private restoreFocus: HTMLElement | null = null;
+  /** 凭据管理器里有没有存密钥；只在 AI 助手开启时去查 */
+  private keyState: { saved: boolean | null; error: string } = { saved: null, error: "" };
 
   constructor(private readonly onChange: (change: Change) => void) {}
 
@@ -78,6 +96,7 @@ export class SettingsPanel {
 
   open(settings: EditorSettings): void {
     this.settings = { ...settings };
+    if (settings.aiEnabled) void this.refreshKeyState();
     if (this.root) return this.render();
     this.restoreFocus = document.activeElement as HTMLElement | null;
 
@@ -146,6 +165,7 @@ export class SettingsPanel {
       this.fontSection(s),
       this.editingSection(s),
       this.compileSection(s),
+      this.aiSection(s),
       this.shortcutSection(),
     );
 
@@ -350,6 +370,211 @@ export class SettingsPanel {
         "自动编译延迟",
         "停止输入多久之后重新编译",
         this.slider(s.compileDelay, 50, 2000, 50, (v) => `${v} ms`, (v) => this.change({ compileDelay: v })),
+      ),
+    );
+    return sec;
+  }
+
+  /** 数字输入框：失焦或回车时提交，超出范围的值由 sanitizeSettings 收敛 */
+  private numberField(value: number, min: number, max: number, step: number, onCommit: (v: number) => void): HTMLElement {
+    const input = el("input", "text-input num-input") as HTMLInputElement;
+    input.type = "number";
+    input.min = String(min);
+    input.max = String(max);
+    input.step = String(step);
+    input.value = String(value);
+    input.addEventListener("change", () => {
+      const v = Number(input.value);
+      if (Number.isFinite(v) && input.value.trim()) onCommit(v);
+      else input.value = String(value);
+    });
+    return input;
+  }
+
+  private async refreshKeyState(): Promise<void> {
+    try {
+      this.keyState = { saved: await keyStatus(), error: "" };
+    } catch (err) {
+      this.keyState = { saved: null, error: `无法访问凭据管理器：${String(err)}` };
+    }
+    if (this.root) this.render();
+  }
+
+  private keyControl(): HTMLElement {
+    const box = el("div", "key-box");
+    const { saved, error } = this.keyState;
+
+    const status = el("div", "settings-hint");
+    status.textContent = error || (saved === null ? "正在读取…" : saved ? "已保存" : "还没有设置");
+    status.classList.toggle("warn", !!error || saved === false);
+
+    const row = el("div", "key-row");
+    const input = el("input", "text-input") as HTMLInputElement;
+    input.type = "password";
+    input.autocomplete = "off";
+    input.spellcheck = false;
+    input.placeholder = saved ? "输入新密钥可替换" : "sk-ant-…";
+    const save = el("button", "btn", "保存");
+    const remove = el("button", "btn", "删除");
+    remove.disabled = !saved;
+
+    const run = async (action: () => Promise<void>) => {
+      save.disabled = remove.disabled = true;
+      try {
+        await action();
+        await this.refreshKeyState();
+      } catch (err) {
+        this.keyState = { ...this.keyState, error: String(err) };
+        this.render();
+      }
+    };
+    const commit = () => {
+      const key = input.value.trim();
+      if (key) void run(() => saveKey(key));
+    };
+    save.addEventListener("click", commit);
+    input.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") commit();
+    });
+    remove.addEventListener("click", () => void run(deleteKey));
+
+    row.append(input, save, remove);
+    box.append(row, status);
+    return box;
+  }
+
+  private aiSection(s: EditorSettings): HTMLElement {
+    const sec = this.section("AI 助手");
+    sec.append(
+      this.row(
+        "启用 AI 助手",
+        "在编辑区下方显示助手面板，用一句话让 Claude 改代码。关闭时不显示面板，也不会发出任何网络请求",
+        this.toggle(s.aiEnabled, (v) => {
+          if (v) void this.refreshKeyState();
+          this.change({ aiEnabled: v });
+        }),
+      ),
+    );
+    if (!s.aiEnabled) return sec;
+
+    sec.append(
+      this.row(
+        "API 密钥",
+        "存在 Windows 凭据管理器（普通凭据 anthropic-api-key.ShaderMind），不写进配置文件，保存后不再显示",
+        this.keyControl(),
+      ),
+    );
+
+    const model = el("input", "text-input") as HTMLInputElement;
+    model.value = s.aiModel;
+    model.spellcheck = false;
+    model.addEventListener("change", () => {
+      const v = model.value.trim();
+      if (v) this.change({ aiModel: v });
+      else model.value = s.aiModel;
+    });
+    sec.append(this.row("主模型", "修改、修复、自检都用这个模型", model));
+
+    sec.append(
+      this.row(
+        "单次回复上限",
+        "每次调用的 max_tokens（含思考）。只是上限，用不到的部分不花钱；回复被截断时调大",
+        this.numberField(s.aiMaxTokens, AI_MAX_TOKENS_RANGE.min, AI_MAX_TOKENS_RANGE.max, 1000, (v) => this.change({ aiMaxTokens: v })),
+      ),
+    );
+    sec.append(
+      this.row(
+        "保留对话轮数",
+        "最多带这么多轮，只带每轮的要求和一句话说明，不带旧代码；满了一次去掉前面一半（开头不变，对话的缓存才读得到）。0 = 每次都不带历史",
+        this.slider(s.aiHistoryTurns, AI_HISTORY_RANGE.min, AI_HISTORY_RANGE.max, 1, (v) => `${v} 轮`, (v) => this.change({ aiHistoryTurns: v })),
+      ),
+    );
+    sec.append(
+      this.row(
+        "修改块对不上时重给",
+        "模型给的修改块在代码里找不到或不唯一，或者写到一半超过单次回复上限时，整次修改都不应用，把原因回传给模型重给的次数；0 = 不重给",
+        this.slider(s.aiPatchRetries, AI_PATCH_RETRY_RANGE.min, AI_PATCH_RETRY_RANGE.max, 1, (v) => `${v} 次`, (v) => this.change({ aiPatchRetries: v })),
+      ),
+    );
+    sec.append(
+      this.row(
+        "编译自动修复上限",
+        "改完编译不过时，把报错回传给模型修的最多次数；还不行就停下，预览停在上一个能编译的版本。0 = 不自动修",
+        this.slider(s.aiFixAttempts, AI_FIX_RANGE.min, AI_FIX_RANGE.max, 1, (v) => `${v} 次`, (v) => this.change({ aiFixAttempts: v })),
+      ),
+    );
+    sec.append(
+      this.row(
+        "单次请求调用总上限",
+        "一次请求里调用模型的总次数（修改、重给、修复、自检加起来）；到了上限就停下，代码保留在最后一版",
+        this.slider(s.aiMaxCalls, AI_MAX_CALLS_RANGE.min, AI_MAX_CALLS_RANGE.max, 1, (v) => `${v} 次`, (v) => this.change({ aiMaxCalls: v })),
+      ),
+    );
+    sec.append(
+      this.row(
+        "提示词缓存",
+        "工具定义、系统提示词和之前的对话缓存在服务器上：5 分钟内再用只算约 0.1 倍的输入价，写入那一次算 1.25 倍。效果看面板里的「缓存读 / 写」和命中率",
+        this.toggle(s.aiPromptCache, (v) => this.change({ aiPromptCache: v })),
+      ),
+    );
+    sec.append(
+      this.row(
+        "截帧自检轮数",
+        "通过编译后按固定时间截一帧：先本地看是不是几乎全黑 / 全白 / 单色，再让模型对照要求自检，不符合就再改一轮。只动了注释和空白时不查（画面不会变）。0 = 关闭（本地预检也不做）",
+        this.slider(s.aiSelfCheckRounds, AI_SELF_CHECK_RANGE.min, AI_SELF_CHECK_RANGE.max, 1, (v) => `${v} 轮`, (v) => this.change({ aiSelfCheckRounds: v })),
+      ),
+    );
+    sec.append(
+      this.row(
+        "截帧时间点",
+        "自检截帧时把 iTime 固定在这个秒数（鼠标当作没点过，日期也固定），同一份代码每次截出的画面相同",
+        this.numberField(s.aiCaptureTime, AI_CAPTURE_TIME_RANGE.min, AI_CAPTURE_TIME_RANGE.max, 0.1, (v) => this.change({ aiCaptureTime: v })),
+      ),
+    );
+    const backupTimes = el("input", "text-input") as HTMLInputElement;
+    backupTimes.value = s.aiCaptureBackupTimes.join(", ");
+    backupTimes.spellcheck = false;
+    backupTimes.addEventListener("change", () => this.change({ aiCaptureBackupTimes: parseTimes(backupTimes.value) }));
+    sec.append(
+      this.row(
+        "预检备用时间点",
+        `上面这个时间点判为单色时，再依次看这些秒数（逗号分隔，最多 ${AI_BACKUP_TIMES_MAX} 个），不花额度：有一个不是单色就用那一帧继续，都是才算没通过。周期效果可能正好在一轮的开头，一次性的效果可能已经结束。留空 = 不看`,
+        backupTimes,
+      ),
+    );
+    sec.append(
+      this.row(
+        "本地预检阈值",
+        "截帧的颜色方差（R、G、B 里最大的那个）低于它就判为单色（几乎全黑 / 全白 / 一种颜色），不用调用模型；每张自检截图下面都写着这个数，误判时对照调整",
+        this.numberField(s.aiFlatThreshold, AI_FLAT_THRESHOLD_RANGE.min, AI_FLAT_THRESHOLD_RANGE.max, 0.0005, (v) => this.change({ aiFlatThreshold: v })),
+      ),
+    );
+    sec.append(
+      this.row(
+        "本地预检打回次数",
+        "所有时间点都判为单色时，把这句话回传给模型重改的最多次数（每次算一次调用，不占自检轮数）；还不行就停下。0 = 不打回，只提示",
+        this.slider(s.aiPrecheckRetries, AI_PRECHECK_RETRY_RANGE.min, AI_PRECHECK_RETRY_RANGE.max, 1, (v) => `${v} 次`, (v) => this.change({ aiPrecheckRetries: v })),
+      ),
+    );
+    sec.append(
+      this.row(
+        "截帧宽度",
+        "发给模型的截图宽度（像素，「附上当前画面」和截帧自检都用它），高度按预览比例；画布比它窄时不放大",
+        this.numberField(s.aiCaptureWidth, AI_CAPTURE_WIDTH_RANGE.min, AI_CAPTURE_WIDTH_RANGE.max, 64, (v) => this.change({ aiCaptureWidth: v })),
+      ),
+    );
+    sec.append(
+      this.row(
+        "截帧 JPEG 质量",
+        "截图压成 JPEG 发送，越低越省额度、细节越糊",
+        this.slider(
+          Math.round(s.aiCaptureQuality * 100),
+          AI_CAPTURE_QUALITY_RANGE.min * 100,
+          AI_CAPTURE_QUALITY_RANGE.max * 100,
+          5,
+          (v) => `${v}%`,
+          (v) => this.change({ aiCaptureQuality: v / 100 }),
+        ),
       ),
     );
     return sec;

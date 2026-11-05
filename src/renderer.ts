@@ -321,6 +321,87 @@ export class Renderer {
     return [width, height];
   }
 
+  /**
+   * 用当前的时间、输入和纹理画一帧到画布上；不推进时间和帧序号。没有可用的着色器时返回 false。
+   * fixedTime：按这个时间画（截帧自检用），同一份代码每次画得一样，和用户怎么操作、什么时候截无关：
+   * 帧序号、帧耗时、帧率按 60 fps 换算成固定值，鼠标当作没点过，日期固定成 2000 年 1 月 1 日 0 点过 fixedTime 秒。
+   */
+  private render(width: number, height: number, dt: number, fixedTime?: number): boolean {
+    const gl = this.gl;
+    if (!this.program || !this.uniforms) return false;
+    const u = this.uniforms;
+    gl.useProgram(this.program);
+
+    const [mx, my, cx, cy] = this.mouse;
+    const date = new Date();
+    const daySeconds =
+      date.getHours() * 3600 + date.getMinutes() * 60 + date.getSeconds() + date.getMilliseconds() / 1000;
+    const fixed = fixedTime !== undefined;
+    const time = fixed ? fixedTime : this.elapsed;
+    this.channelTime.fill(time);
+
+    if (u.iResolution) gl.uniform3f(u.iResolution, width, height, 1);
+    if (u.iTime) gl.uniform1f(u.iTime, time);
+    if (u.iTimeDelta) gl.uniform1f(u.iTimeDelta, fixed ? 1 / 60 : this.paused ? 0 : dt);
+    if (u.iFrameRate) gl.uniform1f(u.iFrameRate, fixed ? 60 : this.fps);
+    if (u.iFrame) gl.uniform1i(u.iFrame, fixed ? Math.round(time * 60) : this.frameIndex);
+    if (u.iChannelTime) gl.uniform1fv(u.iChannelTime, this.channelTime);
+    if (u.iChannelResolution) gl.uniform3fv(u.iChannelResolution, this.channelResolution);
+    if (u.iMouse) {
+      if (fixed) gl.uniform4f(u.iMouse, 0, 0, 0, 0);
+      // z 为正表示按住，w 只在按下的那一帧为正
+      else gl.uniform4f(u.iMouse, mx, my, this.mouseDown ? cx : -cx, this.mouseClicked ? cy : -cy);
+    }
+    if (u.iDate) {
+      if (fixed) gl.uniform4f(u.iDate, 2000, 0, 1, time);
+      else gl.uniform4f(u.iDate, date.getFullYear(), date.getMonth(), date.getDate(), daySeconds);
+    }
+    if (u.iSampleRate) gl.uniform1f(u.iSampleRate, 44100);
+
+    for (let i = 0; i < CHANNEL_COUNT; i++) {
+      gl.activeTexture(gl.TEXTURE0 + i);
+      gl.bindTexture(gl.TEXTURE_2D, this.channels[i].texture);
+      const loc = u.iChannel[i];
+      if (loc) gl.uniform1i(loc, i);
+    }
+
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    return true;
+  }
+
+  /**
+   * 截一帧：立刻重画一帧，趁绘制缓冲还没被合成清掉（同一个任务里），缩到 maxWidth 宽（比画布窄时不放大）
+   * 画进 2D 画布，导出 JPEG，同时返回缩小后的像素（本地预检用）。没有可用的着色器时返回 null。
+   *
+   * fixedTime 为空时截的是当前画面（当前时间和输入）；给了就按这个时间画。按固定时间截完会在同一个任务里
+   * 按当前时间再画一帧，屏幕上看到的始终是正常的画面，不会闪一下。
+   */
+  capture(
+    maxWidth: number,
+    quality: number,
+    fixedTime?: number,
+  ): { dataUrl: string; width: number; height: number; time: number; pixels: Uint8ClampedArray } | null {
+    const [width, height] = this.resize();
+    if (!this.render(width, height, 0, fixedTime)) return null;
+
+    const scale = Math.min(1, maxWidth / width);
+    const out = document.createElement("canvas");
+    out.width = Math.max(1, Math.round(width * scale));
+    out.height = Math.max(1, Math.round(height * scale));
+    const ctx = out.getContext("2d", { willReadFrequently: true });
+    if (!ctx) return null;
+    ctx.imageSmoothingQuality = "high";
+    ctx.drawImage(this.canvas, 0, 0, out.width, out.height);
+    if (fixedTime !== undefined) this.render(width, height, 0);
+    return {
+      dataUrl: out.toDataURL("image/jpeg", quality),
+      width: out.width,
+      height: out.height,
+      time: fixedTime ?? this.elapsed,
+      pixels: ctx.getImageData(0, 0, out.width, out.height).data,
+    };
+  }
+
   private frame(now: number): void {
     const gl = this.gl;
 
@@ -330,36 +411,7 @@ export class Renderer {
 
     const [width, height] = this.resize();
 
-    if (this.program && this.uniforms) {
-      const u = this.uniforms;
-      gl.useProgram(this.program);
-
-      const [mx, my, cx, cy] = this.mouse;
-      const date = new Date();
-      const daySeconds =
-        date.getHours() * 3600 + date.getMinutes() * 60 + date.getSeconds() + date.getMilliseconds() / 1000;
-      this.channelTime.fill(this.elapsed);
-
-      if (u.iResolution) gl.uniform3f(u.iResolution, width, height, 1);
-      if (u.iTime) gl.uniform1f(u.iTime, this.elapsed);
-      if (u.iTimeDelta) gl.uniform1f(u.iTimeDelta, this.paused ? 0 : dt);
-      if (u.iFrameRate) gl.uniform1f(u.iFrameRate, this.fps);
-      if (u.iFrame) gl.uniform1i(u.iFrame, this.frameIndex);
-      if (u.iChannelTime) gl.uniform1fv(u.iChannelTime, this.channelTime);
-      if (u.iChannelResolution) gl.uniform3fv(u.iChannelResolution, this.channelResolution);
-      // z 为正表示按住，w 只在按下的那一帧为正
-      if (u.iMouse) gl.uniform4f(u.iMouse, mx, my, this.mouseDown ? cx : -cx, this.mouseClicked ? cy : -cy);
-      if (u.iDate) gl.uniform4f(u.iDate, date.getFullYear(), date.getMonth(), date.getDate(), daySeconds);
-      if (u.iSampleRate) gl.uniform1f(u.iSampleRate, 44100);
-
-      for (let i = 0; i < CHANNEL_COUNT; i++) {
-        gl.activeTexture(gl.TEXTURE0 + i);
-        gl.bindTexture(gl.TEXTURE_2D, this.channels[i].texture);
-        const loc = u.iChannel[i];
-        if (loc) gl.uniform1i(loc, i);
-      }
-
-      gl.drawArrays(gl.TRIANGLES, 0, 3);
+    if (this.render(width, height, dt)) {
       this.mouseClicked = false;
       if (!this.paused) this.frameIndex++;
     } else {

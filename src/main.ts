@@ -11,6 +11,7 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open, save } from "@tauri-apps/plugin-dialog";
 
+import { Assistant } from "./ai/assistant";
 import { ChannelPanel } from "./channels";
 import {
   baseName,
@@ -35,6 +36,7 @@ const GLSL_EXTENSIONS = ["glsl", "frag", "fs", "fsh", "txt"];
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 
 const el = {
+  paneEditor: $("pane-editor"),
   editor: $("editor"),
   problems: $("problems"),
   problemsCount: $("problems-count"),
@@ -119,6 +121,8 @@ async function main(): Promise<void> {
   let dirty = false;
   let editorRatio = config.editorRatio;
   let canvasAspect = config.canvasAspect;
+  let aiPanelRatio = config.aiPanelRatio;
+  let aiAttachFrame = config.aiAttachFrame;
   /** 是否编译成功过：决定出错时预览区的提示文字 */
   let everCompiled = false;
   let firstErrorLine: number | null = null;
@@ -154,6 +158,8 @@ async function main(): Promise<void> {
       paused: renderer.isPaused(),
       editorRatio,
       canvasAspect,
+      aiPanelRatio,
+      aiAttachFrame,
       settings,
     };
   }
@@ -169,6 +175,7 @@ async function main(): Promise<void> {
     if (next.theme !== settings.theme) applyThemeVariables(findTheme(next.theme));
     settings = next;
     editor.applySettings(settings);
+    syncAssistant();
     renderSettingsStatus();
     if (syncPanel) settingsPanel.sync(settings);
     scheduleSave();
@@ -223,10 +230,11 @@ async function main(): Promise<void> {
     hydrateIcons(el.errors);
   }
 
-  function compileNow(): void {
+  function compileNow(): ShaderDiagnostic[] {
     const diagnostics = renderer.compile(editor.getSource());
     if (!diagnostics.some((d) => d.severity === "error")) everCompiled = true;
     showDiagnostics(diagnostics);
+    return diagnostics;
   }
 
   const scheduleCompile = debounce(compileNow, () => settings.compileDelay);
@@ -239,6 +247,42 @@ async function main(): Promise<void> {
       compileFrame = 0;
       compileNow();
     });
+  }
+
+  // ------------------------------------------------------------ AI 助手
+
+  let assistant: Assistant | null = null;
+
+  /** 按开关挂上 / 拆掉助手。关闭时不留面板、不发请求，其余行为和没有这个功能时完全一样。 */
+  function syncAssistant(): void {
+    if (settings.aiEnabled && !assistant) {
+      assistant = new Assistant(
+        {
+          getSource: () => editor.getSource(),
+          replaceSource: (code) => editor.replaceAll(code),
+          applyChanges: (changes) => editor.applyChanges(changes),
+          compile: compileNow,
+          captureFrame: (fixedTime) => renderer.capture(settings.aiCaptureWidth, settings.aiCaptureQuality, fixedTime),
+          canvasSize: () => ({ width: el.canvas.width, height: el.canvas.height }),
+          settings: () => settings,
+          panelRatio: () => aiPanelRatio,
+          setPanelRatio: (ratio) => {
+            aiPanelRatio = ratio;
+            scheduleSave();
+          },
+          attachFrame: () => aiAttachFrame,
+          setAttachFrame: (on) => {
+            aiAttachFrame = on;
+            scheduleSave();
+          },
+        },
+        el.paneEditor,
+      );
+    } else if (!settings.aiEnabled && assistant) {
+      assistant.destroy();
+      assistant = null;
+    }
+    assistant?.applySettings(settings);
   }
 
   // ------------------------------------------------------------ 文件
@@ -388,6 +432,10 @@ async function main(): Promise<void> {
         for (let i = 0; i < CHANNEL_COUNT; i++) channels.clear(i);
       },
     },
+    // AI 助手关闭时不出现在命令面板里
+    ...(assistant
+      ? [{ id: "ai.focus", category: "AI 助手", title: "聚焦输入框", aliases: "ai assistant chat claude", run: () => assistant?.focus() }]
+      : []),
   ];
 
   const palette = new CommandPalette(commands, (line) => editor.goToLine(line));
@@ -671,6 +719,7 @@ async function main(): Promise<void> {
   updatePauseButton();
   updateFileLabel();
   renderSettingsStatus();
+  syncAssistant();
   compileNow();
   renderer.start();
   editor.focus();

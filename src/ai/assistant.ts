@@ -1,0 +1,419 @@
+import type { ShaderDiagnostic } from "../glsl";
+import type { EditorSettings } from "../settings";
+import { AiPanel } from "../ui/ai-panel";
+import { createMessage, type ContentBlockParam, type Message, type Usage } from "./api";
+import { describeChange, diffLines, sameCode } from "./diff";
+import type { AppliedEdit, Change } from "./patch";
+import { atSeconds, describeStats, firstVisibleFrame } from "./precheck";
+import {
+  CHECK_STEP_TOOLS,
+  TOOLS,
+  buildMessages,
+  compileFailureFeedback,
+  firstStepTools,
+  fixStepTools,
+  formatCompileErrors,
+  modeFor,
+  precheckFeedback,
+  selfCheckContent,
+  systemFor,
+  trimHistory,
+  withHistoryBreakpoint,
+  type FrameAttachment,
+  type Turn,
+} from "./prompt";
+import { interpret, type Outcome, type ToolName } from "./reply";
+
+/** 助手需要从 ShaderMind 拿到 / 交还的东西。 */
+export interface AssistantHost {
+  getSource(): string;
+  /** 整段替换编辑器内容（单独一步撤销） */
+  replaceSource(code: string): void;
+  /** 按修改块改编辑器内容，位置相对于当前内容（单独一步撤销） */
+  applyChanges(changes: Change[]): void;
+  /** 立即编译编辑器里的代码（预览和问题面板照常更新），返回诊断；编译失败时预览停在上一次成功的画面 */
+  compile(): ShaderDiagnostic[];
+  /**
+   * 按设置的宽度和质量截一帧（JPEG data URL + 缩小后的像素）：fixedTime 为空时是当前画面，
+   * 给了就按这个时间画（截帧自检用）。还没有能画的着色器时返回 null
+   */
+  captureFrame(
+    fixedTime?: number,
+  ): { dataUrl: string; width: number; height: number; time: number; pixels: Uint8ClampedArray } | null;
+  /** 预览画布的像素尺寸 */
+  canvasSize(): { width: number; height: number };
+  settings(): EditorSettings;
+  /** 助手面板占编辑区高度的比例，拖动面板上沿后写回配置 */
+  panelRatio(): number;
+  setPanelRatio(ratio: number): void;
+  /** 「附上当前画面」勾没勾，改了写回配置 */
+  attachFrame(): boolean;
+  setAttachFrame(on: boolean): void;
+}
+
+type Done = Extract<Outcome, { kind: "done" }> & { message: Message };
+
+/** 一次成功应用的改动；撤销时要求编辑器还停在 after，重新应用时要求还停在 before */
+interface Version {
+  before: string;
+  after: string;
+  /** 用户这次的原话，撤销和重新应用时记进对话历史 */
+  request: string;
+}
+
+function errorText(err: unknown): string {
+  // Rust 侧的错误是字符串；其余是 Error
+  return err instanceof Error ? err.message : String(err);
+}
+
+const errorsOf = (diagnostics: ShaderDiagnostic[]) => diagnostics.filter((d) => d.severity === "error");
+
+/** 流程中途停下的原因（给用户看的一句话） */
+class Stop extends Error {}
+
+/**
+ * 一次用户请求的完整流程：组装上下文 → 调模型（修改块对不上就回传原因让它重给）→
+ * 比对编辑器版本 → 应用 → 编译，编译不过就把报错回传让模型修，最多 aiFixAttempts 次 →
+ * 截帧自检：本地预检不通过就打回重改，通过了让模型对照要求看一眼，不符合再改一轮。
+ * 所有调用加起来不超过 aiMaxCalls 次。
+ */
+export class Assistant {
+  private readonly panel: AiPanel;
+  private history: Turn[] = [];
+  private busy = false;
+  private destroyed = false;
+
+  constructor(private readonly host: AssistantHost, parent: HTMLElement) {
+    this.panel = new AiPanel({
+      parent,
+      height: host.panelRatio(),
+      attach: host.attachFrame(),
+      onResize: (ratio) => host.setPanelRatio(ratio),
+      onAttachChange: (on) => host.setAttachFrame(on),
+      onSend: (text, attach) => void this.send(text, attach),
+      onClear: () => (this.history = []),
+    });
+    this.applySettings(host.settings());
+  }
+
+  applySettings(settings: EditorSettings): void {
+    this.panel.setModel(settings.aiModel);
+  }
+
+  focus(): void {
+    this.panel.focus();
+  }
+
+  destroy(): void {
+    this.destroyed = true;
+    this.panel.destroy();
+  }
+
+  private remember(turn: Turn): void {
+    this.history.push(turn);
+  }
+
+  /** 撤销和重新应用记成新的一轮，不改历史里的旧内容：对话只追加，前面的缓存才读得到 */
+  private rememberAction(action: string): void {
+    this.remember({ request: `（${action}）`, summary: "好的，以编辑器里现在的代码为准。" });
+  }
+
+  /** 一键撤销：编辑器还停在这一版时回到改之前；返回 null 表示成功，否则是不能撤销的原因 */
+  private undo(version: Version): string | null {
+    if (this.host.getSource() !== version.after) {
+      return "这次修改之后代码又改过了，不能一键撤销（可以用 Ctrl+Z 逐步撤销）";
+    }
+    this.host.replaceSource(version.before);
+    this.rememberAction(`我撤销了「${version.request}」这次修改，代码回到了改之前`);
+    return null;
+  }
+
+  /** 撤销之后重新应用：编辑器还停在撤销后的样子时回到这一版 */
+  private redo(version: Version): string | null {
+    if (this.host.getSource() !== version.before) {
+      return "撤销之后代码又改过了，不能重新应用（可以用 Ctrl+Y 逐步重做）";
+    }
+    this.host.replaceSource(version.after);
+    this.rememberAction(`我重新应用了「${version.request}」这次修改`);
+    return null;
+  }
+
+  /** attach：用户勾了「附上当前画面」 */
+  async send(request: string, attach = false): Promise<void> {
+    if (this.busy || this.destroyed) return;
+    const settings = this.host.settings();
+    const view = this.panel.begin(request);
+
+    // 发请求时的编辑器内容：第一次的修改块对照它定位；之后每一步都要求编辑器还停在上一步应用后的样子
+    const snapshot = this.host.getSource();
+    // 编辑器为空开始的还是已有代码开始的：决定每一步接受哪些工具（请求里的工具永远是 TOOLS）
+    const mode = modeFor(snapshot);
+    // 先编译再截图：能编译时截到的就是这份代码的画面，不能编译时是上一次成功的画面（消息里会说明）
+    const errors = snapshot.trim() ? formatCompileErrors(this.host.compile(), snapshot) : [];
+    let frame: FrameAttachment | undefined;
+    if (attach) {
+      const shot = this.host.captureFrame();
+      if (shot) {
+        frame = { data: shot.dataUrl.slice(shot.dataUrl.indexOf(",") + 1), width: shot.width, height: shot.height, time: shot.time };
+        view.attachment(shot.dataUrl, `附上的画面：第 ${shot.time.toFixed(2)} 秒，${shot.width}×${shot.height}`);
+      } else {
+        view.note("预览还没有能画的着色器，这次没附画面", "warn");
+      }
+    }
+    this.history = trimHistory(this.history, settings.aiHistoryTurns);
+    const messages = buildMessages({
+      request,
+      source: snapshot,
+      canvas: this.host.canvasSize(),
+      history: this.history,
+      errors,
+      frame,
+    });
+
+    const usages: Usage[] = [];
+    /** 上一次普通调用（不是自检）发了多少条消息：对话断点按那时的位置打 */
+    let markedUpTo = 0;
+    /** frozenMark：断点留在上一次普通调用的位置，只读不写（见 withHistoryBreakpoint） */
+    const call = async (status: string, frozenMark: boolean): Promise<Message> => {
+      // 关掉开关之后不再发任何请求（中途关掉时，正在等的那次回复回来后不会再往下走）
+      if (this.destroyed) throw new Stop("AI 助手已关闭，后面的请求没有发");
+      // 修改、重给、修复、自检都算在一次请求的调用总数里
+      if (usages.length >= settings.aiMaxCalls) {
+        throw new Stop(`这次请求已经调用了 ${usages.length} 次模型，到了「单次请求调用总上限」，停下了`);
+      }
+      view.status(`${status}（第 ${usages.length + 1}/${settings.aiMaxCalls} 次调用）`);
+      if (!frozenMark) markedUpTo = messages.length;
+      const message = await createMessage({
+        model: settings.aiModel,
+        max_tokens: settings.aiMaxTokens,
+        system: systemFor(settings.aiPromptCache),
+        tools: TOOLS,
+        // 这一代模型不支持强制 tool_choice，靠提示词要求调用；一次只调一个工具
+        tool_choice: { type: "auto", disable_parallel_tool_use: true },
+        messages: settings.aiPromptCache ? withHistoryBreakpoint(messages, markedUpTo) : messages,
+      });
+      usages.push(message.usage);
+      view.usage(usages, settings.aiMaxCalls);
+      return message;
+    };
+
+    /** 一步：调模型，修改块对不上就回传原因让它重给；返回能应用的结果，不行就 Stop */
+    const step = async (base: string, allowed: readonly ToolName[], status: string): Promise<Done> => {
+      const frozenMark = allowed === CHECK_STEP_TOOLS;
+      let message = await call(status, frozenMark);
+      let outcome = interpret(message, base, allowed);
+      for (let retry = 1; outcome.kind === "retry" && retry <= settings.aiPatchRetries; retry++) {
+        view.note(`${outcome.reason}，已把原因回传给模型重给（${retry}/${settings.aiPatchRetries}）`, "warn");
+        // 原样接上模型的回复（含思考块），再回传原因：对话只追加，不改前面的内容。被截断的回复工具调用不完整，不接进去
+        if (!outcome.truncated) messages.push({ role: "assistant", content: message.content as ContentBlockParam[] });
+        messages.push(outcome.reply);
+        message = await call(`正在让模型重给（${retry}/${settings.aiPatchRetries}）…`, frozenMark);
+        outcome = interpret(message, base, allowed);
+      }
+      if (outcome.kind === "retry") throw new Stop(`${outcome.reason}，这一步没有改代码`);
+      if (outcome.kind === "fail") throw new Stop(outcome.reason);
+      return { ...outcome, message };
+    };
+
+    /** 编辑器此刻应该是的内容；和它不一样说明用户在等待期间改过，不能再往上改 */
+    let expected = snapshot;
+    /** 模型最近一次看到的完整代码：发请求时的代码、它自己整段写的、报错或预检打回时发给它的。自检时只发这之后改了什么 */
+    let seen = snapshot;
+    /** 第一步应用成功后才有值：之后再出问题，编辑器里已经是改过的代码 */
+    let first: Done | null = null;
+    const apply = (done: Done) => {
+      if (this.destroyed) throw new Stop("AI 助手已关闭，后面的结果没有应用");
+      if (this.host.getSource() !== expected) {
+        throw new Stop(
+          first
+            ? "等待修复结果期间你改了代码，后面的修复没有应用；之前的改动还在编辑器里"
+            : "等待回复期间编辑器里的代码改过了，这次的结果没有应用，请重新发送",
+        );
+      }
+      if (done.code !== expected) {
+        if (done.changes) this.host.applyChanges(done.changes);
+        else this.host.replaceSource(done.code);
+      }
+      // 以编辑器里实际的内容为准（比如模型给的 \r\n 会被编辑器统一成 \n），下一步的比对才不会误判
+      expected = this.host.getSource();
+      if (!done.changes) seen = expected;
+    };
+
+    this.busy = true;
+    this.panel.setBusy(true);
+    const explains: AppliedEdit[] = [];
+    let fixes = 0;
+    /** 截帧自检的结论，记进对话历史 */
+    let checkNote = "";
+    /**
+     * 收尾。failed 为空表示编译通过；否则 message 是给用户看的原因，
+     * note 是记进对话历史的一句（下一次请求时模型能知道这次没做完）。
+     */
+    const finish = (failed?: { message: string; note: string }) => {
+      if (!first) return view.fail(failed?.message ?? "没有改代码");
+      const note = failed ? failed.note : `${fixes ? `（编译报错自动修了 ${fixes} 次）` : ""}${checkNote}`;
+      // 历史里不存图片，只记一句当时附过画面，后面说「刚才那张图」时模型知道指的是什么
+      const turn: Turn = { request: frame ? `${request}（附了当时的画面）` : request, summary: `${first.summary}${note}` };
+      this.remember(turn);
+      if (expected === snapshot) {
+        return failed ? view.fail(failed.message) : view.done(`${first.summary}（代码没有变化）`);
+      }
+      const version: Version = { before: snapshot, after: expected, request };
+      view.applied({
+        summary: first.summary,
+        explains,
+        diff: diffLines(snapshot, expected),
+        failed: failed?.message,
+        notice: describeChange(snapshot, expected, mode === "edit" && !first.changes),
+        undo: () => this.undo(version),
+        redo: () => this.redo(version),
+      });
+    };
+
+    try {
+      const firstDone = await step(snapshot, firstStepTools(mode), `正在请求 ${settings.aiModel}…`);
+      apply(firstDone);
+      first = firstDone;
+      explains.push(...first.applied);
+
+      /** 模型最近一次被接受的回复：后面的修复 / 重改 / 自检都接在它的工具调用后面 */
+      let done = first;
+      // 修复次数和调用总数都有上限；调用次数用完了就不再回传（否则提示「已回传」却发不出去）
+      const outOfCalls = () => usages.length >= settings.aiMaxCalls;
+      /** 接在 done 的工具调用后面回一条工具结果，再走一步 */
+      const followUp = async (content: string | ContentBlockParam[], allowed: readonly ToolName[], status: string) => {
+        messages.push(
+          { role: "assistant", content: done.message.content as ContentBlockParam[] },
+          { role: "user", content: [{ type: "tool_result", tool_use_id: done.toolUseId, content: content as never }] },
+        );
+        done = await step(expected, allowed, status);
+      };
+
+      /** 编译，编译不过就回传报错让模型修（第 3 级）；返回修完还剩的报错，能编译时为空 */
+      const compileAndFix = async (): Promise<string[]> => {
+        let errors = errorsOf(this.host.compile());
+        while (errors.length && fixes < settings.aiFixAttempts && !outOfCalls()) {
+          fixes++;
+          const lines = formatCompileErrors(errors, expected);
+          view.note(`编译失败（${lines.length} 个错误：${lines[0]}），已把报错回传给模型修（${fixes}/${settings.aiFixAttempts}）`, "warn");
+          // 告诉它改动已应用、但编译不过，附上新代码
+          seen = expected;
+          await followUp(compileFailureFeedback(lines, expected, mode), fixStepTools(mode), `编译失败，正在修第 ${fixes}/${settings.aiFixAttempts} 次…`);
+          apply(done);
+          explains.push(...done.applied.map((a) => ({ ...a, explain: `修复：${a.explain}` })));
+          errors = errorsOf(this.host.compile());
+          if (!errors.length) view.note(`第 ${fixes} 次修复后编译通过`);
+        }
+        return errors.length ? formatCompileErrors(errors, expected) : [];
+      };
+      const compileFailure = (lastErrors: string[]) => {
+        const tried =
+          fixes < settings.aiFixAttempts && outOfCalls()
+            ? `自动修了 ${fixes} 次还是编译不过，这次请求的 ${usages.length} 次调用用完了（「单次请求调用总上限」），已停下`
+            : settings.aiFixAttempts
+              ? `自动修了 ${fixes} 次还是编译不过，已停下`
+              : "编译不过（自动修复已关闭）";
+        return {
+          message: `${tried}：代码保留在最后一版，预览停在上一个能编译的版本。最后的报错：${lastErrors.join("；")}`,
+          note: `（改完编译没通过：${lastErrors[0]}）`,
+        };
+      };
+
+      let lastErrors = await compileAndFix();
+      if (lastErrors.length) return finish(compileFailure(lastErrors));
+
+      // 截帧自检（第 5 级）：这次请求改了程序才查；只动了注释和空白时画面不会变，本地预检和模型自检都不做
+      // （本来就全黑的着色器，加条注释也会被预检打回，白花一次调用）。每一轮按固定时间截帧（判为单色时再看备用时间点）做本地预检：
+      // 都是单色：带着「画面几乎全黑」打回重改，最多 aiPrecheckRetries 次，不算自检轮数。
+      // 通过：让模型对照要求自检，最多 aiSelfCheckRounds 轮，不符合按它的修改块再改；轮数用完后再截一帧，只报告本地预检的结果
+      const checkTimes = [...new Set([settings.aiCaptureTime, ...settings.aiCaptureBackupTimes])];
+      let checkFailed: string | null = null;
+      let rejected = 0;
+      for (let round = 0; settings.aiSelfCheckRounds > 0 && !sameCode(snapshot, expected); ) {
+        const checked = firstVisibleFrame(checkTimes, (time) => this.host.captureFrame(time), settings.aiFlatThreshold);
+        if (!checked) break;
+        const { shot } = checked;
+        view.attachment(shot.dataUrl, `自检截图：第 ${shot.time.toFixed(2)} 秒，${shot.width}×${shot.height}，${describeStats(checked.stats)}`);
+        if (!checked.passed) {
+          const problem = `${atSeconds(checked.flat.times)}${checked.flat.message}`;
+          if (rejected >= settings.aiPrecheckRetries || outOfCalls()) {
+            checkFailed = outOfCalls()
+              ? `这次请求的调用次数用完了（「单次请求调用总上限」），本地预检没通过：${problem}`
+              : rejected
+                ? `打回重改 ${rejected} 次后，本地预检还是没通过：${problem}`
+                : `本地预检没通过（打回重改已关闭）：${problem}`;
+            break;
+          }
+          rejected++;
+          view.note(`本地预检：${problem}，已打回给模型重改（${rejected}/${settings.aiPrecheckRetries}，没有花自检调用）`, "warn");
+          seen = expected;
+          await followUp(precheckFeedback(checked.flat, expected, mode), fixStepTools(mode), `画面不对，正在重改（${rejected}/${settings.aiPrecheckRetries}）…`);
+          if (done.code === expected) {
+            // 模型说明画面本来就该这样、没改代码（比如用户要的就是一种纯色）：不再当成问题
+            view.note(`模型认为画面本来就该这样，没有改代码：${done.summary}`);
+            checkNote = `（本地预检：${problem}；模型说明本来就该这样：${done.summary}）`;
+            break;
+          }
+          apply(done);
+          explains.push(...done.applied.map((a) => ({ ...a, explain: `重改：${a.explain}` })));
+          checkNote = `（本地预检：${problem}，已重改）`;
+        } else {
+          if (checked.flat) {
+            view.note(
+              `本地预检：${atSeconds(checked.flat.times)}${checked.flat.message}，但第 ${shot.time.toFixed(2)} 秒不是，` +
+                "应该只是那一刻没东西（比如周期效果正好在一轮的开头），用这一帧继续",
+            );
+          }
+          if (round >= settings.aiSelfCheckRounds) break;
+          if (outOfCalls()) {
+            view.note("这次请求的调用次数用完了（「单次请求调用总上限」），没有做模型自检", "warn");
+            checkNote = "（调用次数用完，没有做模型自检）";
+            break;
+          }
+          round++;
+          const frameShot: FrameAttachment = {
+            data: shot.dataUrl.slice(shot.dataUrl.indexOf(",") + 1),
+            width: shot.width,
+            height: shot.height,
+            time: shot.time,
+          };
+          await followUp(
+            selfCheckContent(request, frameShot, expected, seen, checked.flat) as ContentBlockParam[],
+            CHECK_STEP_TOOLS,
+            `正在自检第 ${shot.time.toFixed(2)} 秒的画面…`,
+          );
+          const check = done.check!;
+          if (check.matches) {
+            view.note("自检：符合要求");
+            checkNote = "（自检：符合）";
+            break;
+          }
+          checkNote = `（自检：不符合——${check.problems}）`;
+          if (!done.changes?.length) {
+            view.note(`自检：不符合——${check.problems}（模型没有给出修改块，代码没再改）`, "warn");
+            break;
+          }
+          view.note(`自检：不符合——${check.problems}，按它给的修改块再改一轮`, "warn");
+          apply(done);
+          explains.push(...done.applied.map((a) => ({ ...a, explain: `自检：${a.explain}` })));
+        }
+        lastErrors = await compileAndFix();
+        if (lastErrors.length) return finish(compileFailure(lastErrors));
+      }
+
+      if (checkFailed) {
+        finish({ message: `${checkFailed}。代码保留在最后一版，请检查`, note: `（${checkFailed}）` });
+      } else {
+        finish();
+      }
+    } catch (err) {
+      const message = errorText(err);
+      // 停在修复中途时，编辑器里是最后一版、可能编译不过，预览停在上一个能编译的版本
+      const tail = first && errorsOf(this.host.compile()).length ? "。代码保留在最后一版，预览停在上一个能编译的版本" : "";
+      finish({ message: `${message}${tail}`, note: `（中途停下：${message}）` });
+    } finally {
+      this.busy = false;
+      this.panel.setBusy(false);
+    }
+  }
+}

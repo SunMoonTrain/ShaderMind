@@ -1,5 +1,5 @@
 import { autocompletion, closeBrackets } from "@codemirror/autocomplete";
-import { history } from "@codemirror/commands";
+import { history, isolateHistory } from "@codemirror/commands";
 import { bracketMatching, foldGutter, indentOnInput, indentUnit } from "@codemirror/language";
 import { lintGutter, setDiagnostics, type Diagnostic } from "@codemirror/lint";
 import { highlightSelectionMatches, search } from "@codemirror/search";
@@ -314,6 +314,13 @@ export interface EditorHandle {
   view: EditorView;
   getSource(): string;
   setSource(source: string): void;
+  /**
+   * AI 助手的改动：整段替换成 source，但只改首尾相同部分之间的那一段，光标和滚动位置尽量不动。
+   * 作为单独的一步撤销（Ctrl+Z 回到改动前）。
+   */
+  replaceAll(source: string): void;
+  /** AI 助手的修改块：位置相对于当前内容，按顺序排好、互不重叠；同样是单独的一步撤销 */
+  applyChanges(changes: { from: number; to: number; insert: string }[]): void;
   setProblems(diagnostics: ShaderDiagnostic[]): void;
   applySettings(settings: EditorSettings): void;
   goToLine(line: number): void;
@@ -417,6 +424,16 @@ export function createEditor(options: EditorOptions): EditorHandle {
   });
   options.onCursor(cursorInfo(view.state));
 
+  const applyChanges = (changes: { from: number; to: number; insert: string }[]) => {
+    if (!changes.length) return;
+    view.dispatch({
+      changes,
+      annotations: isolateHistory.of("full"),
+      userEvent: "input.ai",
+      effects: EditorView.scrollIntoView(changes[0].from, { y: "nearest" }),
+    });
+  };
+
   return {
     view,
     getSource: () => view.state.doc.toString(),
@@ -427,6 +444,22 @@ export function createEditor(options: EditorOptions): EditorHandle {
         scrollIntoView: true,
       });
     },
+    replaceAll(source) {
+      const current = view.state.doc.toString();
+      const max = Math.min(current.length, source.length);
+      let head = 0;
+      while (head < max && current.charCodeAt(head) === source.charCodeAt(head)) head++;
+      let tail = 0;
+      while (
+        tail < max - head &&
+        current.charCodeAt(current.length - 1 - tail) === source.charCodeAt(source.length - 1 - tail)
+      ) {
+        tail++;
+      }
+      if (head === current.length && head === source.length) return;
+      applyChanges([{ from: head, to: current.length - tail, insert: source.slice(head, source.length - tail) }]);
+    },
+    applyChanges,
     setProblems(list) {
       view.dispatch(setDiagnostics(view.state, toLintDiagnostics(view.state, list)));
       view.dispatch({

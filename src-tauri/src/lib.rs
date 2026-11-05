@@ -80,6 +80,187 @@ fn write_text_file(path: String, contents: String) -> Result<(), String> {
     fs::write(&path, contents).map_err(|e| format!("{e}"))
 }
 
+// ---------------------------------------------------------------- AI 助手
+
+/// 凭据管理器里的条目。keyring 在 Windows 上把目标名写成 "user.service"，
+/// 正式版即「Windows 凭据 → 普通凭据」里的 `anthropic-api-key.ShaderMind`。
+const KEYRING_SERVICE: &str = "ShaderMind";
+const KEYRING_USER: &str = "anthropic-api-key";
+const APP_IDENTIFIER: &str = "com.shadermind.desktop";
+
+const API_BASE: &str = "https://api.anthropic.com";
+const API_VERSION: &str = "2026-10-21";
+/// 429 / 5xx / 连不上时的自动重试次数（和官方 SDK 的默认值一致）
+const HTTP_RETRIES: u32 = 2;
+
+/// 换了 identifier 构建的副本（比如测试用的）用自己的条目，不会读写正式版存的密钥。
+fn key_entry(app: &tauri::AppHandle) -> Result<keyring::Entry, String> {
+    let identifier = &app.config().identifier;
+    let service = if identifier == APP_IDENTIFIER { KEYRING_SERVICE } else { identifier.as_str() };
+    keyring::Entry::new(service, KEYRING_USER).map_err(|e| format!("打开凭据管理器失败：{e}"))
+}
+
+/// 只回答「有没有存」，密钥本身永远不交给前端。
+#[tauri::command]
+fn ai_key_status(app: tauri::AppHandle) -> Result<bool, String> {
+    match key_entry(&app)?.get_password() {
+        Ok(_) => Ok(true),
+        Err(keyring::Error::NoEntry) => Ok(false),
+        Err(e) => Err(format!("读取凭据失败：{e}")),
+    }
+}
+
+#[tauri::command]
+fn ai_set_key(app: tauri::AppHandle, key: String) -> Result<(), String> {
+    let key = key.trim();
+    if key.is_empty() {
+        return Err("密钥为空".into());
+    }
+    key_entry(&app)?
+        .set_password(key)
+        .map_err(|e| format!("写入凭据管理器失败：{e}"))
+}
+
+#[tauri::command]
+fn ai_delete_key(app: tauri::AppHandle) -> Result<(), String> {
+    match key_entry(&app)?.delete_credential() {
+        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
+        Err(e) => Err(format!("删除凭据失败：{e}")),
+    }
+}
+
+/// reqwest 的错误信息只有最外层一句，把 source 链拼上，代理 / 证书问题才看得出来。
+fn error_chain(err: &dyn std::error::Error) -> String {
+    let mut text = err.to_string();
+    let mut source = err.source();
+    while let Some(inner) = source {
+        text.push_str("：");
+        text.push_str(&inner.to_string());
+        source = inner.source();
+    }
+    text
+}
+
+/// 转发一次 Messages API 请求：请求体由前端组装，这里只负责带上密钥发出去。
+///
+/// 环境变量 SHADERMIND_API_BASE 可以把请求指到别的地址（本地模拟服务器、自建代理），默认官方地址。
+#[tauri::command]
+async fn ai_messages(
+    app: tauri::AppHandle,
+    body: serde_json::Value,
+    betas: Vec<String>,
+) -> Result<serde_json::Value, String> {
+    let key = key_entry(&app)?.get_password().map_err(|e| match e {
+        keyring::Error::NoEntry => "还没有设置 API 密钥：在 设置 → AI 助手 里填写".to_string(),
+        e => format!("读取凭据失败：{e}"),
+    })?;
+    let http = http_client()?;
+    let base = std::env::var("SHADERMIND_API_BASE").unwrap_or_else(|_| API_BASE.into());
+    let url = format!("{}/v1/messages", base.trim_end_matches('/'));
+    // 非流式请求要等整条回复生成完才有响应：上限调大时放宽总超时（按官方 SDK 的估算，每小时 128000 token），至少 10 分钟
+    let timeout = (body["max_tokens"].as_u64().unwrap_or(0) * 3600 / 128_000).max(600);
+    let started = std::time::Instant::now();
+
+    let mut attempt = 0;
+    loop {
+        let mut request = http
+            .post(&url)
+            .timeout(std::time::Duration::from_secs(timeout))
+            .header("x-api-key", &key)
+            .header("anthropic-version", API_VERSION)
+            .json(&body);
+        if !betas.is_empty() {
+            request = request.header("anthropic-beta", betas.join(","));
+        }
+
+        let response = match request.send().await {
+            Ok(response) => response,
+            Err(e) if attempt < HTTP_RETRIES && e.is_connect() => {
+                attempt += 1;
+                backoff(attempt, None).await;
+                continue;
+            }
+            // 等回复超时不重发：服务端可能已经生成完、记了费，重发要再付一遍
+            Err(e) if e.is_timeout() && !e.is_connect() => {
+                return Err(format!("等了 {timeout} 秒模型还没写完，已停下，这次可能已经计费"));
+            }
+            Err(e) => return Err(format!("请求失败：{}", error_chain(&e))),
+        };
+
+        let status = response.status();
+        let retry_after = response
+            .headers()
+            .get("retry-after")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.parse::<u64>().ok());
+        let retryable = status.as_u16() == 429 || status.is_server_error();
+        if retryable && attempt < HTTP_RETRIES {
+            attempt += 1;
+            backoff(attempt, retry_after).await;
+            continue;
+        }
+
+        let text = response
+            .text()
+            .await
+            .map_err(|e| format!("读取回复失败：{}", error_chain(&e)))?;
+        let parsed = serde_json::from_str::<serde_json::Value>(&text);
+        if !status.is_success() {
+            let message = parsed
+                .ok()
+                .and_then(|v| v.pointer("/error/message").and_then(|m| m.as_str()).map(String::from))
+                .unwrap_or_else(|| text.chars().take(300).collect());
+            return Err(format!("HTTP {}：{message}", status.as_u16()));
+        }
+        let value = parsed.map_err(|e| format!("回复不是合法的 JSON：{e}"))?;
+        // 开发时在终端打印每次响应的用量（看提示词缓存有没有命中）、用时、结束原因和回复里的内容块（看调了哪个工具）
+        if cfg!(debug_assertions) {
+            let usage = &value["usage"];
+            let blocks: Vec<String> = value["content"]
+                .as_array()
+                .map(|blocks| {
+                    blocks
+                        .iter()
+                        .map(|b| match b["name"].as_str() {
+                            Some(name) => format!("{name}({} chars)", b["input"].to_string().chars().count()),
+                            None => b["type"].as_str().unwrap_or("?").to_string(),
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            eprintln!(
+                "[ai usage] {}s stop_reason={} blocks={} cache_creation_input_tokens={} cache_read_input_tokens={} input_tokens={} output_tokens={}",
+                started.elapsed().as_secs(),
+                value["stop_reason"].as_str().unwrap_or("?"),
+                blocks.join("+"),
+                usage["cache_creation_input_tokens"], usage["cache_read_input_tokens"], usage["input_tokens"], usage["output_tokens"],
+            );
+        }
+        return Ok(value);
+    }
+}
+
+/// 第 n 次重试前等待：有 retry-after 就按它（最多 20 秒），否则 1s、2s……
+async fn backoff(attempt: u32, retry_after: Option<u64>) {
+    let secs = retry_after.unwrap_or(1u64 << (attempt - 1)).min(20);
+    tokio::time::sleep(std::time::Duration::from_secs(secs)).await;
+}
+
+/// 第一次发请求时才创建（AI 助手关闭时什么都不做），之后复用连接。
+fn http_client() -> Result<&'static reqwest::Client, String> {
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    if let Some(client) = CLIENT.get() {
+        return Ok(client);
+    }
+    // reqwest 用的是 rustls-no-provider，必须先装好加密实现
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let client = reqwest::Client::builder()
+        .connect_timeout(std::time::Duration::from_secs(30))
+        .build()
+        .map_err(|e| format!("创建 HTTP 客户端失败：{}", error_chain(&e)))?;
+    Ok(CLIENT.get_or_init(|| client))
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
@@ -96,7 +277,11 @@ pub fn run() {
             save_config,
             load_image,
             read_text_file,
-            write_text_file
+            write_text_file,
+            ai_key_status,
+            ai_set_key,
+            ai_delete_key,
+            ai_messages
         ])
         .run(tauri::generate_context!())
         .expect("启动 ShaderMind 失败");

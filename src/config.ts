@@ -1,7 +1,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { CHANNEL_COUNT, type FilterMode, type WrapMode } from "./renderer";
 import { DEFAULT_SHADER } from "./glsl";
-import { DEFAULT_SETTINGS, sanitizeSettings, type EditorSettings } from "./settings";
+import { AI_PANEL_RATIO, DEFAULT_SETTINGS, sanitizeSettings, type EditorSettings } from "./settings";
 
 /** 单个纹理槽的持久化内容 —— 只存路径，不存图片数据。 */
 export interface ChannelConfig {
@@ -21,6 +21,10 @@ export interface AppConfig {
   editorRatio: number;
   /** 画布比例 [宽, 高]，模拟特效所贴面片的形状；null 表示填满预览区。 */
   canvasAspect: [number, number] | null;
+  /** AI 助手面板占编辑区高度的比例 */
+  aiPanelRatio: number;
+  /** AI 助手的「附上当前画面」勾没勾 */
+  aiAttachFrame: boolean;
   /** 编辑器外观与行为设置 */
   settings: EditorSettings;
 }
@@ -33,6 +37,8 @@ export function defaultConfig(): AppConfig {
     paused: false,
     editorRatio: 0.5,
     canvasAspect: null,
+    aiPanelRatio: AI_PANEL_RATIO.default,
+    aiAttachFrame: false,
     settings: { ...DEFAULT_SETTINGS },
   };
 }
@@ -87,6 +93,7 @@ function sanitize(value: unknown): AppConfig {
   }
 
   const ratio = typeof raw.editorRatio === "number" ? raw.editorRatio : fallback.editorRatio;
+  const aiRatio = typeof raw.aiPanelRatio === "number" ? raw.aiPanelRatio : fallback.aiPanelRatio;
 
   return {
     source: typeof raw.source === "string" ? migrateSource(raw.source) : fallback.source,
@@ -95,6 +102,8 @@ function sanitize(value: unknown): AppConfig {
     paused: raw.paused === true,
     editorRatio: Math.min(Math.max(ratio, 0.15), 0.85),
     canvasAspect: sanitizeAspect(raw.canvasAspect),
+    aiPanelRatio: Math.min(Math.max(aiRatio, AI_PANEL_RATIO.min), AI_PANEL_RATIO.max),
+    aiAttachFrame: raw.aiAttachFrame === true,
     settings: sanitizeSettings(raw.settings),
   };
 }
