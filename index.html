@@ -4,10 +4,12 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>ShaderMind</title>
-    <!-- 主题就绪前不显示界面，露出的是 WebView 自身的背景色（见 setWindowBackground），否则开发模式下会闪没有样式的页面 -->
-    <style>
-      html:not([data-theme-kind]) #app { visibility: hidden; }
-    </style>
+    <!--
+      主题就绪前不显示界面，露出的是 WebView 自身的背景色（见 setWindowBackground），否则开发模式下会闪没有样式的页面。
+      不能写成内联 style 标签：打包时 Tauri 会给它加 nonce，CSP 带上 nonce 后 unsafe-inline 就失效了，
+      CodeMirror 用脚本插入的样式会被全部拦掉，编辑器没有任何样式（开发模式不走这条路，只有打包后才看得出来）。
+    -->
+    <link rel="stylesheet" href="/src/preload.css" />
   </head>
   <body>
     <div id="app">
