@@ -84,6 +84,23 @@ interface Version {
   request: string;
 }
 
+/** 「用大模型再试」要重做的那一次修改 */
+interface Attempt {
+  /** 重做的起点：那次修改之前的代码，发给模型的是它 */
+  base: string;
+  /** 那次修改的结果：编辑器此刻的内容。新结果回来之前一直留着，失败了也不动 */
+  result: string;
+  /** 起点的编译报错和当时附的画面：编辑器里已经不是起点，现在编译、截图都拿不到 */
+  errors: string[];
+  frame?: FrameAttachment;
+  /** 把那一条显示成已撤销，或者恢复 */
+  markUndone(undone: boolean): void;
+}
+
+/** 撤销和重新应用记成新的一轮，不改历史里的旧内容：对话只追加，前面的缓存才读得到 */
+const actionTurn = (action: string): Turn => ({ request: `（${action}）`, summary: "好的，以编辑器里现在的代码为准。" });
+const undoTurn = (request: string) => actionTurn(`我撤销了「${request}」这次修改，代码回到了改之前`);
+
 function errorText(err: unknown): string {
   // Rust 侧的错误是字符串；其余是 Error
   return err instanceof Error ? err.message : String(err);
@@ -139,18 +156,13 @@ export class Assistant {
     this.history.push(turn);
   }
 
-  /** 撤销和重新应用记成新的一轮，不改历史里的旧内容：对话只追加，前面的缓存才读得到 */
-  private rememberAction(action: string): void {
-    this.remember({ request: `（${action}）`, summary: "好的，以编辑器里现在的代码为准。" });
-  }
-
   /** 一键撤销：编辑器还停在这一版时回到改之前；返回 null 表示成功，否则是不能撤销的原因 */
   private undo(version: Version): string | null {
     if (this.host.getSource() !== version.after) {
       return "这次修改之后代码又改过了，不能一键撤销（可以用 Ctrl+Z 逐步撤销）";
     }
     this.host.replaceSource(version.before);
-    this.rememberAction(`我撤销了「${version.request}」这次修改，代码回到了改之前`);
+    this.remember(undoTurn(version.request));
     return null;
   }
 
@@ -160,7 +172,20 @@ export class Assistant {
       return "撤销之后代码又改过了，不能重新应用（可以用 Ctrl+Y 逐步重做）";
     }
     this.host.replaceSource(version.after);
-    this.rememberAction(`我重新应用了「${version.request}」这次修改`);
+    this.remember(actionTurn(`我重新应用了「${version.request}」这次修改`));
+    return null;
+  }
+
+  /**
+   * 「用大模型再试」一次改过代码的请求。编辑器还停在这次的结果：模型从改之前的代码重做，结果回来之前不动编辑器。
+   * 已经撤销了：和普通请求一样从现在的代码开始。之后又改过代码就不发，免得在改过的代码上再改一遍。
+   * 返回 null 表示发出去了，否则是不能再试的原因。
+   */
+  private retryAttempt(request: string, attach: boolean, attempt: Attempt): string | null {
+    const current = this.host.getSource();
+    if (current === attempt.result) void this.send(request, attach, true, attempt);
+    else if (current === attempt.base) void this.send(request, attach, true);
+    else return "这次修改之后代码又改过了，不能用大模型重做（可以直接发一句新的要求）";
     return null;
   }
 
@@ -237,38 +262,41 @@ export class Assistant {
 
   /**
    * attach：用户勾了「附上当前画面」。
-   * upgrade：用户点了「用大模型再试」，这次请求的修改、修复、自检都用升级模型。之前的修改由面板先撤销，这里从编辑器现在的代码开始。
+   * upgrade：用户点了「用大模型再试」，这次请求的修改、修复、自检都用升级模型。
+   * from：再试的是一次改过代码的请求。模型从那次修改之前的代码重做，编辑器等结果回来才替换：
+   * 等待期间、失败时、模型没改时，那次的结果都原样留着。
    */
-  async send(request: string, attach = false, upgrade = false): Promise<void> {
+  async send(request: string, attach = false, upgrade = false, from?: Attempt): Promise<void> {
     if (this.busy || this.destroyed) return;
     const settings = this.host.settings();
     const model = upgrade ? settings.aiUpgradeModel : settings.aiModel;
     const view = this.panel.begin(request);
-    if (upgrade) view.note(`用 ${model} 再试`);
-    const retry = () => void this.send(request, attach, true);
+    if (upgrade) view.note(from ? `用 ${model} 再试：从上一次改之前的代码重做` : `用 ${model} 再试`);
+    const retry = () => void this.send(request, attach, true, from && this.host.getSource() === from.result ? from : undefined);
 
-    // 发请求时的编辑器内容：第一次的修改块对照它定位；之后每一步都要求编辑器还停在上一步应用后的样子
-    const snapshot = this.host.getSource();
+    // 发给模型的代码：第一次的修改块对照它定位
+    const snapshot = from ? from.base : this.host.getSource();
     // 编辑器为空开始的还是已有代码开始的：决定每一步接受哪些工具（请求里的工具永远是 TOOLS）
     const mode = modeFor(snapshot);
     // 先编译再截图：能编译时截到的就是这份代码的画面，不能编译时是上一次成功的画面（消息里会说明）
-    const errors = snapshot.trim() ? formatCompileErrors(this.host.compile(), snapshot) : [];
-    let frame: FrameAttachment | undefined;
-    if (attach) {
+    const errors = from ? from.errors : snapshot.trim() ? formatCompileErrors(this.host.compile(), snapshot) : [];
+    let frame = from?.frame;
+    if (attach && !from) {
       const shot = this.host.captureFrame();
       if (shot) {
         frame = { data: shot.dataUrl.slice(shot.dataUrl.indexOf(",") + 1), width: shot.width, height: shot.height, time: shot.time };
-        view.attachment(shot.dataUrl, `附上的画面：第 ${shot.time.toFixed(2)} 秒，${shot.width}×${shot.height}`);
       } else {
         view.note("预览还没有能画的着色器，这次没附画面", "warn");
       }
     }
+    if (frame) view.attachment(`data:image/jpeg;base64,${frame.data}`, `附上的画面：第 ${frame.time.toFixed(2)} 秒，${frame.width}×${frame.height}`);
     this.history = trimHistory(this.history, settings.aiHistoryTurns);
     const messages = buildMessages({
       request,
       source: snapshot,
       canvas: this.host.canvasSize(),
-      history: this.history,
+      // 再试时模型看到的是改之前的代码，要让它知道上一次的结果被撤了；编辑器真的换了才记进历史（见 finish）
+      history: from ? [...this.history, undoTurn(request)] : this.history,
       errors,
       frame,
     });
@@ -318,27 +346,30 @@ export class Assistant {
       return { ...outcome, message };
     };
 
-    /** 编辑器此刻应该是的内容；和它不一样说明用户在等待期间改过，不能再往上改 */
+    /** 模型认为现在的代码：它的修改块对照这个定位 */
     let expected = snapshot;
+    /** 编辑器此刻应该是的内容；和它不一样说明用户在等待期间改过，不能再往上改。只有再试的第一步和 expected 不同 */
+    let shown = from ? from.result : snapshot;
     /** 模型最近一次看到的完整代码：发请求时的代码、它自己整段写的、报错或预检打回时发给它的。自检时只发这之后改了什么 */
     let seen = snapshot;
     /** 第一步应用成功后才有值：之后再出问题，编辑器里已经是改过的代码 */
     let first: Done | null = null;
     const apply = (done: Done) => {
       if (this.destroyed) throw new Stop("AI 助手已关闭，后面的结果没有应用");
-      if (this.host.getSource() !== expected) {
+      if (this.host.getSource() !== shown) {
         throw new Stop(
           first
             ? "等待修复结果期间你改了代码，后面的修复没有应用；之前的改动还在编辑器里"
             : "等待回复期间编辑器里的代码改过了，这次的结果没有应用，请重新发送",
         );
       }
-      if (done.code !== expected) {
-        if (done.changes) this.host.applyChanges(done.changes);
+      if (done.code !== shown) {
+        // 再试的第一步：修改块是对照改之前的代码算的，编辑器里还是上一次的结果，只能整段替换（Ctrl+Z 一步回到上一次的结果）
+        if (done.changes && shown === expected) this.host.applyChanges(done.changes);
         else this.host.replaceSource(done.code);
       }
       // 以编辑器里实际的内容为准（比如模型给的 \r\n 会被编辑器统一成 \n），下一步的比对才不会误判
-      expected = this.host.getSource();
+      expected = shown = this.host.getSource();
       if (!done.changes) seen = expected;
     };
 
@@ -357,25 +388,45 @@ export class Assistant {
       const note = failed ? failed.note : `${fixes ? `（编译报错自动修了 ${fixes} 次）` : ""}${checkNote}`;
       // 历史里不存图片，只记一句当时附过画面，后面说「刚才那张图」时模型知道指的是什么
       const turn: Turn = { request: frame ? `${request}（附了当时的画面）` : request, summary: `${first.summary}${note}` };
+      if (from) this.remember(undoTurn(request));
       this.remember(turn);
+      // 再试的结果换掉了上一次的：那一条显示成已撤销，这一条的撤销回到上一次的结果
+      const superseded = from && expected !== from.result ? from : undefined;
+      superseded?.markUndone(true);
       if (expected === snapshot) {
         return failed ? view.fail(failed.message, retry) : view.done(`${first.summary}（代码没有变化）`, retry);
       }
-      const version: Version = { before: snapshot, after: expected, request };
+      const version: Version = { before: superseded ? superseded.result : snapshot, after: expected, request };
       view.applied({
         summary: first.summary,
         explains,
+        // 差异和说明都是模型相对它看到的代码做的，再试时也是相对改之前的代码，不是相对上一次的结果
         diff: diffLines(snapshot, expected),
         failed: failed?.message,
-        notice: describeChange(snapshot, expected, mode === "edit" && !first.changes),
-        retry,
-        undo: () => this.undo(version),
-        redo: () => this.redo(version),
+        notice:
+          from && !superseded
+            ? { text: "结果和上一次一样，编辑器里的代码没有变", warn: false }
+            : describeChange(snapshot, expected, mode === "edit" && !first.changes),
+        retry: (markUndone) => this.retryAttempt(request, attach, { base: snapshot, result: expected, errors, frame, markUndone }),
+        undo: () => {
+          const problem = this.undo(version);
+          if (!problem) superseded?.markUndone(false);
+          return problem;
+        },
+        redo: () => {
+          const problem = this.redo(version);
+          if (!problem) superseded?.markUndone(true);
+          return problem;
+        },
       });
     };
 
     try {
       const firstDone = await step(snapshot, firstStepTools(mode), `正在请求 ${model}…`);
+      // 再试时模型没有改（它认为改之前的代码就满足要求）：不退回去，上一次的结果留着
+      if (from && firstDone.code === snapshot) {
+        return view.done(`${firstDone.summary}（模型没有改，编辑器里还是上一次的结果）`, retry);
+      }
       apply(firstDone);
       first = firstDone;
       explains.push(...first.applied);

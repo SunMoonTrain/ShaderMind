@@ -46,8 +46,11 @@ export interface AppliedInfo {
   undo(): string | null;
   /** 撤销之后重新应用；返回值同上 */
   redo(): string | null;
-  /** 用升级模型把这句话重新发一次（面板先把这次修改撤销） */
-  retry(): void;
+  /**
+   * 用升级模型把这句话重做一次，结果回来之前编辑器不动。markUndone 把这一条显示成已撤销（新结果换掉了它）或恢复。
+   * 返回 null 表示发出去了，否则是不能再试的原因
+   */
+  retry(markUndone: (undone: boolean) => void): string | null;
 }
 
 /** 一次翻译的结果：说明、要注意的事、代码，可以复制或保存 */
@@ -69,7 +72,7 @@ export interface TranslatedInfo {
 /** 「用大模型再试」：请求进行中时由 AiPanel.setBusy 禁用 */
 function retryLink(onClick: () => void): HTMLButtonElement {
   const link = el("button", "ai-link ai-retry", "用大模型再试");
-  link.title = "用设置里的「升级模型」把这个请求重新发一次，费用比主模型高";
+  link.title = "用设置里的「升级模型」把这个请求重做一次，费用比主模型高；结果回来之前编辑器里的代码不动";
   link.addEventListener("click", onClick);
   return link;
 }
@@ -220,31 +223,34 @@ export class RequestView {
       this.root.classList.toggle("undone", undone);
     };
     syncUndo();
-    /** 撤销或重新应用；返回有没有成功 */
-    const toggleUndo = (): boolean => {
-      const problem = undone ? info.redo() : info.undo();
-      details.querySelector(".ai-undo-note")?.remove();
-      if (problem) {
-        bar.after(el("div", "ai-line ai-note warn ai-undo-note", problem));
-        this.changed();
-        return false;
-      }
-      undone = !undone;
+    /** 用户点了按钮，或者「用大模型再试」的结果换掉了这次修改。后者发生在别的条目进行中，这里不动日志的滚动位置 */
+    const setUndone = (on: boolean) => {
+      undone = on;
       if (undone) {
         this.root.classList.add("diff-collapsed");
         toggle.textContent = "显示差异";
       }
       syncUndo();
-      this.changed();
-      return true;
     };
-    undo.addEventListener("click", toggleUndo);
-    // 从这次修改之前的代码重新来：还没撤销的先撤销；撤销不了（之后又改过代码）就不发，免得在改过的代码上再改一遍
+    /** 按钮下面的一行：不能撤销或不能再试的原因 */
+    const report = (problem: string | null) => {
+      details.querySelector(".ai-undo-note")?.remove();
+      if (problem) bar.after(el("div", "ai-line ai-note warn ai-undo-note", problem));
+      this.changed();
+    };
+    undo.addEventListener("click", () => {
+      const problem = undone ? info.redo() : info.undo();
+      if (!problem) setUndone(!undone);
+      report(problem);
+    });
     bar.append(
       toggle,
       undo,
       retryLink(() => {
-        if (undone || toggleUndo()) info.retry();
+        const problem = info.retry(setUndone);
+        if (problem) report(problem);
+        // 发出去了：新的一条已经开始，日志要跟着它，这里不再滚动
+        else details.querySelector(".ai-undo-note")?.remove();
       }),
     );
     details.append(bar, renderDiff(info.diff));
