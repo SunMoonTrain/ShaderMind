@@ -166,6 +166,7 @@ export class SettingsPanel {
       this.editingSection(s),
       this.compileSection(s),
       this.aiSection(s),
+      this.formulaSection(s),
       this.shortcutSection(),
     );
 
@@ -585,6 +586,18 @@ export class SettingsPanel {
           (v) => `${v}%`,
           (v) => this.change({ aiCaptureQuality: v / 100 }),
         ),
+      ),
+    );
+    return sec;
+  }
+
+  private formulaSection(s: EditorSettings): HTMLElement {
+    const sec = this.section("公式视图");
+    sec.append(
+      this.row(
+        "启用公式视图",
+        "在编辑器右侧显示公式面板：mainImage 里每次赋值一行公式，光标停在哪条赋值，哪行公式就亮；点「探针」把这个量画到预览里。关闭时不显示面板，也不加载解析器",
+        this.toggle(s.formulaView, (v) => this.change({ formulaView: v })),
       ),
     );
     return sec;

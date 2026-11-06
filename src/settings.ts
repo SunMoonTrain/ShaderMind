@@ -54,6 +54,9 @@ export interface EditorSettings {
   aiCaptureWidth: number;
   /** 截图压成 JPEG 的质量（0..1） */
   aiCaptureQuality: number;
+
+  /** 公式视图：编辑器右侧显示公式面板。关闭时不加载解析器和 KaTeX，其余行为和没有这个功能时一样 */
+  formulaView: boolean;
 }
 
 export interface FontPreset {
@@ -110,6 +113,7 @@ export const DEFAULT_SETTINGS: EditorSettings = {
   aiPrecheckRetries: 1,
   aiCaptureWidth: 512,
   aiCaptureQuality: 0.85,
+  formulaView: false,
 };
 
 export const FONT_SIZE_RANGE = { min: 9, max: 32 };
@@ -128,6 +132,8 @@ export const AI_CAPTURE_WIDTH_RANGE = { min: 128, max: 1568 };
 export const AI_CAPTURE_QUALITY_RANGE = { min: 0.5, max: 0.95 };
 /** AI 助手面板占编辑区高度的比例（拖动面板上沿调整，和分栏比例一样存在配置里） */
 export const AI_PANEL_RATIO = { min: 0.15, max: 0.7, default: 0.38 };
+/** 公式面板的宽度（像素，拖动左沿调整，存在配置里）；collapsed 是收起后那一条的宽度 */
+export const FORMULA_PANEL_WIDTH = { min: 180, max: 900, default: 300, collapsed: 28 };
 
 /** 中文注释用的回退字体放在最后，保证等宽英文 + 清晰的中文。 */
 const FALLBACK_STACK = '"Cascadia Mono", Consolas, "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", monospace';
@@ -215,5 +221,6 @@ export function sanitizeSettings(value: unknown): EditorSettings {
     aiCaptureWidth: Math.round(clampNum(r.aiCaptureWidth, AI_CAPTURE_WIDTH_RANGE.min, AI_CAPTURE_WIDTH_RANGE.max, d.aiCaptureWidth)),
     aiCaptureQuality:
       Math.round(clampNum(r.aiCaptureQuality, AI_CAPTURE_QUALITY_RANGE.min, AI_CAPTURE_QUALITY_RANGE.max, d.aiCaptureQuality) * 100) / 100,
+    formulaView: bool(r.formulaView, d.formulaView),
   };
 }

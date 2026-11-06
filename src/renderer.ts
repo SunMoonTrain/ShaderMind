@@ -42,6 +42,11 @@ interface Uniforms {
   iChannel: (WebGLUniformLocation | null)[];
 }
 
+interface LinkedProgram {
+  program: WebGLProgram;
+  uniforms: Uniforms;
+}
+
 export const CHANNEL_COUNT = 4;
 
 /**
@@ -56,6 +61,8 @@ export class Renderer {
 
   private program: WebGLProgram | null = null;
   private uniforms: Uniforms | null = null;
+  /** 公式视图的探针版着色器：有它时预览显示它，program 还是用户的代码 */
+  private probe: LinkedProgram | null = null;
 
   private channelResolution = new Float32Array(CHANNEL_COUNT * 3).fill(1);
   private channelTime = new Float32Array(CHANNEL_COUNT);
@@ -130,6 +137,31 @@ export class Renderer {
    * 返回空数组表示成功；否则返回带编辑器行号的诊断信息，且画面保持不变。
    */
   compile(userSource: string): ShaderDiagnostic[] {
+    const linked = this.link(userSource);
+    if (Array.isArray(linked)) return linked;
+    if (this.program) this.gl.deleteProgram(this.program);
+    this.program = linked.program;
+    this.uniforms = linked.uniforms;
+    return [];
+  }
+
+  /** 编译探针版代码，成功就让预览显示它；用户的 program 不动。失败时返回诊断，显示的内容不变 */
+  compileProbe(probeSource: string): ShaderDiagnostic[] {
+    const linked = this.link(probeSource);
+    if (Array.isArray(linked)) return linked;
+    this.clearProbe();
+    this.probe = linked;
+    return [];
+  }
+
+  /** 退出探针，预览回到用户的代码 */
+  clearProbe(): void {
+    if (!this.probe) return;
+    this.gl.deleteProgram(this.probe.program);
+    this.probe = null;
+  }
+
+  private link(userSource: string): LinkedProgram | ShaderDiagnostic[] {
     const gl = this.gl;
     const userLines = userSource.split("\n").length;
     const stage = this.compileStage(gl.FRAGMENT_SHADER, buildFragmentSource(userSource));
@@ -163,12 +195,10 @@ export class Renderer {
         : [{ severity: "error", line: null, message: "着色器链接失败", raw: log }];
     }
 
-    if (this.program) gl.deleteProgram(this.program);
-    this.program = program;
     // 数组 uniform 在部分驱动上只认 "name[0]"
     const arrayLocation = (name: string) =>
       gl.getUniformLocation(program, name + "[0]") ?? gl.getUniformLocation(program, name);
-    this.uniforms = {
+    const uniforms: Uniforms = {
       iResolution: gl.getUniformLocation(program, "iResolution"),
       iTime: gl.getUniformLocation(program, "iTime"),
       iTimeDelta: gl.getUniformLocation(program, "iTimeDelta"),
@@ -183,7 +213,7 @@ export class Renderer {
         gl.getUniformLocation(program, "iChannel" + i),
       ),
     };
-    return [];
+    return { program, uniforms };
   }
 
   // ---------------------------------------------------------------- 纹理
@@ -325,12 +355,15 @@ export class Renderer {
    * 用当前的时间、输入和纹理画一帧到画布上；不推进时间和帧序号。没有可用的着色器时返回 false。
    * fixedTime：按这个时间画（截帧自检用），同一份代码每次画得一样，和用户怎么操作、什么时候截无关：
    * 帧序号、帧耗时、帧率按 60 fps 换算成固定值，鼠标当作没点过，日期固定成 2000 年 1 月 1 日 0 点过 fixedTime 秒。
+   * useProbe 为 false 时不管探针，画用户的代码（截帧给 AI 助手用）。
    */
-  private render(width: number, height: number, dt: number, fixedTime?: number): boolean {
+  private render(width: number, height: number, dt: number, fixedTime?: number, useProbe = true): boolean {
     const gl = this.gl;
-    if (!this.program || !this.uniforms) return false;
-    const u = this.uniforms;
-    gl.useProgram(this.program);
+    const probe = useProbe ? this.probe : null;
+    const program = probe ? probe.program : this.program;
+    const u = probe ? probe.uniforms : this.uniforms;
+    if (!program || !u) return false;
+    gl.useProgram(program);
 
     const [mx, my, cx, cy] = this.mouse;
     const date = new Date();
@@ -375,6 +408,7 @@ export class Renderer {
    *
    * fixedTime 为空时截的是当前画面（当前时间和输入）；给了就按这个时间画。按固定时间截完会在同一个任务里
    * 按当前时间再画一帧，屏幕上看到的始终是正常的画面，不会闪一下。
+   * 截的永远是用户代码的画面，探针打开时也一样（探针同样在同一个任务里画回去）。
    */
   capture(
     maxWidth: number,
@@ -382,7 +416,7 @@ export class Renderer {
     fixedTime?: number,
   ): { dataUrl: string; width: number; height: number; time: number; pixels: Uint8ClampedArray } | null {
     const [width, height] = this.resize();
-    if (!this.render(width, height, 0, fixedTime)) return null;
+    if (!this.render(width, height, 0, fixedTime, false)) return null;
 
     const scale = Math.min(1, maxWidth / width);
     const out = document.createElement("canvas");
@@ -392,7 +426,7 @@ export class Renderer {
     if (!ctx) return null;
     ctx.imageSmoothingQuality = "high";
     ctx.drawImage(this.canvas, 0, 0, out.width, out.height);
-    if (fixedTime !== undefined) this.render(width, height, 0);
+    if (fixedTime !== undefined || this.probe) this.render(width, height, 0);
     return {
       dataUrl: out.toDataURL("image/jpeg", quality),
       width: out.width,

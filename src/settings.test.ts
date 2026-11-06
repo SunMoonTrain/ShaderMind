@@ -43,6 +43,15 @@ describe("提示词缓存开关", () => {
   });
 });
 
+describe("公式视图开关", () => {
+  it("默认关（旧配置里没有这一项时也是关）；打开后保持开，类型不对时算关", () => {
+    expect(DEFAULT_SETTINGS.formulaView).toBe(false);
+    expect(sanitizeSettings({}).formulaView).toBe(false);
+    expect(sanitizeSettings({ formulaView: true }).formulaView).toBe(true);
+    expect(sanitizeSettings({ formulaView: "是" }).formulaView).toBe(false);
+  });
+});
+
 describe("截帧自检的默认值", () => {
   it("截帧时间点、轮数、阈值和方案文档的起始值一致，打回次数限制在范围内", () => {
     const d = sanitizeSettings({});

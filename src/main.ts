@@ -24,6 +24,7 @@ import {
 } from "./config";
 import { createEditor } from "./editor";
 import { THEMES, applyThemeVariables, findTheme, type ThemeDef } from "./editor/themes";
+import type { FormulaView } from "./formula/view";
 import { DEFAULT_SHADER, type ShaderDiagnostic } from "./glsl";
 import { CHANNEL_COUNT, Renderer } from "./renderer";
 import { FONT_SIZE_RANGE, sanitizeSettings, type EditorSettings } from "./settings";
@@ -136,9 +137,13 @@ async function main(): Promise<void> {
   let aiPanelRatio = config.aiPanelRatio;
   let aiAttachFrame = config.aiAttachFrame;
   let aiTranslateTarget = config.aiTranslateTarget;
+  let formulaPanelWidth = config.formulaPanelWidth;
+  let formulaPanelCollapsed = config.formulaPanelCollapsed;
   /** 是否编译成功过：决定出错时预览区的提示文字 */
   let everCompiled = false;
   let firstErrorLine: number | null = null;
+  /** 公式视图：开关打开时才有。声明在编辑器前面，因为编辑器一创建就会回调 onCursor */
+  let formula: FormulaView | null = null;
 
   const editor = createEditor({
     parent: el.editor,
@@ -156,6 +161,7 @@ async function main(): Promise<void> {
       el.sbSelection.hidden = info.selectedChars === 0 && info.selections === 1;
       el.sbSelection.textContent =
         info.selections > 1 ? `${info.selections} 个光标（已选 ${info.selectedChars}）` : `已选 ${info.selectedChars}`;
+      formula?.cursorMoved();
     },
   });
 
@@ -174,6 +180,8 @@ async function main(): Promise<void> {
       aiPanelRatio,
       aiAttachFrame,
       aiTranslateTarget,
+      formulaPanelWidth,
+      formulaPanelCollapsed,
       settings,
     };
   }
@@ -194,6 +202,7 @@ async function main(): Promise<void> {
     settings = next;
     editor.applySettings(settings);
     syncAssistant();
+    syncFormula();
     renderSettingsStatus();
     if (syncPanel) settingsPanel.sync(settings);
     scheduleSave();
@@ -252,6 +261,7 @@ async function main(): Promise<void> {
     const diagnostics = renderer.compile(editor.getSource());
     if (!diagnostics.some((d) => d.severity === "error")) everCompiled = true;
     showDiagnostics(diagnostics);
+    formula?.update();
     return diagnostics;
   }
 
@@ -314,6 +324,52 @@ async function main(): Promise<void> {
       assistant = null;
     }
     assistant?.applySettings(settings);
+  }
+
+  // ------------------------------------------------------------ 公式视图
+
+  let formulaLoading = false;
+
+  /**
+   * 按开关挂上 / 拆掉公式视图。解析器和 KaTeX 只在打开时才加载（动态 import），
+   * 关闭时这些代码都不会运行，其余行为和没有这个功能时完全一样。
+   */
+  function syncFormula(): void {
+    if (!settings.formulaView) {
+      formula?.destroy();
+      formula = null;
+      return;
+    }
+    if (formula || formulaLoading) return;
+    formulaLoading = true;
+    import("./formula/view")
+      .then(({ FormulaView }) => {
+        // 加载期间又关掉了
+        if (!settings.formulaView) return;
+        formula = new FormulaView({
+          workspace: el.workspace,
+          splitter: el.splitter,
+          canvasWrap: el.canvasWrap,
+          getSource: () => editor.getSource(),
+          cursor: () => editor.view.state.selection.main.head,
+          compileProbe: (code) => renderer.compileProbe(code),
+          clearProbe: () => renderer.clearProbe(),
+          panelWidth: formulaPanelWidth,
+          panelCollapsed: formulaPanelCollapsed,
+          setPanelWidth: (width) => {
+            formulaPanelWidth = width;
+            scheduleSave();
+          },
+          setPanelCollapsed: (collapsed) => {
+            formulaPanelCollapsed = collapsed;
+            scheduleSave();
+          },
+        });
+      })
+      .catch((err) => reportFileError("加载公式视图", err))
+      .finally(() => {
+        formulaLoading = false;
+      });
   }
 
   // ------------------------------------------------------------ 文件
@@ -523,6 +579,11 @@ async function main(): Promise<void> {
     }
     if (palette.isOpen || settingsPanel.isOpen) return;
 
+    // defaultPrevented：这次 Esc 已经被别的东西用掉了（关补全、关滑条、关查找框、关命令面板）
+    if (event.key === "Escape" && !event.defaultPrevented && formula?.exitProbe()) {
+      event.preventDefault();
+      return;
+    }
     if (event.key === " " && !isTypingTarget(event.target) && !(event.target instanceof HTMLButtonElement)) {
       event.preventDefault();
       togglePause();
@@ -751,6 +812,7 @@ async function main(): Promise<void> {
   updateFileLabel();
   renderSettingsStatus();
   syncAssistant();
+  syncFormula();
   compileNow();
   renderer.start();
   editor.focus();
