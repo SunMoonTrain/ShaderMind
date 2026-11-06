@@ -1,5 +1,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine as _;
@@ -7,6 +8,7 @@ use tauri::Manager;
 use tauri_plugin_window_state::StateFlags;
 
 const CONFIG_FILE: &str = "config.json";
+const WINDOW_SHOW_FALLBACK: Duration = Duration::from_secs(5);
 
 fn config_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
     let dir = app
@@ -84,13 +86,24 @@ fn write_text_file(path: String, contents: String) -> Result<(), String> {
 pub fn run() {
     tauri::Builder::default()
         // 记住窗口的尺寸与位置。不记 DECORATIONS：标题栏是自己画的，
-        // 否则旧版本存下的 decorated: true 会把系统标题栏恢复回来
+        // 否则旧版本存下的 decorated: true 会把系统标题栏恢复回来。
+        // 不记 VISIBLE：插件恢复时会立刻显示窗口，抢在前端应用主题之前
         .plugin(
             tauri_plugin_window_state::Builder::default()
-                .with_state_flags(StateFlags::all() & !StateFlags::DECORATIONS)
+                .with_state_flags(StateFlags::all() & !StateFlags::DECORATIONS & !StateFlags::VISIBLE)
                 .build(),
         )
         .plugin(tauri_plugin_dialog::init())
+        // 窗口平时由前端在主题就绪后显示；前端加载失败时靠这里兜底，否则窗口永远不出来
+        .setup(|app| {
+            if let Some(window) = app.get_webview_window("main") {
+                std::thread::spawn(move || {
+                    std::thread::sleep(WINDOW_SHOW_FALLBACK);
+                    let _ = window.show();
+                });
+            }
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             load_config,
             save_config,

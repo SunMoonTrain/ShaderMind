@@ -4,13 +4,17 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>ShaderMind</title>
+    <!-- 主题就绪前不显示界面，露出的是 WebView 自身的背景色（见 setWindowBackground），否则开发模式下会闪没有样式的页面 -->
+    <style>
+      html:not([data-theme-kind]) #app { visibility: hidden; }
+    </style>
   </head>
   <body>
     <div id="app">
       <!-- 系统标题栏已关闭，工具栏兼作标题栏：空白处可拖动窗口、双击最大化 -->
       <header class="toolbar" data-tauri-drag-region>
         <div class="brand" data-tauri-drag-region>
-          <img class="brand-mark" src="/src/assets/app-icon.svg" alt="" draggable="false" data-tauri-drag-region />
+          <img class="brand-mark" src="/src/assets/app-icon.svg" width="20" height="20" alt="" draggable="false" data-tauri-drag-region />
           <span data-tauri-drag-region>ShaderMind</span>
         </div>
 

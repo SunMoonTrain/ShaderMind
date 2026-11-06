@@ -8,6 +8,7 @@ import { gotoLine, openSearchPanel, selectSelectionMatches } from "@codemirror/s
 import { toggleComment } from "@codemirror/commands";
 import type { Command } from "@codemirror/view";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
+import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open, save } from "@tauri-apps/plugin-dialog";
 
@@ -21,7 +22,7 @@ import {
   type AppConfig,
 } from "./config";
 import { createEditor } from "./editor";
-import { THEMES, applyThemeVariables, findTheme } from "./editor/themes";
+import { THEMES, applyThemeVariables, findTheme, type ThemeDef } from "./editor/themes";
 import { DEFAULT_SHADER, type ShaderDiagnostic } from "./glsl";
 import { CHANNEL_COUNT, Renderer } from "./renderer";
 import { FONT_SIZE_RANGE, sanitizeSettings, type EditorSettings } from "./settings";
@@ -97,10 +98,21 @@ function isTypingTarget(target: EventTarget | null): boolean {
   return !!target.closest("input, select, textarea, .cm-editor, .overlay");
 }
 
+/** 窗口和 WebView 的底色跟随主题：页面还没画出来时（启动、重新加载）露出的就是它。 */
+async function setWindowBackground(theme: ThemeDef): Promise<void> {
+  try {
+    await getCurrentWebviewWindow().setBackgroundColor(theme.ui.bg);
+  } catch (err) {
+    console.warn("设置窗口底色失败", err);
+  }
+}
+
 async function main(): Promise<void> {
   const config = await loadConfig();
   let settings: EditorSettings = config.settings;
-  applyThemeVariables(findTheme(settings.theme));
+  const theme = findTheme(settings.theme);
+  applyThemeVariables(theme);
+  await setWindowBackground(theme);
   hydrateIcons();
 
   let renderer: Renderer;
@@ -166,7 +178,11 @@ async function main(): Promise<void> {
 
   function updateSettings(change: Partial<EditorSettings>, syncPanel = true): void {
     const next = sanitizeSettings({ ...settings, ...change });
-    if (next.theme !== settings.theme) applyThemeVariables(findTheme(next.theme));
+    if (next.theme !== settings.theme) {
+      const theme = findTheme(next.theme);
+      applyThemeVariables(theme);
+      void setWindowBackground(theme);
+    }
     settings = next;
     editor.applySettings(settings);
     renderSettingsStatus();
@@ -717,4 +733,14 @@ function setupWindowControls(appWindow: ReturnType<typeof getCurrentWindow>): vo
   appWindow.onResized(() => void syncMaximized()).catch((err) => console.warn("窗口尺寸监听注册失败", err));
 }
 
-void main();
+/** 窗口在配置里默认隐藏，主题和界面就绪后才显示，启动时就不会闪。 */
+async function showWindow(): Promise<void> {
+  try {
+    await getCurrentWindow().show();
+  } catch (err) {
+    console.warn("显示窗口失败", err);
+  }
+}
+
+// main 中途失败也要显示窗口，否则要等 Rust 侧的兜底定时器
+void main().finally(showWindow);
