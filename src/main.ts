@@ -135,6 +135,7 @@ async function main(): Promise<void> {
   let canvasAspect = config.canvasAspect;
   let aiPanelRatio = config.aiPanelRatio;
   let aiAttachFrame = config.aiAttachFrame;
+  let aiTranslateTarget = config.aiTranslateTarget;
   /** 是否编译成功过：决定出错时预览区的提示文字 */
   let everCompiled = false;
   let firstErrorLine: number | null = null;
@@ -172,6 +173,7 @@ async function main(): Promise<void> {
       canvasAspect,
       aiPanelRatio,
       aiAttachFrame,
+      aiTranslateTarget,
       settings,
     };
   }
@@ -290,6 +292,19 @@ async function main(): Promise<void> {
           setAttachFrame: (on) => {
             aiAttachFrame = on;
             scheduleSave();
+          },
+          translateTarget: () => aiTranslateTarget,
+          setTranslateTarget: (target) => {
+            aiTranslateTarget = target;
+            scheduleSave();
+          },
+          shaderPath: () => shaderPath,
+          channels: () => channels.toConfig(),
+          saveUnityShader: async (defaultPath, contents) => {
+            const chosen = await save({ defaultPath, filters: [{ name: "Unity 着色器", extensions: ["shader"] }] });
+            if (typeof chosen !== "string") return null;
+            await writeTextFile(chosen, contents);
+            return chosen;
           },
         },
         el.paneEditor,

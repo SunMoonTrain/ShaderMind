@@ -16,7 +16,7 @@ export interface DiffResult {
   removed: number;
 }
 
-const stripComments = (code: string) => code.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, " ");
+export const stripComments = (code: string) => code.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, " ");
 
 /**
  * 去掉注释和排版后的词法单元。不能简单删掉所有空白：`- -a` 和 `--a`、`#define F(x)` 和 `#define F (x)` 只差空白，意思却不一样。

@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { UnityTarget } from "./ai/unity";
 import { CHANNEL_COUNT, type FilterMode, type WrapMode } from "./renderer";
 import { DEFAULT_SHADER } from "./glsl";
 import { AI_PANEL_RATIO, DEFAULT_SETTINGS, sanitizeSettings, type EditorSettings } from "./settings";
@@ -25,6 +26,8 @@ export interface AppConfig {
   aiPanelRatio: number;
   /** AI 助手的「附上当前画面」勾没勾 */
   aiAttachFrame: boolean;
+  /** AI 助手的一键翻译选的是贴物体还是全屏 */
+  aiTranslateTarget: UnityTarget;
   /** 编辑器外观与行为设置 */
   settings: EditorSettings;
 }
@@ -39,6 +42,7 @@ export function defaultConfig(): AppConfig {
     canvasAspect: null,
     aiPanelRatio: AI_PANEL_RATIO.default,
     aiAttachFrame: false,
+    aiTranslateTarget: "object",
     settings: { ...DEFAULT_SETTINGS },
   };
 }
@@ -104,6 +108,7 @@ function sanitize(value: unknown): AppConfig {
     canvasAspect: sanitizeAspect(raw.canvasAspect),
     aiPanelRatio: Math.min(Math.max(aiRatio, AI_PANEL_RATIO.min), AI_PANEL_RATIO.max),
     aiAttachFrame: raw.aiAttachFrame === true,
+    aiTranslateTarget: raw.aiTranslateTarget === "fullscreen" ? "fullscreen" : "object",
     settings: sanitizeSettings(raw.settings),
   };
 }

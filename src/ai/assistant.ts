@@ -1,7 +1,8 @@
 import type { ShaderDiagnostic } from "../glsl";
+import type { FilterMode, WrapMode } from "../renderer";
 import type { EditorSettings } from "../settings";
 import { AiPanel } from "../ui/ai-panel";
-import { createMessage, type ContentBlockParam, type Message, type Usage } from "./api";
+import { createMessage, type ContentBlockParam, type Message, type MessageParam, type Usage } from "./api";
 import { describeChange, diffLines, sameCode } from "./diff";
 import type { AppliedEdit, Change } from "./patch";
 import { atSeconds, describeStats, firstVisibleFrame } from "./precheck";
@@ -23,6 +24,19 @@ import {
   type Turn,
 } from "./prompt";
 import { interpret, type Outcome, type ToolName } from "./reply";
+import {
+  UNITY_TARGET_LABELS,
+  WRITE_UNITY_SHADER_TOOL,
+  buildTranslateMessage,
+  interpretTranslation,
+  translateSystemFor,
+  unityChannelNotes,
+  unityFilePath,
+  unityHowTo,
+  withFileHeader,
+  type Translation,
+  type UnityTarget,
+} from "./unity";
 
 /** 助手需要从 ShaderMind 拿到 / 交还的东西。 */
 export interface AssistantHost {
@@ -49,6 +63,15 @@ export interface AssistantHost {
   /** 「附上当前画面」勾没勾，改了写回配置 */
   attachFrame(): boolean;
   setAttachFrame(on: boolean): void;
+  /** 一键翻译选的是贴物体还是全屏，改了写回配置 */
+  translateTarget(): UnityTarget;
+  setTranslateTarget(target: UnityTarget): void;
+  /** 编辑器里的代码对应的文件；还没保存时为空 */
+  shaderPath(): string | null;
+  /** 各纹理槽的设置；空槽为 null */
+  channels(): ({ wrap: WrapMode; filter: FilterMode } | null)[];
+  /** 弹出保存对话框，把翻译结果写进去；返回保存到的路径，取消时为 null */
+  saveUnityShader(defaultPath: string, contents: string): Promise<string | null>;
 }
 
 type Done = Extract<Outcome, { kind: "done" }> & { message: Message };
@@ -88,9 +111,12 @@ export class Assistant {
       parent,
       height: host.panelRatio(),
       attach: host.attachFrame(),
+      target: host.translateTarget(),
       onResize: (ratio) => host.setPanelRatio(ratio),
       onAttachChange: (on) => host.setAttachFrame(on),
+      onTargetChange: (target) => host.setTranslateTarget(target),
       onSend: (text, attach) => void this.send(text, attach),
+      onTranslate: (target) => void this.translate(target),
       onClear: () => (this.history = []),
     });
     this.applySettings(host.settings());
@@ -138,11 +164,88 @@ export class Assistant {
     return null;
   }
 
-  /** attach：用户勾了「附上当前画面」 */
-  async send(request: string, attach = false): Promise<void> {
+  /**
+   * 一键翻译（第 6 级）：把编辑器里的代码翻译成 Unity URP 的 .shader 文件，可以复制或保存。
+   * 不改编辑器里的代码，也不记进对话历史。本地检查没过就回传原因重给，次数和调用上限沿用修改的设置；
+   * 用完了还没过，结果连同问题一起显示给用户（检查只看文本，可能误报）。
+   * upgrade：用户点了「用大模型再试」，这次用升级模型。
+   */
+  async translate(target: UnityTarget, upgrade = false): Promise<void> {
     if (this.busy || this.destroyed) return;
     const settings = this.host.settings();
+    const model = upgrade ? settings.aiUpgradeModel : settings.aiModel;
+    const source = this.host.getSource();
+    const view = this.panel.begin(`翻译成 Unity 着色器（${UNITY_TARGET_LABELS[target]}）`);
+    if (upgrade) view.note(`用 ${model} 再试`);
+    const retry = () => void this.translate(target, true);
+    if (!source.trim()) return view.fail("编辑器是空的，没有可以翻译的代码");
+    // 编译不过的代码翻译出来也跑不了，先不花这次调用
+    const errors = formatCompileErrors(this.host.compile(), source);
+    if (errors.length) return view.fail(`代码现在编译不过，先修好再翻译。第一个错误：${errors[0]}`);
+
+    const shaderPath = this.host.shaderPath();
+    const messages: MessageParam[] = [
+      buildTranslateMessage({ source, target, shaderPath, canvas: this.host.canvasSize() }),
+    ];
+    const usages: Usage[] = [];
+    this.busy = true;
+    this.panel.setBusy(true);
+    try {
+      let result: Translation | null = null;
+      for (let retry = 0; !result; retry++) {
+        if (this.destroyed) throw new Stop("AI 助手已关闭，后面的请求没有发");
+        view.status(`正在翻译成 Unity 着色器（第 ${usages.length + 1}/${settings.aiMaxCalls} 次调用）`);
+        const message = await createMessage({
+          model,
+          max_tokens: settings.aiMaxTokens,
+          system: translateSystemFor(settings.aiPromptCache),
+          tools: [WRITE_UNITY_SHADER_TOOL],
+          tool_choice: { type: "auto", disable_parallel_tool_use: true },
+          messages: settings.aiPromptCache ? withHistoryBreakpoint(messages) : messages,
+        });
+        usages.push(message.usage);
+        view.usage(usages, settings.aiMaxCalls);
+        const outcome = interpretTranslation(message, target);
+        if (outcome.kind === "fail") throw new Stop(outcome.reason);
+        if (outcome.kind === "done") {
+          result = outcome.translation;
+        } else if (retry >= settings.aiPatchRetries || usages.length >= settings.aiMaxCalls) {
+          if (!outcome.draft) throw new Stop(`${outcome.reason}，没有翻译结果`);
+          result = outcome.draft;
+        } else {
+          view.note(`${outcome.reason}，已把原因回传给模型重给（${retry + 1}/${settings.aiPatchRetries}）`, "warn");
+          messages.push({ role: "assistant", content: message.content as ContentBlockParam[] }, outcome.reply);
+        }
+      }
+      const code = withFileHeader(result.shader, shaderPath, target);
+      view.translated({
+        summary: result.summary,
+        problems: result.problems,
+        notes: [...unityChannelNotes(source, this.host.channels()), ...result.notes],
+        howTo: unityHowTo(target),
+        code,
+        save: () => this.host.saveUnityShader(unityFilePath(shaderPath, target), code),
+        retry,
+      });
+    } catch (err) {
+      view.fail(errorText(err), retry);
+    } finally {
+      this.busy = false;
+      this.panel.setBusy(false);
+    }
+  }
+
+  /**
+   * attach：用户勾了「附上当前画面」。
+   * upgrade：用户点了「用大模型再试」，这次请求的修改、修复、自检都用升级模型。之前的修改由面板先撤销，这里从编辑器现在的代码开始。
+   */
+  async send(request: string, attach = false, upgrade = false): Promise<void> {
+    if (this.busy || this.destroyed) return;
+    const settings = this.host.settings();
+    const model = upgrade ? settings.aiUpgradeModel : settings.aiModel;
     const view = this.panel.begin(request);
+    if (upgrade) view.note(`用 ${model} 再试`);
+    const retry = () => void this.send(request, attach, true);
 
     // 发请求时的编辑器内容：第一次的修改块对照它定位；之后每一步都要求编辑器还停在上一步应用后的样子
     const snapshot = this.host.getSource();
@@ -184,7 +287,7 @@ export class Assistant {
       view.status(`${status}（第 ${usages.length + 1}/${settings.aiMaxCalls} 次调用）`);
       if (!frozenMark) markedUpTo = messages.length;
       const message = await createMessage({
-        model: settings.aiModel,
+        model,
         max_tokens: settings.aiMaxTokens,
         system: systemFor(settings.aiPromptCache),
         tools: TOOLS,
@@ -250,13 +353,13 @@ export class Assistant {
      * note 是记进对话历史的一句（下一次请求时模型能知道这次没做完）。
      */
     const finish = (failed?: { message: string; note: string }) => {
-      if (!first) return view.fail(failed?.message ?? "没有改代码");
+      if (!first) return view.fail(failed?.message ?? "没有改代码", retry);
       const note = failed ? failed.note : `${fixes ? `（编译报错自动修了 ${fixes} 次）` : ""}${checkNote}`;
       // 历史里不存图片，只记一句当时附过画面，后面说「刚才那张图」时模型知道指的是什么
       const turn: Turn = { request: frame ? `${request}（附了当时的画面）` : request, summary: `${first.summary}${note}` };
       this.remember(turn);
       if (expected === snapshot) {
-        return failed ? view.fail(failed.message) : view.done(`${first.summary}（代码没有变化）`);
+        return failed ? view.fail(failed.message, retry) : view.done(`${first.summary}（代码没有变化）`, retry);
       }
       const version: Version = { before: snapshot, after: expected, request };
       view.applied({
@@ -265,13 +368,14 @@ export class Assistant {
         diff: diffLines(snapshot, expected),
         failed: failed?.message,
         notice: describeChange(snapshot, expected, mode === "edit" && !first.changes),
+        retry,
         undo: () => this.undo(version),
         redo: () => this.redo(version),
       });
     };
 
     try {
-      const firstDone = await step(snapshot, firstStepTools(mode), `正在请求 ${settings.aiModel}…`);
+      const firstDone = await step(snapshot, firstStepTools(mode), `正在请求 ${model}…`);
       apply(firstDone);
       first = firstDone;
       explains.push(...first.applied);

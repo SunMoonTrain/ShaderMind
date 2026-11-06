@@ -26,6 +26,8 @@ export interface EditorSettings {
   aiEnabled: boolean;
   /** 主模型：修改、修复、自检都用它 */
   aiModel: string;
+  /** 升级模型：点「用大模型再试」时，这次请求的修改、修复、自检都用它 */
+  aiUpgradeModel: string;
   /** 单次回复的 max_tokens */
   aiMaxTokens: number;
   /** 上下文里保留最近几轮对话（只存「用户说了什么 + 一句话说明」，不存旧代码） */
@@ -92,6 +94,7 @@ export const DEFAULT_SETTINGS: EditorSettings = {
   compileDelay: 300,
   aiEnabled: false,
   aiModel: "claude-sonnet-5-5",
+  aiUpgradeModel: "claude-opus-5-5",
   aiMaxTokens: 32000,
   aiHistoryTurns: 6,
   aiPatchRetries: 1,
@@ -99,8 +102,9 @@ export const DEFAULT_SETTINGS: EditorSettings = {
   aiMaxCalls: 6,
   aiPromptCache: true,
   aiSelfCheckRounds: 1,
-  aiCaptureTime: 1.0,
-  // 避开整数秒和 0.5 秒的倍数（周期效果常在这些时刻回到起点），前后都有（一次性的效果可能很快结束，也可能很晚才出现）
+  // 截帧时间点和备用时间点都避开整数秒和 0.5 秒的倍数：周期效果常在这些时刻回到起点，每秒一轮的圆环在第 1 秒只剩中心一个点（实测）
+  aiCaptureTime: 1.3,
+  // 备用时间点前后都有：一次性的效果可能很快结束，也可能很晚才出现
   aiCaptureBackupTimes: [0.37, 1.73, 3.19],
   aiFlatThreshold: 0.001,
   aiPrecheckRetries: 1,
@@ -196,6 +200,7 @@ export function sanitizeSettings(value: unknown): EditorSettings {
     compileDelay: Math.round(clampNum(r.compileDelay, 50, 3000, d.compileDelay)),
     aiEnabled: bool(r.aiEnabled, d.aiEnabled),
     aiModel: typeof r.aiModel === "string" && r.aiModel.trim() ? r.aiModel.trim() : d.aiModel,
+    aiUpgradeModel: typeof r.aiUpgradeModel === "string" && r.aiUpgradeModel.trim() ? r.aiUpgradeModel.trim() : d.aiUpgradeModel,
     aiMaxTokens: Math.round(clampNum(r.aiMaxTokens, AI_MAX_TOKENS_RANGE.min, AI_MAX_TOKENS_RANGE.max, d.aiMaxTokens)),
     aiHistoryTurns: Math.round(clampNum(r.aiHistoryTurns, AI_HISTORY_RANGE.min, AI_HISTORY_RANGE.max, d.aiHistoryTurns)),
     aiPatchRetries: Math.round(clampNum(r.aiPatchRetries, AI_PATCH_RETRY_RANGE.min, AI_PATCH_RETRY_RANGE.max, d.aiPatchRetries)),

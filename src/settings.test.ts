@@ -22,6 +22,19 @@ describe("预检备用时间点", () => {
   });
 });
 
+describe("模型", () => {
+  it("默认值和方案文档一致（旧配置里没有升级模型时也是默认值）", () => {
+    expect(sanitizeSettings({}).aiModel).toBe("claude-sonnet-5-5");
+    expect(sanitizeSettings({}).aiUpgradeModel).toBe("claude-opus-5-5");
+  });
+
+  it("手填的名字去掉首尾空白；留空或者类型不对时用默认值", () => {
+    expect(sanitizeSettings({ aiUpgradeModel: "  claude-x  " }).aiUpgradeModel).toBe("claude-x");
+    expect(sanitizeSettings({ aiUpgradeModel: "   " }).aiUpgradeModel).toBe("claude-opus-5-5");
+    expect(sanitizeSettings({ aiUpgradeModel: 5 }).aiUpgradeModel).toBe("claude-opus-5-5");
+  });
+});
+
 describe("提示词缓存开关", () => {
   it("默认开（旧配置里没有这一项时也是开）；关掉后保持关", () => {
     expect(sanitizeSettings({}).aiPromptCache).toBe(true);
@@ -33,11 +46,15 @@ describe("提示词缓存开关", () => {
 describe("截帧自检的默认值", () => {
   it("截帧时间点、轮数、阈值和方案文档的起始值一致，打回次数限制在范围内", () => {
     const d = sanitizeSettings({});
-    expect(d.aiCaptureTime).toBe(1);
+    expect(d.aiCaptureTime).toBe(1.3);
     expect(d.aiSelfCheckRounds).toBe(1);
     expect(d.aiFlatThreshold).toBe(0.001);
     expect(d.aiPrecheckRetries).toBe(1);
     expect(sanitizeSettings({ aiPrecheckRetries: 99 }).aiPrecheckRetries).toBe(3);
     expect(sanitizeSettings({ aiPrecheckRetries: -1 }).aiPrecheckRetries).toBe(0);
+  });
+
+  it("配置里存过的截帧时间点保持不变，新的默认值只对没存过的配置生效", () => {
+    expect(sanitizeSettings({ aiCaptureTime: 1 }).aiCaptureTime).toBe(1);
   });
 });

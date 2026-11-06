@@ -465,15 +465,25 @@ export class SettingsPanel {
       ),
     );
 
-    const model = el("input", "text-input") as HTMLInputElement;
-    model.value = s.aiModel;
-    model.spellcheck = false;
-    model.addEventListener("change", () => {
-      const v = model.value.trim();
-      if (v) this.change({ aiModel: v });
-      else model.value = s.aiModel;
-    });
-    sec.append(this.row("主模型", "修改、修复、自检都用这个模型", model));
+    const modelField = (value: string, commit: (v: string) => void) => {
+      const model = el("input", "text-input") as HTMLInputElement;
+      model.value = value;
+      model.spellcheck = false;
+      model.addEventListener("change", () => {
+        const v = model.value.trim();
+        if (v) commit(v);
+        else model.value = value;
+      });
+      return model;
+    };
+    sec.append(this.row("主模型", "修改、修复、自检都用这个模型", modelField(s.aiModel, (v) => this.change({ aiModel: v }))));
+    sec.append(
+      this.row(
+        "升级模型",
+        "点「用大模型再试」时，这次请求的修改、修复、自检都用这个模型；费用比主模型高，只有手动点才用",
+        modelField(s.aiUpgradeModel, (v) => this.change({ aiUpgradeModel: v })),
+      ),
+    );
 
     sec.append(
       this.row(
@@ -492,7 +502,7 @@ export class SettingsPanel {
     sec.append(
       this.row(
         "修改块对不上时重给",
-        "模型给的修改块在代码里找不到或不唯一，或者写到一半超过单次回复上限时，整次修改都不应用，把原因回传给模型重给的次数；0 = 不重给",
+        "模型给的修改块在代码里找不到或不唯一，或者写到一半超过单次回复上限时，整次修改都不应用，把原因回传给模型重给的次数；翻译结果没过本地检查时也按这个次数重给。0 = 不重给",
         this.slider(s.aiPatchRetries, AI_PATCH_RETRY_RANGE.min, AI_PATCH_RETRY_RANGE.max, 1, (v) => `${v} 次`, (v) => this.change({ aiPatchRetries: v })),
       ),
     );
@@ -527,7 +537,7 @@ export class SettingsPanel {
     sec.append(
       this.row(
         "截帧时间点",
-        "自检截帧时把 iTime 固定在这个秒数（鼠标当作没点过，日期也固定），同一份代码每次截出的画面相同",
+        "自检截帧时把 iTime 固定在这个秒数（鼠标当作没点过，日期也固定），同一份代码每次截出的画面相同。默认避开整数秒：周期效果常在整数秒回到起点",
         this.numberField(s.aiCaptureTime, AI_CAPTURE_TIME_RANGE.min, AI_CAPTURE_TIME_RANGE.max, 0.1, (v) => this.change({ aiCaptureTime: v })),
       ),
     );

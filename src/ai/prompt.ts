@@ -11,7 +11,7 @@ import { describeFailure, type EditBlock, type EditFailure } from "./patch";
 import { atSeconds, type FlatFrames } from "./precheck";
 
 /** 内置 uniform 的含义，和 renderer.ts 每帧上传的值一致。名字和类型见头部原文。 */
-const UNIFORM_MEANINGS: [string, string][] = [
+export const UNIFORM_MEANINGS: [string, string][] = [
   ["iResolution", "画布的像素尺寸（已乘 DPR）；z 恒为 1.0。画布比例由用户在预览区设置，不一定是 16:9"],
   ["iTime", "运行秒数，用户可以暂停或归零"],
   ["iTimeDelta", "上一帧耗时（秒），暂停时为 0"],

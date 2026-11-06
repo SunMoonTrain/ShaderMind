@@ -1,5 +1,6 @@
 import type { Usage } from "../ai/api";
 import type { DiffResult } from "../ai/diff";
+import { UNITY_TARGET_LABELS, type UnityTarget } from "../ai/unity";
 import { AI_PANEL_RATIO } from "../settings";
 import { icon } from "./icons";
 
@@ -45,6 +46,32 @@ export interface AppliedInfo {
   undo(): string | null;
   /** 撤销之后重新应用；返回值同上 */
   redo(): string | null;
+  /** 用升级模型把这句话重新发一次（面板先把这次修改撤销） */
+  retry(): void;
+}
+
+/** 一次翻译的结果：说明、要注意的事、代码，可以复制或保存 */
+export interface TranslatedInfo {
+  summary: string;
+  /** 本地检查没过的地方 */
+  problems: string[];
+  /** 模型提醒用户在 Unity 里要注意的事 */
+  notes: string[];
+  /** 这份着色器在 Unity 里怎么用 */
+  howTo: string;
+  code: string;
+  /** 弹出保存对话框；返回保存到的路径，取消时为 null */
+  save(): Promise<string | null>;
+  /** 用升级模型重新翻译一次 */
+  retry(): void;
+}
+
+/** 「用大模型再试」：请求进行中时由 AiPanel.setBusy 禁用 */
+function retryLink(onClick: () => void): HTMLButtonElement {
+  const link = el("button", "ai-link ai-retry", "用大模型再试");
+  link.title = "用设置里的「升级模型」把这个请求重新发一次，费用比主模型高";
+  link.addEventListener("click", onClick);
+  return link;
 }
 
 function renderDiff(diff: DiffResult): HTMLElement {
@@ -139,12 +166,24 @@ export class RequestView {
     this.changed();
   }
 
-  done(summary: string): void {
+  done(summary: string, retry?: () => void): void {
     this.end("ai-reply", summary);
+    this.retryBar(retry);
   }
 
-  fail(message: string): void {
+  /** retry：这个失败换个模型可能有用时才给（比如代码编译不过就不给，先修好才行） */
+  fail(message: string, retry?: () => void): void {
     this.end("ai-error", message);
+    this.retryBar(retry);
+  }
+
+  /** 没有改代码时没有差异栏，「用大模型再试」单独放一行 */
+  private retryBar(retry?: () => void): void {
+    if (!retry) return;
+    const bar = el("div", "ai-diff-bar");
+    bar.append(retryLink(retry));
+    this.root.insertBefore(bar, this.usageEl);
+    this.changed();
   }
 
   /** 改动已应用：列出每块的说明、差异和撤销按钮；没成功时在说明下面标出原因 */
@@ -181,12 +220,14 @@ export class RequestView {
       this.root.classList.toggle("undone", undone);
     };
     syncUndo();
-    undo.addEventListener("click", () => {
+    /** 撤销或重新应用；返回有没有成功 */
+    const toggleUndo = (): boolean => {
       const problem = undone ? info.redo() : info.undo();
       details.querySelector(".ai-undo-note")?.remove();
       if (problem) {
         bar.after(el("div", "ai-line ai-note warn ai-undo-note", problem));
-        return this.changed();
+        this.changed();
+        return false;
       }
       undone = !undone;
       if (undone) {
@@ -195,9 +236,70 @@ export class RequestView {
       }
       syncUndo();
       this.changed();
-    });
-    bar.append(toggle, undo);
+      return true;
+    };
+    undo.addEventListener("click", toggleUndo);
+    // 从这次修改之前的代码重新来：还没撤销的先撤销；撤销不了（之后又改过代码）就不发，免得在改过的代码上再改一遍
+    bar.append(
+      toggle,
+      undo,
+      retryLink(() => {
+        if (undone || toggleUndo()) info.retry();
+      }),
+    );
     details.append(bar, renderDiff(info.diff));
+
+    this.root.insertBefore(details, this.usageEl);
+    this.changed();
+  }
+
+  /** 翻译完成：「未经 Unity 编译验证」、用法、要注意的事、复制和保存、代码 */
+  translated(info: TranslatedInfo): void {
+    this.end("ai-reply", info.summary);
+    const details = el("div", "ai-details");
+    details.append(el("div", "ai-line ai-note warn", "未经 Unity 编译验证：这里没有 Unity，只做了本地的文本检查"));
+    for (const problem of info.problems) details.append(el("div", "ai-line ai-note warn", `本地检查没过：${problem}`));
+    details.append(el("div", "ai-line ai-note", info.howTo));
+    for (const note of info.notes) details.append(el("div", "ai-line ai-explain", note));
+    if (this.usageTotal) details.append(el("div", "ai-line ai-usage", this.usageTotal));
+
+    const bar = el("div", "ai-diff-bar");
+    bar.append(el("span", "ai-diff-stat", `${info.code.split("\n").length} 行`));
+    /** 按钮下面的一行结果：复制或保存成功、失败的原因 */
+    const report = (text: string, kind: "info" | "warn" = "info") => {
+      details.querySelector(".ai-save-note")?.remove();
+      bar.after(el("div", `ai-line ai-note ${kind} ai-save-note`, text));
+      this.changed();
+    };
+    const copy = el("button", "ai-link", "复制");
+    copy.addEventListener("click", () => {
+      navigator.clipboard.writeText(info.code).then(
+        () => report("已复制到剪贴板"),
+        (err) => report(`复制失败：${String(err)}`, "warn"),
+      );
+    });
+    const save = el("button", "ai-link", "保存为 .shader…");
+    save.addEventListener("click", () => {
+      // 对话框还开着时不再弹一个
+      save.disabled = true;
+      info
+        .save()
+        .then(
+          (path) => {
+            if (path) report(`已保存到 ${path}`);
+          },
+          (err) => report(`保存失败：${String(err)}`, "warn"),
+        )
+        .finally(() => (save.disabled = false));
+    });
+    const toggle = el("button", "ai-link", "收起代码");
+    toggle.addEventListener("click", () => {
+      const collapsed = this.root.classList.toggle("diff-collapsed");
+      toggle.textContent = collapsed ? "显示代码" : "收起代码";
+      this.changed();
+    });
+    bar.append(copy, save, toggle, retryLink(info.retry));
+    details.append(bar, el("pre", "ai-diff ai-code", info.code));
 
     this.root.insertBefore(details, this.usageEl);
     this.changed();
@@ -210,11 +312,15 @@ export interface AiPanelOptions {
   height: number;
   /** 「附上当前画面」一开始勾没勾 */
   attach: boolean;
+  /** 一键翻译一开始选的是贴物体还是全屏 */
+  target: UnityTarget;
   /** 拖动上沿调整高度后调用（松手时） */
   onResize(height: number): void;
   onAttachChange(on: boolean): void;
+  onTargetChange(target: UnityTarget): void;
   /** attach：勾了「附上当前画面」 */
   onSend(text: string, attach: boolean): void;
+  onTranslate(target: UnityTarget): void;
   onClear(): void;
 }
 
@@ -227,6 +333,7 @@ export class AiPanel {
   private readonly log: HTMLElement;
   private readonly input: HTMLTextAreaElement;
   private readonly sendBtn: HTMLButtonElement;
+  private readonly translateBtn: HTMLButtonElement;
   private readonly attach: HTMLInputElement;
   private readonly modelEl: HTMLElement;
   private busy = false;
@@ -302,7 +409,28 @@ export class AiPanel {
     this.attach.checked = options.attach;
     this.attach.addEventListener("change", () => options.onAttachChange(this.attach.checked));
     attachLabel.append(this.attach, el("span", "", "附上当前画面"));
-    tools.append(attachLabel);
+    tools.append(attachLabel, el("span", "ai-fill"));
+
+    // 一键翻译：贴物体 / 全屏二选一（记在配置里），翻译的是编辑器里现在的代码
+    let target = options.target;
+    const segmented = el("div", "segmented ai-target");
+    const targetButtons = (["object", "fullscreen"] as const).map((value) => {
+      const button = el("button", value === target ? "on" : "", UNITY_TARGET_LABELS[value]);
+      button.title = value === "object" ? "材质贴在模型上，模型的 uv 对应整个画布" : "配合 URP 的 Full Screen Pass Renderer Feature，铺满屏幕";
+      button.addEventListener("click", () => {
+        target = value;
+        targetButtons.forEach((b) => b.classList.toggle("on", b === button));
+        options.onTargetChange(value);
+      });
+      return button;
+    });
+    segmented.append(...targetButtons);
+    this.translateBtn = el("button", "btn ai-translate", "翻译成 Unity");
+    this.translateBtn.title = "把编辑器里的代码翻译成 Unity URP 的 .shader 文件，不改编辑器里的代码。未经 Unity 编译验证";
+    this.translateBtn.addEventListener("click", () => {
+      if (!this.busy) options.onTranslate(target);
+    });
+    tools.append(segmented, this.translateBtn);
 
     root.append(resizer, header, this.log, compose, tools);
     options.parent.append(root);
@@ -352,6 +480,8 @@ export class AiPanel {
   setBusy(busy: boolean): void {
     this.busy = busy;
     this.sendBtn.disabled = busy;
+    this.translateBtn.disabled = busy;
+    this.log.querySelectorAll<HTMLButtonElement>(".ai-retry").forEach((link) => (link.disabled = busy));
   }
 
   focus(): void {
@@ -364,7 +494,7 @@ export class AiPanel {
     this.log.querySelectorAll(".ai-entry:not(.diff-collapsed)").forEach((entry) => {
       entry.classList.add("diff-collapsed");
       entry.querySelectorAll<HTMLButtonElement>(".ai-diff-bar .ai-link").forEach((b) => {
-        if (b.textContent === "收起差异") b.textContent = "显示差异";
+        if (b.textContent?.startsWith("收起")) b.textContent = b.textContent.replace("收起", "显示");
       });
     });
     const entry = el("div", "ai-entry");

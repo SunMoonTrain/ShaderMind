@@ -55,7 +55,7 @@ export interface FlatFrames {
   message: string;
 }
 
-/** 「第 1.00、0.37 秒」 */
+/** 「第 1.30、0.37 秒」 */
 export const atSeconds = (times: readonly number[]) => `第 ${times.map((t) => t.toFixed(2)).join("、")} 秒`;
 
 export type CheckedFrame<T> =
@@ -67,8 +67,8 @@ export type CheckedFrame<T> =
 /**
  * 依次按各个时间点截帧做预检，截到第一张通过的就停。只多画几帧，不花额度。
  *
- * 第一个是设置里的截帧时间点，通过了就只截这一帧。只看它会误判：每秒一轮的圆环在第 1 秒正好回到起点、
- * 只剩中心一个点（实测），一次性的效果可能已经结束。所以它判为单色时再看备用时间点，都是单色才算不通过。
+ * 第一个是设置里的截帧时间点，通过了就只截这一帧。只看它会误判：周期效果可能正好回到起点（每秒一轮的圆环在第 1 秒
+ * 只剩中心一个点，实测），一次性的效果可能已经结束。所以它判为单色时再看备用时间点，都是单色才算不通过。
  * 没有能画的着色器时返回 null。
  */
 export function firstVisibleFrame<T extends { pixels: ArrayLike<number> }>(

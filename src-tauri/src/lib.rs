@@ -231,8 +231,9 @@ async fn ai_messages(
                 })
                 .unwrap_or_default();
             eprintln!(
-                "[ai usage] {}s stop_reason={} blocks={} cache_creation_input_tokens={} cache_read_input_tokens={} input_tokens={} output_tokens={}",
+                "[ai usage] {}s model={} stop_reason={} blocks={} cache_creation_input_tokens={} cache_read_input_tokens={} input_tokens={} output_tokens={}",
                 started.elapsed().as_secs(),
+                value["model"].as_str().unwrap_or("?"),
                 value["stop_reason"].as_str().unwrap_or("?"),
                 blocks.join("+"),
                 usage["cache_creation_input_tokens"], usage["cache_read_input_tokens"], usage["input_tokens"], usage["output_tokens"],
