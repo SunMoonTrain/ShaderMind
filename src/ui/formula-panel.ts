@@ -1,5 +1,6 @@
-import { probeKey, type AssignRow, type Row } from "../formula/model";
-import { FORMULA_PANEL_WIDTH } from "../settings";
+import { probeKey, type AssignRow, type Graph, type Row } from "../formula/model";
+import { FORMULA_PANEL_WIDTH, type FormulaTab } from "../settings";
+import { FormulaGraph } from "./formula-graph";
 import { icon } from "./icons";
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] {
@@ -18,25 +19,31 @@ export interface FormulaPanelOptions {
   before: HTMLElement;
   width: number;
   collapsed: boolean;
+  tab: FormulaTab;
   renderTex(target: HTMLElement, tex: string): void;
   onResize(width: number): void;
   onCollapse(collapsed: boolean): void;
+  onTab(tab: FormulaTab): void;
   onProbe(row: AssignRow): void;
 }
 
 /**
- * 编辑器右侧的公式面板：每行一条公式，旁边是探针按钮。
+ * 编辑器右侧的公式面板，两个页签：依赖图是主视图；逐行是调试视图，每行一条公式，旁边是探针按钮。
  * 只在公式视图开启时创建，关闭时整个移除。
  */
 export class FormulaPanel {
   private readonly root: HTMLElement;
   private readonly list: HTMLElement;
+  private readonly graph: FormulaGraph;
+  private readonly tabButtons = new Map<FormulaTab, HTMLElement>();
   private readonly status: HTMLElement;
   private readonly hintEl: HTMLElement;
   private readonly count: HTMLElement;
   private readonly rowEls = new Map<number, HTMLElement>();
   private width: number;
   private collapsed: boolean;
+  private tab: FormulaTab;
+  private assignCount = 0;
   private activeId: number | null = null;
   private probeKey: string | null = null;
   private hintTimer = 0;
@@ -44,6 +51,7 @@ export class FormulaPanel {
   constructor(private readonly options: FormulaPanelOptions) {
     this.width = options.width;
     this.collapsed = options.collapsed;
+    this.tab = options.tab;
 
     const root = el("aside", "formula-panel");
     this.root = root;
@@ -77,16 +85,56 @@ export class FormulaPanel {
     collapse.addEventListener("click", () => this.setCollapsed(!this.collapsed));
     header.append(el("span", "formula-title", "公式视图"), this.count, el("span", "ai-fill"), collapse);
 
+    const tabs = el("div", "formula-tabs");
+    tabs.setAttribute("role", "tablist");
+    for (const [tab, label] of [["graph", "依赖图"], ["rows", "逐行"]] as const) {
+      const button = el("button", "formula-tab", label);
+      button.setAttribute("role", "tab");
+      // 不抢焦点：切完页签还能接着在编辑器里打字
+      button.addEventListener("mousedown", (event) => event.preventDefault());
+      button.addEventListener("click", () => this.setTab(tab));
+      this.tabButtons.set(tab, button);
+      tabs.append(button);
+    }
+
     this.status = el("div", "formula-status");
     this.status.hidden = true;
+    this.graph = new FormulaGraph({ renderTex: options.renderTex });
+    tabs.append(el("span", "ai-fill"), this.graph.fitButton);
     this.list = el("div", "formula-list");
     this.hintEl = el("div", "formula-hint");
     this.hintEl.hidden = true;
 
-    root.append(resizer, header, this.status, this.list, this.hintEl);
+    root.append(resizer, header, tabs, this.status, this.graph.root, this.list, this.hintEl);
     options.parent.insertBefore(root, options.before);
     options.parent.classList.add("formula-on");
     this.applyLayout();
+    this.applyTab();
+  }
+
+  private setTab(tab: FormulaTab): void {
+    if (tab === this.tab) return;
+    this.tab = tab;
+    this.applyTab();
+    this.options.onTab(tab);
+    // 逐行页签藏着的时候算不出位置：切回来时把光标对应的行滚到可见
+    if (tab === "rows") this.syncActive(true);
+  }
+
+  private applyTab(): void {
+    for (const [tab, button] of this.tabButtons) {
+      button.classList.toggle("on", tab === this.tab);
+      button.setAttribute("aria-selected", String(tab === this.tab));
+    }
+    this.list.hidden = this.tab !== "rows";
+    this.graph.root.hidden = this.tab !== "graph";
+    this.graph.fitButton.hidden = this.tab !== "graph";
+    this.syncCount();
+  }
+
+  private syncCount(): void {
+    if (this.tab === "rows") this.count.textContent = this.assignCount ? `${this.assignCount} 条赋值` : "";
+    else this.count.textContent = this.graph.boxCount ? `${this.graph.boxCount} 个盒子` : "";
   }
 
   private applyLayout(): void {
@@ -128,11 +176,16 @@ export class FormulaPanel {
 
   setRows(rows: Row[]): void {
     this.rowEls.clear();
-    const assigns = rows.filter((row) => row.kind === "assign").length;
-    this.count.textContent = assigns ? `${assigns} 条赋值` : "";
+    this.assignCount = rows.filter((row) => row.kind === "assign").length;
     this.list.replaceChildren(...rows.map((row) => (row.kind === "assign" ? this.assignRow(row) : this.blockRow(row))));
     this.syncActive(false);
     this.syncProbe();
+    this.syncCount();
+  }
+
+  setGraph(graph: Graph | null, error?: string): void {
+    this.graph.setGraph(graph, error);
+    this.syncCount();
   }
 
   private blockRow(row: Extract<Row, { kind: "block" }>): HTMLElement {
@@ -210,6 +263,7 @@ export class FormulaPanel {
 
   destroy(): void {
     clearTimeout(this.hintTimer);
+    this.graph.destroy();
     this.root.remove();
     const { parent } = this.options;
     parent.classList.remove("formula-on");

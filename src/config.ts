@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { UnityTarget } from "./ai/unity";
 import { CHANNEL_COUNT, type FilterMode, type WrapMode } from "./renderer";
 import { DEFAULT_SHADER } from "./glsl";
-import { AI_PANEL_RATIO, DEFAULT_SETTINGS, FORMULA_PANEL_WIDTH, sanitizeSettings, type EditorSettings } from "./settings";
+import { AI_PANEL_RATIO, DEFAULT_SETTINGS, FORMULA_PANEL_WIDTH, sanitizeSettings, type EditorSettings, type FormulaTab } from "./settings";
 
 /** 单个纹理槽的持久化内容 —— 只存路径，不存图片数据。 */
 export interface ChannelConfig {
@@ -32,6 +32,8 @@ export interface AppConfig {
   formulaPanelWidth: number;
   /** 公式面板收起了没有 */
   formulaPanelCollapsed: boolean;
+  /** 公式面板显示哪个页签 */
+  formulaPanelTab: FormulaTab;
   /** 编辑器外观与行为设置 */
   settings: EditorSettings;
 }
@@ -49,6 +51,7 @@ export function defaultConfig(): AppConfig {
     aiTranslateTarget: "object",
     formulaPanelWidth: FORMULA_PANEL_WIDTH.default,
     formulaPanelCollapsed: false,
+    formulaPanelTab: "graph",
     settings: { ...DEFAULT_SETTINGS },
   };
 }
@@ -118,6 +121,7 @@ function sanitize(value: unknown): AppConfig {
     aiTranslateTarget: raw.aiTranslateTarget === "fullscreen" ? "fullscreen" : "object",
     formulaPanelWidth: Math.min(Math.max(formulaWidth, FORMULA_PANEL_WIDTH.min), FORMULA_PANEL_WIDTH.max),
     formulaPanelCollapsed: raw.formulaPanelCollapsed === true,
+    formulaPanelTab: raw.formulaPanelTab === "rows" ? "rows" : "graph",
     settings: sanitizeSettings(raw.settings),
   };
 }

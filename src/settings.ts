@@ -135,6 +135,9 @@ export const AI_PANEL_RATIO = { min: 0.15, max: 0.7, default: 0.38 };
 /** 公式面板的宽度（像素，拖动左沿调整，存在配置里）；collapsed 是收起后那一条的宽度 */
 export const FORMULA_PANEL_WIDTH = { min: 180, max: 900, default: 300, collapsed: 28 };
 
+/** 公式面板的页签：依赖图是主视图，逐行是调试视图 */
+export type FormulaTab = "graph" | "rows";
+
 /** 中文注释用的回退字体放在最后，保证等宽英文 + 清晰的中文。 */
 const FALLBACK_STACK = '"Cascadia Mono", Consolas, "Microsoft YaHei UI", "Microsoft YaHei", "PingFang SC", monospace';
 

@@ -41,9 +41,56 @@ export interface BlockRow {
   depth: number;
   /** 循环：这一级原样显示，标注「未折叠」 */
   unfolded: boolean;
+  /** return、break 这些语句。只有依赖图的内容面板显示，逐行页签不显示 */
+  exit?: boolean;
+  /** 语句开头的源码位置：依赖图的内容面板靠它找注释 */
+  from?: number;
 }
 
 export type Row = AssignRow | BlockRow;
+
+/** 依赖图内容面板里的一行：可以带源码注释，显示在它上面 */
+export type GraphRow = Row & { notes?: string[] };
+
+/**
+ * 依赖图里的东西。盒子：输出、变量、辅助函数、代码块；灰标签：内建输入、输入类变量。
+ */
+export type GraphNodeKind = "output" | "variable" | "function" | "block" | "builtin" | "inputVar";
+
+export interface GraphNode {
+  id: string;
+  kind: GraphNodeKind;
+  /** 盒子上写的字：col⁽²⁾、sdGlass、循环 · 第 71 行 */
+  label: string;
+  /** 函数定义、代码块上面的源码注释 */
+  notes: string[];
+  /** 代入后的公式，一行一条。多出来的行：按分量写入、中间版本被别处读到、中间版本太长不代入、长的求和按项分行 */
+  tex: string[];
+  /** tex 每一行上面显示的源码注释。同一段注释在一个盒子里只出现一次 */
+  texNotes: string[][];
+  /** 并进这个盒子的短变量：不出盒子，名字留在公式里，式子列在公式下面（「其中」） */
+  where: string[];
+  /** where 每一行上面显示的源码注释 */
+  whereNotes: string[][];
+  /** 辅助函数的「其中」、代码块的块内逐行骨架 */
+  rows: GraphRow[];
+  /** 直接依赖的盒子 */
+  deps: string[];
+  /** 直接依赖的灰标签 */
+  inputs: string[];
+  /** 直接用到它的盒子和灰标签 */
+  users: string[];
+  /** 代码块：块里赋值、块外用到的变量 */
+  flows: string[];
+  /** 节点高度：到叶子的最长路径。灰标签不参与分层，是 -1 */
+  layer: number;
+}
+
+export interface Graph {
+  nodes: GraphNode[];
+  /** 顶层盒子，也就是输出 */
+  top: string;
+}
 
 export interface Skeleton {
   rows: Row[];
@@ -51,6 +98,9 @@ export interface Skeleton {
   mainFrom: number;
   /** mainImage 第一个参数的名字：探针写到这里（不一定叫 fragColor） */
   outParam: string;
+  /** 依赖图；建图出错时是 null，这时看 graphError，逐行页签不受影响 */
+  graph?: Graph | null;
+  graphError?: string;
 }
 
 export type ParseOutcome =
@@ -65,11 +115,15 @@ export function probeKey(row: AssignRow): string {
 
 const SUPERSCRIPT = "⁰¹²³⁴⁵⁶⁷⁸⁹";
 
+/** 带版本的名字：col⁽²⁾。gate：if 两个分支汇合之后的值，带一撇，和分支里的版本分开：col⁽²′⁾ */
+export function versionLabel(name: string, version: number, gate = false): string {
+  const digits = [...String(version)].map((d) => SUPERSCRIPT[Number(d)]).join("");
+  return `${name}⁽${digits}${gate ? "′" : ""}⁾`;
+}
+
 /** 探针角标上的名字：col⁽²⁾；只赋值过一次的变量没有上标 */
 export function rowLabel(row: AssignRow): string {
-  if (row.versions <= 1) return row.name;
-  const digits = [...String(row.version)].map((d) => SUPERSCRIPT[Number(d)]).join("");
-  return `${row.name}⁽${digits}⁾`;
+  return row.versions <= 1 ? row.name : versionLabel(row.name, row.version);
 }
 
 /**

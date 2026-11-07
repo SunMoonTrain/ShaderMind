@@ -1,4 +1,4 @@
-import { parse } from "@shaderfrog/glsl-parser";
+import { generate, parse } from "@shaderfrog/glsl-parser";
 
 import { FRAGMENT_HEADER } from "../glsl";
 import type { AssignRow, BlockRow, ParseOutcome, ProbeSite, Row, Skeleton } from "./model";
@@ -8,6 +8,10 @@ const PARSE_OPTIONS = { quiet: true, includeLocation: true, stage: "fragment" } 
 
 /** 版本上标：浅灰，暗色和亮色主题上都看得清（KaTeX 的颜色不能写 CSS 变量） */
 const VERSION_COLOR = "#888888";
+export const versionSup = (version: number | string) => `^{\\textcolor{${VERSION_COLOR}}{(${version})}}`;
+
+/** 能展开成分段函数的 if 最多几条语句 */
+const PIECEWISE_MAX_STATEMENTS = 3;
 
 /** 这一级能探针的类型。float 用色图，vec3 直接当颜色 */
 const PROBE_TYPES = new Set(["float", "vec3"]);
@@ -29,6 +33,16 @@ function builtinVariables(): Map<string, string> {
   return vars;
 }
 
+/** 着色器头部实际注入的 uniform 和 in 变量（vUV 这种），直接读头部，不另外写一份清单 */
+export function headerInputs(): { uniforms: Set<string>; varyings: Set<string> } {
+  const uniforms = new Set<string>();
+  const varyings = new Set<string>();
+  for (const m of FRAGMENT_HEADER.matchAll(/^(uniform|in)\s+\w+\s+(\w+)/gm)) {
+    (m[1] === "uniform" ? uniforms : varyings).add(m[2]);
+  }
+  return { uniforms, varyings };
+}
+
 const start = (node: Node): number => node.location.start.offset;
 /** 节点的 location.end 把后面的空白和注释也算进去了，语句的结束要用分号的开头算 */
 const semiEnd = (statement: Node): number => start(statement.semi) + 1;
@@ -37,8 +51,14 @@ const semiEnd = (statement: Node): number => start(statement.semi) + 1;
  * 解析器只认顶层的预处理指令，写在函数里的 #if 整份都解析不了，而且 #define 也不需要它展开。
  * 所以先把所有指令换成等长的空格（保持位置不变），#define 和 #if 块的范围这里自己记。
  */
-function blankDirectives(source: string): { text: string; macros: Map<string, string>; conditionals: [number, number][] } {
+function blankDirectives(source: string): {
+  text: string;
+  macros: Map<string, string>;
+  macroBodies: Map<string, string>;
+  conditionals: [number, number][];
+} {
   const macros = new Map<string, string>();
+  const macroBodies = new Map<string, string>();
   const conditionals: [number, number][] = [];
   const open: number[] = [];
   const text = source.replace(DIRECTIVE, (line: string, offset: number) => {
@@ -50,27 +70,117 @@ function blankDirectives(source: string): { text: string; macros: Map<string, st
     } else if (m?.[1] === "define") {
       // 带参数的宏不记：调用处的类型不知道
       const def = /^(\w+)(\(?)([\s\S]*)$/.exec(m[2]);
-      if (def && !def[2]) {
-        macros.set(def[1], def[3].replace(/\\\r?\n/g, " ").replace(/\/\*[\s\S]*?\*\/|\/\/.*/g, "").trim());
+      if (def) {
+        const body = def[3].replace(/\\\r?\n/g, " ").replace(/\/\*[\s\S]*?\*\/|\/\/.*/g, "").trim();
+        macroBodies.set(def[1], body);
+        if (!def[2]) macros.set(def[1], body);
       }
     }
     return line.replace(/[^\r\n]/g, " ");
   });
-  return { text, macros, conditionals };
+  return { text, macros, macroBodies, conditionals };
 }
 
 const oneLine = (text: string) => text.replace(/\s+/g, " ").trim();
 
-const isStepOperator = (op: unknown) => op === "++" || op === "--";
+export const isStepOperator = (op: unknown) => op === "++" || op === "--";
 
 /** a.x++ 的 ++ 在后缀链的最后；返回运算符和被加的东西（a.x），不是 i++ 这种写法时返回 null */
-function postfixStep(node: Node): { op: string; target: Node } | null {
+export function postfixStep(node: Node): { op: string; target: Node } | null {
   if (node.type !== "postfix") return null;
   const { base, suffixes } = postfixChain(node);
   const op = suffixes[suffixes.length - 1].literal;
   if (!isStepOperator(op)) return null;
   const target = suffixes.slice(0, -1).reduce((expression, postfix) => ({ type: "postfix", expression, postfix }), base);
   return { op, target };
+}
+
+/**
+ * 一条赋值语句（x = a、x += a、x++）写到哪里、写的值是什么。复合赋值的值写成 x + a 的语法树，
+ * 打印器和普通的二元运算一样处理。不是赋值时返回 null。
+ */
+export function assignmentParts(node: Node): { left: Node; value: Node; plain: boolean } | null {
+  const binary = (op: string, left: Node, right: Node) => ({ type: "binary", operator: { literal: op }, left, right });
+  const one = { type: "int_constant", token: "1" };
+  if (node.type === "assignment") {
+    const op: string = node.operator.literal;
+    return op === "="
+      ? { left: node.left, value: node.right, plain: true }
+      : { left: node.left, value: binary(op.slice(0, -1), node.left, node.right), plain: false };
+  }
+  const postfix = postfixStep(node);
+  if (postfix) return { left: postfix.target, value: binary(postfix.op === "++" ? "+" : "-", postfix.target, one), plain: false };
+  if (node.type === "unary" && isStepOperator(node.operator.literal)) {
+    return { left: node.expression, value: binary(node.operator.literal === "++" ? "+" : "-", node.expression, one), plain: false };
+  }
+  return null;
+}
+
+/** 写到的变量：col、col.x、a[i] 的 col；写到别的东西上时返回 null */
+export function assignedBase(left: Node): Node | null {
+  let base = left;
+  while (base.type === "group" || base.type === "postfix") base = base.expression;
+  return base.type === "identifier" ? base : null;
+}
+
+export interface PiecewiseTarget {
+  /** 左边的源码，同一个目标在两个分支里要写得一样 */
+  key: string;
+  left: Node;
+  then: Node | null;
+  otherwise: Node | null;
+}
+
+/**
+ * 能展开成分段函数的 if：只含赋值、不超过 3 条语句、没有嵌套控制流。返回每个被赋值的目标，顺序和代码一样。
+ * 一个分支里写同一个目标两次的不展开：分段函数的每一段只有一个式子。
+ */
+export function piecewiseTargets(node: Node, text: string): PiecewiseTarget[] | null {
+  const assignments = (branch: Node | undefined): Node[] | null => {
+    if (!branch) return [];
+    const statements: Node[] = branch.type === "compound_statement" ? branch.statements : [branch];
+    const out: Node[] = [];
+    for (const s of statements) {
+      if (s.type !== "expression_statement" || !s.expression || !assignmentParts(s.expression)) return null;
+      out.push(s.expression);
+    }
+    return out;
+  };
+  const thenList = assignments(node.body);
+  const elseList = assignments(node.else?.[1]);
+  if (!thenList || !elseList) return null;
+  const count = thenList.length + elseList.length;
+  if (count === 0 || count > PIECEWISE_MAX_STATEMENTS) return null;
+
+  const targets = new Map<string, PiecewiseTarget>();
+  const add = (expression: Node, slot: "then" | "otherwise"): boolean => {
+    const { left, value } = assignmentParts(expression)!;
+    if (!assignedBase(left)) return false;
+    const key = sourceOf(left, text);
+    const target = targets.get(key) ?? { key, left, then: null, otherwise: null };
+    if (target[slot]) return false;
+    target[slot] = value;
+    targets.set(key, target);
+    return true;
+  };
+  if (!thenList.every((e) => add(e, "then")) || !elseList.every((e) => add(e, "otherwise"))) return null;
+  // col 和 col.x 不能混着写：分段函数说不清
+  const names = [...targets.values()].map((t) => assignedBase(t.left)!.identifier);
+  if (new Set(names).size !== names.length) return null;
+  return [...targets.values()];
+}
+
+/** 表达式的源码，去掉 location.end 带上的空白和注释。合成的节点没有位置 */
+export function sourceOf(node: Node, text: string): string {
+  if (node.location) return text.slice(start(node), node.location.end.offset).replace(/\/\*[\s\S]*?\*\/|\/\/.*/g, "").replace(/\s+/g, "");
+  return generate(node).replace(/\s+/g, "");
+}
+
+export interface BuilderOptions {
+  /** 依赖图的内容面板用：return、break 也显示一行，并记下每个控制语句对应哪几行 */
+  detail?: boolean;
+  /** 辅助函数：顶层的简单 if 写成分段函数，其余 if 标注「未折叠」 */
+  functionBody?: boolean;
 }
 
 interface Context {
@@ -83,20 +193,29 @@ interface Context {
 /** 一行公式：版本上标要等全部走完才知道，所以先记下怎么拼 */
 type PendingRow = { row: AssignRow; build: (sup: string) => string } | { row: BlockRow; build?: undefined };
 
-class SkeletonBuilder implements TexEnv {
+export class SkeletonBuilder implements TexEnv {
   readonly functions = new Map<string, { ret: string; params: string[] }[]>();
   readonly structs = new Map<string, Map<string, string>>();
+  /** 语法树节点（赋值、声明、i++）对应哪一行：依赖图靠它拿到和逐行页签一样的版本号 */
+  readonly rowOf = new Map<Node, AssignRow>();
+  /** 逐行页签的公式不变；依赖图的内容面板窄，长公式要能折行 */
+  readonly graphStyle: boolean;
   private readonly scopes: Map<string, string>[] = [builtinVariables(), new Map()];
   private readonly printer = new TexPrinter(this);
   private readonly pending: PendingRow[] = [];
   private readonly macroTypes = new Map<string, string>();
+  private readonly spans = new Map<Node, [number, number]>();
+  private kept = new Set<Row>();
   private outParamOk = false;
 
   constructor(
     private readonly text: string,
     private readonly macros: Map<string, string>,
     private readonly conditionals: [number, number][],
-  ) {}
+    private readonly options: BuilderOptions = {},
+  ) {
+    this.graphStyle = !!options.detail;
+  }
 
   // ------------------------------------------------------------ 类型环境
 
@@ -176,8 +295,8 @@ class SkeletonBuilder implements TexEnv {
 
   // ------------------------------------------------------------ 一行公式
 
-  private pushBlock(text: string, depth: number, unfolded = false): void {
-    this.pending.push({ row: { kind: "block", text, depth, unfolded } });
+  private pushBlock(text: string, depth: number, unfolded = false, node?: Node): void {
+    this.pending.push({ row: { kind: "block", text, depth, unfolded, ...(this.options.detail && node ? { from: start(node) } : {}) } });
   }
 
   private pushAssign(
@@ -185,28 +304,35 @@ class SkeletonBuilder implements TexEnv {
     range: [number, number],
     context: Context,
     site: ProbeSite | null,
+    key: Node,
     build: (sup: string) => string,
   ): void {
     const type = this.lookup(name) ?? UNKNOWN;
     const probeable = PROBE_TYPES.has(type);
     const blocked = probeable ? this.blockedReason(range[0], context, site) : null;
-    this.pending.push({
-      build,
-      row: {
-        kind: "assign",
-        id: 0,
-        name,
-        version: 0,
-        versions: 0,
-        tex: "",
-        from: range[0],
-        to: range[1],
-        depth: context.depth,
-        probeable,
-        site: probeable && !blocked ? site : null,
-        blocked,
-      },
-    });
+    const row: AssignRow = {
+      kind: "assign",
+      id: 0,
+      name,
+      version: 0,
+      versions: 0,
+      tex: "",
+      from: range[0],
+      to: range[1],
+      depth: context.depth,
+      probeable,
+      site: probeable && !blocked ? site : null,
+      blocked,
+    };
+    this.rowOf.set(key, row);
+    this.pending.push({ build, row });
+  }
+
+  /** return、break 这些语句：只有依赖图的内容面板才显示，直接照抄源码 */
+  private pushExit(node: Node, context: Context): void {
+    if (!this.options.detail) return;
+    const text = oneLine(this.text.slice(start(node), semiEnd(node)));
+    this.pending.push({ row: { kind: "block", text, depth: context.depth, unfolded: false, exit: true, from: start(node) } });
   }
 
   private blockedReason(from: number, context: Context, site: ProbeSite | null): string | null {
@@ -244,19 +370,19 @@ class SkeletonBuilder implements TexEnv {
     const { name, build } = this.left(node.left);
     if (op === "=") {
       const rhs = this.printer.expr(node.right).tex;
-      this.pushAssign(name, range, context, site, (sup) => `${build(sup)} = ${rhs}`);
+      this.pushAssign(name, range, context, site, node, (sup) => `${build(sup)} = ${rhs}`);
     } else {
       const rhs = this.printer.binary(op.slice(0, -1), node.left, node.right).tex;
-      this.pushAssign(name, range, context, site, (sup) => `${build(sup)} \\leftarrow ${rhs}`);
+      this.pushAssign(name, range, context, site, node, (sup) => `${build(sup)} \\leftarrow ${rhs}`);
     }
   }
 
   /** i++ / --i：和 i += 1 一样 */
-  private step(target: Node, op: string, range: [number, number], context: Context, site: ProbeSite | null): void {
+  private step(node: Node, target: Node, op: string, range: [number, number], context: Context, site: ProbeSite | null): void {
     const { name, build } = this.left(target);
     const one = { type: "int_constant", token: "1" };
     const rhs = this.printer.binary(op === "++" ? "+" : "-", target, one).tex;
-    this.pushAssign(name, range, context, site, (sup) => `${build(sup)} \\leftarrow ${rhs}`);
+    this.pushAssign(name, range, context, site, node, (sup) => `${build(sup)} \\leftarrow ${rhs}`);
   }
 
   /** 在表达式里找赋值。右边先算，所以 x = y = 0 是 y 一行在前，x 一行在后 */
@@ -277,11 +403,11 @@ class SkeletonBuilder implements TexEnv {
     }
     const postfix = postfixStep(node);
     if (postfix) {
-      this.step(postfix.target, postfix.op, range ?? this.ownRange(node), context, site);
+      this.step(node, postfix.target, postfix.op, range ?? this.ownRange(node), context, site);
       return;
     }
     if (node.type === "unary" && isStepOperator(node.operator.literal)) {
-      this.step(node.expression, node.operator.literal, range ?? this.ownRange(node), context, site);
+      this.step(node, node.expression, node.operator.literal, range ?? this.ownRange(node), context, site);
       return;
     }
     for (const key of Object.keys(node)) {
@@ -314,7 +440,7 @@ class SkeletonBuilder implements TexEnv {
       // 光标停在类型名或分号上也算这条声明：第一个从语句开头算，最后一个算到分号
       const from = i === 0 ? range[0] : start(d);
       const to = i === count - 1 ? range[1] : this.ownRange(d)[1];
-      this.pushAssign(name, [from, to], context, site, (sup) => `${nameTex(name)}${sup} = ${rhs}`);
+      this.pushAssign(name, [from, to], context, site, d, (sup) => `${nameTex(name)}${sup} = ${rhs}`);
     });
   }
 
@@ -338,6 +464,12 @@ class SkeletonBuilder implements TexEnv {
   }
 
   private statement(node: Node, context: Context): void {
+    const from = this.pending.length;
+    this.statementRows(node, context);
+    if (this.options.detail) this.spans.set(node, [from, this.pending.length]);
+  }
+
+  private statementRows(node: Node, context: Context): void {
     switch (node.type) {
       case "compound_statement":
         this.block(node.statements, { ...context, braceless: false });
@@ -358,11 +490,11 @@ class SkeletonBuilder implements TexEnv {
         return;
       case "while_statement":
         this.collect(node.condition, { ...context, inLoop: true }, null);
-        this.pushBlock(`while ${this.headText(node)}`, context.depth, true);
+        this.pushBlock(`while ${this.headText(node)}`, context.depth, true, node);
         this.branch(node.body, { ...context, depth: context.depth + 1, inLoop: true });
         return;
       case "do_statement":
-        this.pushBlock(`do … while ${this.headText(node)}`, context.depth, true);
+        this.pushBlock(`do … while ${this.headText(node)}`, context.depth, true, node);
         this.branch(node.body, { ...context, depth: context.depth + 1, inLoop: true });
         this.collect(node.expression, { ...context, inLoop: true }, null);
         return;
@@ -371,6 +503,12 @@ class SkeletonBuilder implements TexEnv {
         return;
       case "return_statement":
         this.collect(node.expression, context, null);
+        this.pushExit(node, context);
+        return;
+      case "break_statement":
+      case "continue_statement":
+      case "discard_statement":
+        this.pushExit(node, context);
         return;
       default:
         return;
@@ -382,9 +520,25 @@ class SkeletonBuilder implements TexEnv {
     return oneLine(this.text.slice(start(node.lp), start(node.rp) + 1));
   }
 
+  /** 函数顶层的简单 if：每个被赋值的目标写成一行分段函数 */
+  private piecewiseRows(node: Node, context: Context): boolean {
+    const targets = piecewiseTargets(node, this.text);
+    if (!targets) return false;
+    const range: [number, number] = [start(node), start(node)];
+    for (const target of targets) {
+      const { name, build } = this.left(target.left);
+      const cases = { type: "cases", then: target.then ?? target.left, condition: node.condition, otherwise: target.otherwise ?? target.left };
+      const rhs = this.printer.expr(cases).tex;
+      this.pushAssign(name, range, context, null, target, (sup) => `${build(sup)} = ${rhs}`);
+    }
+    return true;
+  }
+
   private ifStatement(node: Node, context: Context, keyword: string): void {
+    const atFunctionTop = !!this.options.functionBody && context.depth === 0;
+    if (atFunctionTop && keyword === "if" && this.piecewiseRows(node, context)) return;
     this.collect(node.condition, context, null);
-    this.pushBlock(`${keyword} ${this.headText(node)}`, context.depth);
+    this.pushBlock(`${keyword} ${this.headText(node)}`, context.depth, atFunctionTop, node);
     const inner = { ...context, depth: context.depth + 1 };
     this.branch(node.body, inner);
     const other = node.else?.[1];
@@ -397,7 +551,7 @@ class SkeletonBuilder implements TexEnv {
   }
 
   private forStatement(node: Node, context: Context): void {
-    this.pushBlock(`for ${this.headText(node)}`, context.depth, true);
+    this.pushBlock(`for ${this.headText(node)}`, context.depth, true, node);
     const inner: Context = { depth: context.depth + 1, inLoop: true, braceless: false };
     this.scopes.push(new Map());
     const initEnd = start(node.initSemi) + 1;
@@ -411,7 +565,7 @@ class SkeletonBuilder implements TexEnv {
 
   private switchStatement(node: Node, context: Context): void {
     this.collect(node.expression, context, null);
-    this.pushBlock(`switch ${this.headText(node)}`, context.depth);
+    this.pushBlock(`switch ${this.headText(node)}`, context.depth, false, node);
     this.scopes.push(new Map());
     for (const item of node.cases ?? []) {
       const label = item.type === "default_case" ? "default:" : `case ${oneLine(this.text.slice(start(item.test), start(item.colon)))}:`;
@@ -447,6 +601,39 @@ class SkeletonBuilder implements TexEnv {
     return { rows: this.finish(), mainFrom: start(main), outParam };
   }
 
+  /**
+   * 辅助函数盒子的内容：f(参数) = 返回表达式，局部变量逐行列在 rows 里。
+   * 只有函数最后一条语句是 return 时才有返回表达式；提前 return 的留在 rows 里。
+   */
+  buildFunction(program: Node[], fn: Node): { tex: string; rows: Row[] } {
+    this.collectGlobals(program);
+    this.scopes.push(new Map());
+    const params: Node[] = fn.prototype.parameters ?? [];
+    const names: string[] = [];
+    for (const p of params) {
+      if (!p.identifier) continue;
+      this.declare(p.identifier.identifier, this.printer.specifierType(p.specifier));
+      const out = /"(out|inout)"/.exec(JSON.stringify(p.qualifier ?? []));
+      names.push(`${out ? `\\mathrm{${out[1]}}\\,` : ""}${nameTex(p.identifier.identifier)}`);
+    }
+    const statements: Node[] = fn.body.statements;
+    const last = statements[statements.length - 1];
+    const finalReturn = last?.type === "return_statement" && last.expression ? last : null;
+    const context = { depth: 0, inLoop: false, braceless: false };
+    for (const statement of finalReturn ? statements.slice(0, -1) : statements) this.statement(statement, context);
+    const head = `\\mathrm{${fn.prototype.header.name.identifier.replace(/_/g, "\\_")}}(${names.join(",\\allowbreak ")})`;
+    const tex = finalReturn ? `${head} = ${this.printer.expr(finalReturn.expression).tex}` : head;
+    this.scopes.pop();
+    return { tex, rows: this.finish() };
+  }
+
+  /** 一条控制语句（循环、if）里面的行，build 或 buildFunction 之后才能用 */
+  rowsOf(statement: Node): Row[] {
+    const span = this.spans.get(statement);
+    if (!span) return [];
+    return this.pending.slice(span[0], span[1]).map((entry) => entry.row).filter((row) => this.kept.has(row));
+  }
+
   /** 走完了：数版本、拼公式，去掉下面一条赋值都没有的结构行 */
   private finish(): Row[] {
     const totals = new Map<string, number>();
@@ -462,7 +649,7 @@ class SkeletonBuilder implements TexEnv {
       row.version = (seen.get(row.name) ?? 0) + 1;
       row.versions = totals.get(row.name)!;
       seen.set(row.name, row.version);
-      const sup = row.versions > 1 ? `^{\\textcolor{${VERSION_COLOR}}{(${row.version})}}` : "";
+      const sup = row.versions > 1 ? versionSup(row.version) : "";
       row.tex = entry.build!(sup);
     }
     const kept: Row[] = [];
@@ -470,20 +657,31 @@ class SkeletonBuilder implements TexEnv {
       const row = this.pending[i].row;
       const next = kept[0];
       const hasContent = next && (next.depth > row.depth || (next.depth === row.depth && next.kind === "block" && next.text.startsWith("else")));
-      if (row.kind === "assign" || hasContent) kept.unshift(row);
+      if (row.kind === "assign" || row.exit || hasContent) kept.unshift(row);
     }
+    this.kept = new Set(kept);
     return kept;
   }
 }
 
-/** 解析一份着色器，生成 mainImage 的骨架。任何失败都不抛异常，由调用方沿用上一次的结果 */
-export function buildSkeleton(source: string): ParseOutcome {
-  const { text, macros, conditionals } = blankDirectives(source);
+/** 解析结果：骨架和依赖图都从这里开始 */
+export interface ParsedShader {
+  text: string;
+  macros: Map<string, string>;
+  /** 所有宏的内容（带参数的也在）：查它们依赖了什么 */
+  macroBodies: Map<string, string>;
+  conditionals: [number, number][];
+  program: Node[];
+}
+
+export type ParseResult = { ok: true; parsed: ParsedShader | null } | { ok: false; line: number; column: number; message: string };
+
+export function parseShader(source: string): ParseResult {
+  const { text, macros, macroBodies, conditionals } = blankDirectives(source);
   // 只有注释和空白：解析器会报错，但这不算写错了
-  if (!text.replace(/\/\*[\s\S]*?\*\/|\/\/.*/g, "").trim()) return { ok: true, skeleton: null };
-  let ast;
+  if (!text.replace(/\/\*[\s\S]*?\*\/|\/\/.*/g, "").trim()) return { ok: true, parsed: null };
   try {
-    ast = parse(text, PARSE_OPTIONS);
+    return { ok: true, parsed: { text, macros, macroBodies, conditionals, program: parse(text, PARSE_OPTIONS).program as Node[] } };
   } catch (err) {
     const e = err as { message?: string; location?: { start: { line: number; column: number } } };
     return {
@@ -493,8 +691,16 @@ export function buildSkeleton(source: string): ParseOutcome {
       message: String(e.message ?? err).split("\n")[0].replace(/^Error:\s*/, ""),
     };
   }
+}
+
+/** 解析一份着色器，生成 mainImage 的骨架。任何失败都不抛异常，由调用方沿用上一次的结果 */
+export function buildSkeleton(source: string): ParseOutcome {
+  const result = parseShader(source);
+  if (!result.ok) return result;
+  if (!result.parsed) return { ok: true, skeleton: null };
+  const { text, macros, conditionals, program } = result.parsed;
   try {
-    return { ok: true, skeleton: new SkeletonBuilder(text, macros, conditionals).build(ast.program as Node[]) };
+    return { ok: true, skeleton: new SkeletonBuilder(text, macros, conditionals).build(program) };
   } catch (err) {
     return { ok: false, line: 0, column: 0, message: `公式生成出错：${String(err)}` };
   }

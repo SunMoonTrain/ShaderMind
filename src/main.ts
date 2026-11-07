@@ -139,6 +139,7 @@ async function main(): Promise<void> {
   let aiTranslateTarget = config.aiTranslateTarget;
   let formulaPanelWidth = config.formulaPanelWidth;
   let formulaPanelCollapsed = config.formulaPanelCollapsed;
+  let formulaPanelTab = config.formulaPanelTab;
   /** 是否编译成功过：决定出错时预览区的提示文字 */
   let everCompiled = false;
   let firstErrorLine: number | null = null;
@@ -182,6 +183,7 @@ async function main(): Promise<void> {
       aiTranslateTarget,
       formulaPanelWidth,
       formulaPanelCollapsed,
+      formulaPanelTab,
       settings,
     };
   }
@@ -356,12 +358,17 @@ async function main(): Promise<void> {
           clearProbe: () => renderer.clearProbe(),
           panelWidth: formulaPanelWidth,
           panelCollapsed: formulaPanelCollapsed,
+          panelTab: formulaPanelTab,
           setPanelWidth: (width) => {
             formulaPanelWidth = width;
             scheduleSave();
           },
           setPanelCollapsed: (collapsed) => {
             formulaPanelCollapsed = collapsed;
+            scheduleSave();
+          },
+          setPanelTab: (tab) => {
+            formulaPanelTab = tab;
             scheduleSave();
           },
         });

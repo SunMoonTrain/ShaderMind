@@ -3,6 +3,7 @@ import "katex/dist/katex.min.css";
 import katex from "katex";
 
 import type { ShaderDiagnostic } from "../glsl";
+import type { FormulaTab } from "../settings";
 import { FormulaPanel } from "../ui/formula-panel";
 import { findRowAt, probeKey, rowLabel, type AssignRow, type ParseOutcome, type Skeleton } from "./model";
 import { buildProbeSource } from "./probe";
@@ -24,8 +25,10 @@ export interface FormulaHost {
   clearProbe(): void;
   panelWidth: number;
   panelCollapsed: boolean;
+  panelTab: FormulaTab;
   setPanelWidth(width: number): void;
   setPanelCollapsed(collapsed: boolean): void;
+  setPanelTab(tab: FormulaTab): void;
 }
 
 /** KaTeX 把模板缓存下来：改一行代码时其余几十行不用重新排版 */
@@ -61,9 +64,11 @@ export class FormulaView {
       before: host.splitter,
       width: host.panelWidth,
       collapsed: host.panelCollapsed,
+      tab: host.panelTab,
       renderTex: (target, tex) => this.renderTex(target, tex),
       onResize: (width) => host.setPanelWidth(width),
       onCollapse: (collapsed) => host.setPanelCollapsed(collapsed),
+      onTab: (tab) => host.setPanelTab(tab),
       onProbe: (row) => this.toggleProbe(row),
     });
 
@@ -119,6 +124,7 @@ export class FormulaView {
     this.stale = false;
     this.current = { source, skeleton: outcome.skeleton };
     this.panel.setRows(outcome.skeleton?.rows ?? []);
+    this.panel.setGraph(outcome.skeleton?.graph ?? null, outcome.skeleton?.graphError);
     this.panel.setStale(false, outcome.skeleton ? "" : "这份代码没有 mainImage，公式视图只解析 mainImage");
     this.syncHighlight();
     this.refreshProbe();

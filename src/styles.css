@@ -554,12 +554,121 @@ kbd {
 .formula-panel.collapsed .formula-title { writing-mode: vertical-rl; letter-spacing: 2px; order: 1; }
 .formula-panel.collapsed .formula-count,
 .formula-panel.collapsed .ai-fill,
+.formula-panel.collapsed .formula-tabs,
 .formula-panel.collapsed .formula-status,
+.formula-panel.collapsed .formula-graph,
 .formula-panel.collapsed .formula-list,
 .formula-panel.collapsed .formula-hint,
 .formula-panel.collapsed .formula-resizer { display: none; }
 .formula-panel.collapsed .formula-collapse { order: 0; }
 .formula-panel.collapsed .formula-collapse .icon { transform: rotate(90deg); }
+
+.formula-tabs { flex: none; display: flex; gap: 2px; padding: 2px 8px 0; border-bottom: 1px solid var(--ui-border); }
+.formula-tab {
+  height: 26px;
+  padding: 0 10px;
+  font-size: 11.5px;
+  color: var(--ui-fg-dim);
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  cursor: pointer;
+}
+.formula-tab:hover { color: var(--ui-fg); }
+.formula-tab.on { color: var(--ui-fg); border-bottom-color: var(--ui-accent); }
+.formula-list[hidden], .formula-graph[hidden] { display: none; }
+
+/* 依赖图：上面是图，下面是内容面板 */
+.formula-graph { flex: 1; min-height: 0; display: grid; grid-template-rows: minmax(0, 3fr) minmax(0, 2fr); }
+.formula-panel.stale .formula-graph { filter: grayscale(1); opacity: .45; }
+.graph-canvas { position: relative; min-height: 0; overflow: hidden; border-bottom: 1px solid var(--ui-border); }
+.graph-surface { display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; user-select: none; }
+.graph-surface.panning { cursor: grabbing; }
+.graph-fit {
+  flex: none;
+  align-self: center;
+  height: 20px;
+  padding: 0 6px;
+  font-size: 11px;
+  color: var(--ui-fg-dim);
+  background: var(--ui-input);
+  border: 1px solid var(--ui-border);
+  border-radius: 4px;
+}
+.graph-fit:hover { color: var(--ui-fg); }
+.graph-fit[hidden] { display: none; }
+.graph-message {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 12px;
+  font-size: 12px;
+  color: var(--ui-fg-dim);
+  text-align: center;
+}
+.graph-message[hidden] { display: none; }
+.graph-edge { fill: none; stroke: color-mix(in srgb, var(--ui-fg-dim) 60%, transparent); stroke-width: 1.2; }
+/* 三档：公式里直接写到的用强调色；递归依赖的线淡一点（图大了以后全是线）；其余更淡 */
+.has-selection .graph-edge { opacity: .15; }
+.has-selection .graph-edge.related { opacity: .6; }
+.has-selection .graph-edge.direct { opacity: 1; }
+.has-selection .graph-edge.direct { stroke: var(--ui-accent); stroke-width: 1.6; }
+.graph-box, .graph-label { cursor: pointer; }
+.graph-box text, .graph-label text { text-anchor: middle; dominant-baseline: central; pointer-events: none; font-family: var(--mono-font); }
+.graph-box rect { fill: var(--ui-panel-alt); stroke: color-mix(in srgb, var(--ui-fg-dim) 45%, var(--ui-border)); }
+.graph-box text { font-size: 12px; fill: var(--ui-fg); }
+.graph-box.kind-output rect { stroke-width: 1.6; stroke: var(--ui-fg-dim); }
+.graph-box.kind-function rect { fill: color-mix(in srgb, var(--ui-accent) 10%, var(--ui-panel-alt)); }
+.graph-box.kind-block rect { stroke-dasharray: 4 3; }
+.graph-label rect { fill: color-mix(in srgb, var(--ui-fg-dim) 12%, transparent); stroke: none; }
+.graph-label text { font-size: 11px; fill: var(--ui-fg-dim); }
+.has-selection .graph-box { opacity: .5; }
+.has-selection .graph-box.related { opacity: 1; }
+.has-selection .graph-box.direct rect { stroke: var(--ui-accent); stroke-width: 1.4; }
+.has-selection .graph-label { opacity: .55; }
+.has-selection .graph-label.related { opacity: 1; }
+.has-selection .graph-label.related text { fill: var(--ui-fg); }
+.has-selection .graph-label.direct text { fill: var(--ui-accent); font-weight: 600; }
+.has-selection .graph-box.selected, .has-selection .graph-label.selected { opacity: 1; }
+.has-selection .graph-box.selected rect, .has-selection .graph-label.selected rect { fill: var(--ui-accent); stroke: var(--ui-accent); }
+.has-selection .graph-box.selected text, .has-selection .graph-label.selected text { fill: var(--ui-accent-fg); }
+.graph-detail { min-height: 0; overflow: auto; padding: 8px 10px 12px; font-size: 12px; container-type: inline-size; }
+/* 面板窄时比逐行页签小一点：折行时行尾的运算符要留在面板里，看不见 + 会读成相乘。面板宽时放大，这里的主角是公式 */
+.graph-detail .katex { font-size: 1.08em; }
+@container (min-width: 420px) {
+  .graph-detail .katex { font-size: 1.25em; }
+}
+.graph-detail-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 4px; }
+.graph-detail-name { font-family: var(--mono-font); font-size: 12.5px; font-weight: 600; color: var(--ui-fg); }
+.graph-detail-kind { font-size: 11px; color: var(--ui-fg-dim); }
+.graph-detail-tex { overflow-x: auto; overflow-y: hidden; padding: 2px 0; }
+.graph-note { margin: 6px 0 1px calc(var(--depth, 0) * 14px); font-size: 11.5px; line-height: 1.45; color: var(--ui-fg-dim); }
+.graph-detail-info { font-size: 11.5px; color: var(--ui-fg-dim); line-height: 1.5; }
+.graph-detail-info code { font-family: var(--mono-font); color: var(--ui-fg); }
+.graph-detail-title { margin-top: 8px; font-size: 11px; color: var(--ui-fg-dim); }
+.graph-rows { margin: 2px 0 4px; }
+.graph-row { display: flex; align-items: center; gap: 6px; padding: 1px 0 1px calc(var(--depth, 0) * 14px); }
+.graph-row.code { color: var(--ui-fg-dim); font-size: 11.5px; }
+.graph-row code { min-width: 0; font-family: var(--mono-font); word-break: break-word; }
+.graph-row-tex { flex: 1; min-width: 0; overflow-x: auto; overflow-y: hidden; padding: 2px 0; }
+.graph-link-line { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; margin-top: 6px; }
+.graph-link-title { flex: none; font-size: 11.5px; color: var(--ui-fg-dim); }
+.graph-link-none, .graph-link-text { font-family: var(--mono-font); font-size: 11.5px; color: var(--ui-fg-dim); }
+.graph-chip {
+  height: 20px;
+  padding: 0 6px;
+  font-family: var(--mono-font);
+  font-size: 11.5px;
+  color: var(--ui-fg);
+  background: var(--ui-input);
+  border: 1px solid var(--ui-border);
+  border-radius: 4px;
+  cursor: pointer;
+}
+.graph-chip:hover { border-color: var(--ui-accent); }
+.graph-chip.input { color: var(--ui-fg-dim); border-radius: 10px; }
 
 /* 探针角标：提醒现在看的不是原画面 */
 .probe-badge {
