@@ -5,7 +5,7 @@ import type { EditorView } from "@codemirror/view";
 
 import { createEditor, type CursorInfo, type EditorHandle } from "../editor";
 import { lockedEditing } from "../editor/locks";
-import type { ShaderDiagnostic } from "../glsl";
+import type { AlphaMode, ShaderDiagnostic } from "../glsl";
 import { Clock, Renderer, type FrameStats } from "../renderer";
 import type { EditorSettings } from "../settings";
 import { icon } from "../ui/icons";
@@ -408,6 +408,11 @@ export class CourseView {
     bindTextures(this.preview, content.textures);
     bindTextures(this.target, content.textures);
     this.shader().setTextures(content.textures);
+    // 保留透明度的节：预览和目标铺在棋盘格上，判定读原样的 alpha；其余的节和以前一样固定成 1
+    const alphaMode: AlphaMode = entry.meta.alpha ? "checker" : "opaque";
+    this.preview.setAlphaMode(alphaMode);
+    this.target.setAlphaMode(alphaMode);
+    this.shader().setAlpha(entry.meta.alpha);
     this.targetFrames.clear();
     this.renderFigures(rendered);
     await this.selectTab("example");
@@ -581,6 +586,11 @@ export class CourseView {
     if (textures.length) {
       const list = textures.map((t) => `iChannel${t.channel} 是 ${t.file}（${t.wrap}、${t.filter}）`).join("；");
       this.task.append(h("p", "lesson-task-note", `纹理：${list}`));
+    }
+    if (this.lesson.entry.meta.alpha) {
+      this.task.append(
+        h("p", "lesson-task-note", "这一节保留透明度：写出的 alpha 照算，预览和目标铺在棋盘格上；判定按预乘后的颜色比，完全透明的地方颜色写什么都行。"),
+      );
     }
   }
 
@@ -792,8 +802,9 @@ export class CourseView {
         fig.append(canvas, h("figcaption", "", label));
         images.append(fig);
       };
-      figure("学员结果", pixelsToCanvas(frame.student, verdict.width, verdict.height));
-      figure("目标", pixelsToCanvas(frame.target, verdict.width, verdict.height));
+      const checker = this.lesson?.entry.meta.alpha ?? false;
+      figure("学员结果", pixelsToCanvas(frame.student, verdict.width, verdict.height, checker));
+      figure("目标", pixelsToCanvas(frame.target, verdict.width, verdict.height, checker));
       figure("差异热力图", heatmapCanvas(frame.comparison, tolerance), true);
       const bad = frame.comparison.blocks.filter((b) => !b.pass);
       const scale = this.tab === "challenge" ? `（挑战先缩小到 1/${tolerance.downscale} 再模糊后比，热力图是缩小后的）` : "";

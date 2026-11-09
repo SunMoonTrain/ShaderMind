@@ -31,8 +31,19 @@ export interface Frame {
   data: Float32Array;
 }
 
+/**
+ * 读回的像素换成要比的数据：RGB 先乘上 alpha（预乘），完全透明的地方颜色写什么都一样，
+ * 半透明的地方按看得见的那份颜色比。alpha 是 1 的画面（不保留透明度的节）预乘后不变。
+ */
 export function toFrame(pixels: ArrayLike<number>, width: number, height: number): Frame {
-  return { width, height, data: Float32Array.from(pixels) };
+  const data = Float32Array.from(pixels);
+  for (let i = 0; i < data.length; i += 4) {
+    const a = data[i + 3] / 255;
+    data[i] *= a;
+    data[i + 1] *= a;
+    data[i + 2] *= a;
+  }
+  return { width, height, data };
 }
 
 /** 每 factor×factor 个像素取平均；除不尽时最右、最上剩下的不要 */

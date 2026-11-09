@@ -3,6 +3,7 @@ import {
   buildFragmentSource,
   HEADER_LINES,
   parseShaderLog,
+  type AlphaMode,
   type ShaderDiagnostic,
 } from "./glsl";
 
@@ -103,6 +104,8 @@ export class Renderer {
   private uniforms: Uniforms | null = null;
   /** 公式视图的探针版着色器：有它时预览显示它，program 还是用户的代码 */
   private probe: LinkedProgram | null = null;
+  /** mainImage 写出的 alpha 怎么处理；只有课程里保留透明度的节会改，改完要重新 compile 才生效 */
+  private alphaMode: AlphaMode = "opaque";
 
   private channelResolution = new Float32Array(CHANNEL_COUNT * 3).fill(1);
   private channelTime = new Float32Array(CHANNEL_COUNT);
@@ -187,6 +190,11 @@ export class Renderer {
     return [];
   }
 
+  /** 换 alpha 的处理方式（见 glsl.ts 的 AlphaMode）：下一次 compile 起生效 */
+  setAlphaMode(mode: AlphaMode): void {
+    this.alphaMode = mode;
+  }
+
   /** 编译探针版代码，成功就让预览显示它；用户的 program 不动。失败时返回诊断，显示的内容不变 */
   compileProbe(probeSource: string): ShaderDiagnostic[] {
     const linked = this.link(probeSource);
@@ -206,7 +214,7 @@ export class Renderer {
   private link(userSource: string): LinkedProgram | ShaderDiagnostic[] {
     const gl = this.gl;
     const userLines = userSource.split("\n").length;
-    const stage = this.compileStage(gl.FRAGMENT_SHADER, buildFragmentSource(userSource));
+    const stage = this.compileStage(gl.FRAGMENT_SHADER, buildFragmentSource(userSource, this.alphaMode));
 
     if (typeof stage === "string") {
       const diagnostics = parseShaderLog(stage, HEADER_LINES, userLines);

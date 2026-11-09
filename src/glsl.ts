@@ -50,16 +50,44 @@ out vec4 fragColor;
 export const HEADER_LINES = FRAGMENT_HEADER.split("\n").length - 1;
 
 /**
- * 用户代码写的是 Shadertoy 的 mainImage() 时，接在末尾的入口。
- * 拼在末尾不影响用户代码的行号。alpha 固定为 1，和 Shadertoy 的显示效果一致。
+ * mainImage 写出的 alpha 怎么处理：默认固定成 1（opaque）。课程里保留透明度的节，判定时原样保留（keep），
+ * 预览和示意图铺在棋盘格上显示（checker）。见 docs/course-plan.md「透明度」。
  */
-const MAIN_IMAGE_FOOTER = `
+export type AlphaMode = "opaque" | "keep" | "checker";
+
+/** 棋盘格：8 像素一格的两种灰，课页的三联图（src/course/judge.ts）也按这个画 */
+export const CHECKER_CELL = 8;
+export const CHECKER_COLORS: [number, number] = [0.8, 0.62];
+
+/**
+ * 用户代码写的是 Shadertoy 的 mainImage() 时，接在末尾的入口。
+ * 拼在末尾不影响用户代码的行号。默认 alpha 固定为 1，和 Shadertoy 的显示效果一致。
+ */
+const MAIN_IMAGE_FOOTERS: Record<AlphaMode, string> = {
+  opaque: `
 void main() {
   vec4 color = vec4(0.0, 0.0, 0.0, 1.0);
   mainImage(color, gl_FragCoord.xy);
   fragColor = vec4(color.rgb, 1.0);
 }
-`;
+`,
+  keep: `
+void main() {
+  vec4 color = vec4(0.0, 0.0, 0.0, 1.0);
+  mainImage(color, gl_FragCoord.xy);
+  fragColor = color;
+}
+`,
+  checker: `
+void main() {
+  vec4 color = vec4(0.0, 0.0, 0.0, 1.0);
+  mainImage(color, gl_FragCoord.xy);
+  vec2 cell = floor(gl_FragCoord.xy / ${CHECKER_CELL.toFixed(1)});
+  vec3 board = mix(vec3(${CHECKER_COLORS[0].toFixed(2)}), vec3(${CHECKER_COLORS[1].toFixed(2)}), mod(cell.x + cell.y, 2.0));
+  fragColor = vec4(mix(board, clamp(color.rgb, 0.0, 1.0), clamp(color.a, 0.0, 1.0)), 1.0);
+}
+`,
+};
 
 /**
  * 用户可能从别处粘贴带 `#version` 的代码，而 `#version` 必须在第一行。
@@ -75,14 +103,14 @@ function stripComments(source: string): string {
 
 /**
  * 两种写法都支持：
- * - Shadertoy 风格：定义 `mainImage(out vec4, in vec2)`，入口由 MAIN_IMAGE_FOOTER 补上；
- * - 直接写 `main()`，把颜色写进 `fragColor`。
+ * - Shadertoy 风格：定义 `mainImage(out vec4, in vec2)`，入口由 MAIN_IMAGE_FOOTERS 补上；
+ * - 直接写 `main()`，把颜色写进 `fragColor`（这时 alpha 怎么处理由用户自己写，alpha 参数不起作用）。
  */
-export function buildFragmentSource(userSource: string): string {
+export function buildFragmentSource(userSource: string, alpha: AlphaMode = "opaque"): string {
   const code = stripComments(userSource);
   const hasMainImage = /\bvoid\s+mainImage\s*\(/.test(code);
   const hasMain = /\bvoid\s+main\s*\(/.test(code);
-  const footer = hasMainImage && !hasMain ? MAIN_IMAGE_FOOTER : "";
+  const footer = hasMainImage && !hasMain ? MAIN_IMAGE_FOOTERS[alpha] : "";
   return FRAGMENT_HEADER + stripVersionDirective(userSource) + footer;
 }
 

@@ -2,7 +2,7 @@
  * 判定和示意图：在一张不显示的画布上用 Renderer 把代码按固定时间画成 8 位像素，再按 metric.ts 比。
  * 用的是和预览同一套拼接头部、uniform 和纹理，所以和屏幕上看到的一致。
  */
-import type { ShaderDiagnostic } from "../glsl";
+import { CHECKER_CELL, CHECKER_COLORS, type AlphaMode, type ShaderDiagnostic } from "../glsl";
 import { CHANNEL_COUNT, Renderer } from "../renderer";
 import type { LoadedTexture } from "./loader";
 import { compareFrames, prepare, type Comparison, type Tolerance } from "./metric";
@@ -27,6 +27,8 @@ export type RenderOutcome = { ok: true; frames: Uint8Array[] } | { ok: false; er
 
 export class OffscreenShader {
   private readonly renderer: Renderer;
+  /** 这一节保不保留透明度（meta.json 的 alpha） */
+  private keepAlpha = false;
 
   constructor() {
     const canvas = document.createElement("canvas");
@@ -39,8 +41,18 @@ export class OffscreenShader {
     bindTextures(this.renderer, textures);
   }
 
+  /** 这一节保不保留透明度：保留时判定读原样的 alpha，示意图铺在棋盘格上 */
+  setAlpha(keep: boolean): void {
+    this.keepAlpha = keep;
+  }
+
   /** 按 times 里的每个时间点各画一帧；编译不过时返回报错（编译失败不会换掉上一份代码，所以一定要看报错） */
   render(source: string, width: number, height: number, times: readonly number[]): RenderOutcome {
+    return this.draw(source, width, height, times, this.keepAlpha ? "keep" : "opaque");
+  }
+
+  private draw(source: string, width: number, height: number, times: readonly number[], alpha: AlphaMode): RenderOutcome {
+    this.renderer.setAlphaMode(alpha);
     const errors = this.renderer.compile(source).filter((d) => d.severity === "error");
     if (errors.length) return { ok: false, errors };
     const frames: Uint8Array[] = [];
@@ -54,22 +66,37 @@ export class OffscreenShader {
 
   /** 讲解里的示意图：画一帧，转成 PNG 的 data URL */
   figure(source: string, width: number, height: number, time: number): { ok: true; url: string } | { ok: false; errors: ShaderDiagnostic[] } {
-    const outcome = this.render(source, width, height, [time]);
+    const outcome = this.draw(source, width, height, [time], this.keepAlpha ? "checker" : "opaque");
     if (!outcome.ok) return outcome;
     return { ok: true, url: pixelsToCanvas(outcome.frames[0], width, height).toDataURL("image/png") };
   }
 }
 
-/** 读回的像素第一行是画面最下面一行；2D 画布从上往下，翻过来画 */
-export function pixelsToCanvas(pixels: ArrayLike<number>, width: number, height: number): HTMLCanvasElement {
+/**
+ * 读回的像素第一行是画面最下面一行；2D 画布从上往下，翻过来画。
+ * checker 时按 alpha 铺到棋盘格上（和预览的入口 glsl.ts 里的 checker 一样），透明的地方看得出来。
+ */
+export function pixelsToCanvas(pixels: ArrayLike<number>, width: number, height: number, checker = false): HTMLCanvasElement {
   const canvas = document.createElement("canvas");
   canvas.width = width;
   canvas.height = height;
   const ctx = canvas.getContext("2d")!;
   const image = ctx.createImageData(width, height);
   for (let y = 0; y < height; y++) {
-    const src = (height - 1 - y) * width * 4;
-    for (let i = 0; i < width * 4; i++) image.data[y * width * 4 + i] = pixels[src + i];
+    const row = height - 1 - y;
+    const src = row * width * 4;
+    for (let x = 0; x < width; x++) {
+      const s = src + x * 4;
+      const o = (y * width + x) * 4;
+      if (!checker) {
+        for (let c = 0; c < 4; c++) image.data[o + c] = pixels[s + c];
+        continue;
+      }
+      const board = CHECKER_COLORS[(Math.floor(x / CHECKER_CELL) + Math.floor(row / CHECKER_CELL)) % 2] * 255;
+      const a = pixels[s + 3] / 255;
+      for (let c = 0; c < 3; c++) image.data[o + c] = Math.round(board * (1 - a) + pixels[s + c] * a);
+      image.data[o + 3] = 255;
+    }
   }
   ctx.putImageData(image, 0, 0);
   return canvas;

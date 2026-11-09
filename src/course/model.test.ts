@@ -101,6 +101,12 @@ describe("meta.json", () => {
     expect(m!.textures).toEqual([]);
   });
 
+  it("alpha：不写就是 false，写了要是 true 或 false", () => {
+    expect(meta({ id: "x", title: "t", summary: "s" }).meta!.alpha).toBe(false);
+    expect(meta({ id: "x", title: "t", summary: "s", alpha: true }).meta!.alpha).toBe(true);
+    expect(meta({ id: "x", title: "t", summary: "s", alpha: "yes" }).problems.join("\n")).toMatch(/alpha 要写 true 或 false/);
+  });
+
   it("文件夹名是 L级-两位序号-id", () => {
     expect(folderName(2, 3, "outline")).toBe("L2-03-outline");
   });

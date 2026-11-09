@@ -55,6 +55,8 @@ export interface LessonMeta {
   tags: LessonTags | null;
   /** 按纹理槽排好；没有图就是空数组 */
   textures: LessonTexture[];
+  /** 保留 mainImage 写出的 alpha：预览铺在棋盘格上，判定按预乘后的颜色比（docs/course-plan.md「透明度」） */
+  alpha: boolean;
   exercises: Partial<Record<ExerciseKey, ExerciseConfig>>;
 }
 
@@ -194,6 +196,7 @@ export function parseLessonMeta(text: string, where: string): { meta: LessonMeta
     problems.push(`${where} 的 prerequisites 要是 id 数组`);
   }
   if ("level" in raw) problems.push(`${where} 里不写 level：节属于哪一级只看 course.json`);
+  if (raw.alpha !== undefined && typeof raw.alpha !== "boolean") problems.push(`${where} 的 alpha 要写 true 或 false`);
 
   let tags: LessonTags | null = null;
   if (raw.tags !== undefined) {
@@ -247,6 +250,7 @@ export function parseLessonMeta(text: string, where: string): { meta: LessonMeta
       summary: isString(raw.summary) ? raw.summary : "",
       tags,
       textures: parseTextures(raw.textures, where, problems),
+      alpha: raw.alpha === true,
       exercises,
     },
     problems,

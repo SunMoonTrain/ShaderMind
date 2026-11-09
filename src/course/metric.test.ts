@@ -67,6 +67,27 @@ describe("判定指标", () => {
     expect(compareFrames(prepare(image(256, 256, disc(60, 2)), 256, 256, raw), prepare(image(256, 256, disc(60, 3)), 256, 256, raw), raw).pass).toBe(false);
   });
 
+  it("预乘后比：完全透明的地方颜色写什么都行，半透明按看得见的颜色比，alpha 不同就不过", () => {
+    // 左半边完全透明、右半边半透明（alpha 128）的图，颜色由 rgb 给出
+    const rgba = (rgb: number, alpha: (x: number) => number) => {
+      const px = new Uint8Array(64 * 64 * 4);
+      for (let i = 0; i < 64 * 64; i++) px.set([rgb, rgb, rgb, alpha(i % 64)], i * 4);
+      return px;
+    };
+    const half = (x: number) => (x < 32 ? 0 : 128);
+    const target = fill(rgba(200, half));
+    // 透明的地方颜色不一样，看得见的地方一样：过
+    const invisible = rgba(200, half);
+    for (let i = 0; i < 64 * 64; i++) if (i % 64 < 32) invisible.set([10, 90, 250], i * 4);
+    expect(compareFrames(target, fill(invisible), FILL_TOLERANCE).pass).toBe(true);
+    // 半透明的地方颜色差了：不过
+    expect(compareFrames(target, fill(rgba(100, half)), FILL_TOLERANCE).pass).toBe(false);
+    // 颜色一样、alpha 不一样：不过
+    expect(compareFrames(target, fill(rgba(200, (x) => (x < 32 ? 0 : 255))), FILL_TOLERANCE).pass).toBe(false);
+    // 不透明的图预乘后不变
+    expect(Array.from(toFrame(new Uint8Array([10, 20, 30, 255]), 1, 1).data)).toEqual([10, 20, 30, 255]);
+  });
+
   it("缩小是每 n×n 取平均，模糊保持总亮度、边上按最近的像素补", () => {
     const small = downscale(toFrame(image(4, 4, (x) => (x < 2 ? 0 : 200)), 4, 4), 2);
     expect(Array.from(small.data.filter((_, i) => i % 4 === 0))).toEqual([0, 200, 0, 200]);
