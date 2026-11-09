@@ -1,0 +1,25 @@
+{
+  "id": "energy-shield",
+  "title": "能量护盾",
+  "prerequisites": ["sprite-dissolve"],
+  "summary": "护盾整个是算出来的：一个圆，越靠边越亮（到球心的距离除以半径再取几次方），外面一圈淡光，里面一层流动的分形噪声；几层的透明度加起来，叠在角色身上透得出后面；挨打时从打中的地方荡开一圈波纹。",
+  "tags": { "target": "object", "use": ["game"] },
+  "alpha": true,
+  "exercises": {
+    "fill-1": {
+      "hints": ["`length(p) / 0.8` 在球心是 0、边上是 1；clamp 夹在 0 到 1，再用 pow 取 4 次方。", "`float rim = pow(clamp(length(p) / 0.8, 0.0, 1.0), 4.0);`"]
+    },
+    "fill-2": {
+      "hints": ["球里球外各算一份透明度再加起来：球里乘 inside，球外乘 1 − inside。", "`float glow = exp(-12.0 * max(d, 0.0));` 然后 `float a = inside * (0.1 + 0.8 * rim) + (1.0 - inside) * glow * 0.6;`"]
+    },
+    "fill-3": {
+      "hints": ["先算 `fbm(p * 3.0 + vec2(0.0, iTime * 0.5))`，再用 smoothstep 取 0.5 到 0.75 那一段。", "`float flow = smoothstep(0.5, 0.75, fbm(p * 3.0 + vec2(0.0, iTime * 0.5)));`"]
+    },
+    "challenge": {
+      "hints": [
+        "波纹是一个越长越大的圆环：到打中点的距离减去 since × 1.2，取绝对值；离 0 越近越亮，再乘上衰减和 inside。",
+        "`float ring = smoothstep(0.06, 0.0, abs(length(p - vec2(0.45, 0.35)) - since * 1.2)) * exp(-1.5 * since) * inside;` 颜色按 `max(rim, ring)` 混，透明度里球里那份再加上 ring。"
+      ]
+    }
+  }
+}

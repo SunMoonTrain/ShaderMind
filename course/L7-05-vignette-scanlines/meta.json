@@ -1,0 +1,33 @@
+{
+  "id": "vignette-scanlines",
+  "title": "暗角和扫描线",
+  "prerequisites": ["energy-shield"],
+  "summary": "全屏后期读的是整个画面：iChannel0 代替屏幕，按 uv 读出原来的颜色再改；扫描线是按像素行一亮一暗地乘，暗角是离中心越远乘得越暗，亮带是一条随时间滚动的横线加上去；老电视再把取色坐标往外弯一点。",
+  "tags": { "target": "fullscreen", "use": ["game"] },
+  "textures": {
+    "iChannel0": {
+      "file": "scene.png",
+      "wrap": "clamp",
+      "filter": "linear",
+      "role": "screen",
+      "source": "Bevouliin《Free Game Background》里的 full-background.png，取正中 1536×1536 缩到 512×512，OpenGameArt：https://opengameart.org/content/bevouliin-free-game-background-for-game-developers（CC0）"
+    }
+  },
+  "exercises": {
+    "fill-1": {
+      "hints": ["fragCoord.y 是第几行像素，像素中心在 .5 上；乘 π 再取 sin，就是一行 1、一行 −1。", "`float lines = 0.8 + 0.2 * sin(fragCoord.y * 3.14159);`"]
+    },
+    "fill-2": {
+      "hints": ["离画面中心多远是 `length(uv - 0.5)`，在 0.35 到 0.75 之间用 smoothstep 从 0 升到 1。", "`float v = smoothstep(0.35, 0.75, length(uv - 0.5));`"]
+    },
+    "fill-3": {
+      "hints": ["亮带的位置每 2 秒从 1 降到 0：`1.0 - fract(iTime / 2.0)`；离它越近越亮，smoothstep 两条边反着写。", "`float y = 1.0 - fract(iTime / 2.0);` 然后 `float band = smoothstep(0.08, 0.0, abs(uv.y - y));`"]
+    },
+    "challenge": {
+      "hints": [
+        "先算 `c = uv - 0.5` 和弯过的取色坐标 st；管外用四个 step 乘起来，x、y 都在 0 到 1 里才是 1。",
+        "`vec2 st = 0.5 + c * (1.0 + 0.3 * dot(c, c));`，`float inside = step(0.0, st.x) * step(st.x, 1.0) * step(0.0, st.y) * step(st.y, 1.0);`，颜色 `texture(iChannel0, st).rgb * inside`，再乘暗角、加 `0.15 * band * inside`。"
+      ]
+    }
+  }
+}

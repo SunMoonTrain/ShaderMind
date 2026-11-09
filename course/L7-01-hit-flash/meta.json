@@ -1,0 +1,34 @@
+{
+  "id": "hit-flash",
+  "title": "受击闪白",
+  "prerequisites": ["layers"],
+  "summary": "精灵图在 iChannel0：texture 读出这一点的颜色和透明度；颜色往白色 mix 就是闪白，透明度照原样输出，背景才不会变成白块；挨打之后用 exp 衰减，一闪就退。",
+  "tags": { "target": "object", "use": ["game"] },
+  "alpha": true,
+  "textures": {
+    "iChannel0": {
+      "file": "fish.png",
+      "wrap": "clamp",
+      "filter": "linear",
+      "role": "sprite",
+      "source": "Bevouliin《Fish Spaceship Game Character》，整张等比缩到 432×274，放在 512×512 透明画布正中，OpenGameArt：https://opengameart.org/content/fish-spacehip-game-character（CC0）"
+    }
+  },
+  "exercises": {
+    "fill-1": {
+      "hints": ["精灵图在 iChannel0，按 uv 读：读出来的 vec4 里 rgb 是颜色、a 是透明度。", "`vec4 s = texture(iChannel0, uv);`"]
+    },
+    "fill-2": {
+      "hints": ["只混颜色：mix 的第三个数是 0 原样、1 全白；透明度下面另外照原样输出。", "`vec3 col = mix(s.rgb, vec3(1.0), flash);`"]
+    },
+    "fill-3": {
+      "hints": ["挨打之后过了多久：每 2 秒一轮的进度再乘回 2 秒；再用 exp 衰减，和第 4 级抖动的衰减一样。", "`float since = fract(iTime / 2.0) * 2.0;` 然后 `float flash = exp(-6.0 * since);`"]
+    },
+    "challenge": {
+      "hints": [
+        "先算挨打之后过了多久（和填空 3 一样），抖动加在取色点的 x 上，再用抖过的坐标读精灵。",
+        "`uv.x += 0.03 * sin(since * 30.0) * exp(-4.0 * since);` 然后 `vec4 s = texture(iChannel0, uv);`，颜色 `mix(s.rgb, vec3(1.0, 0.25, 0.25), exp(-5.0 * since))`，输出 `vec4(颜色, s.a)`。"
+      ]
+    }
+  }
+}

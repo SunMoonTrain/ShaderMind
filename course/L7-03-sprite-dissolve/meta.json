@@ -1,0 +1,31 @@
+{
+  "id": "sprite-dissolve",
+  "title": "精灵溶解",
+  "prerequisites": ["sprite-outline"],
+  "summary": "溶解是按噪声的高低一块块烧掉：噪声比进度小的地方透明度变成 0；离正在烧的那条线近的地方往火光色混，而且不管烧没烧掉都留着，才看得见一圈火边；全都乘上精灵自己的透明度，火只在精灵上烧。",
+  "tags": { "target": "object", "use": ["game"] },
+  "alpha": true,
+  "textures": {
+    "iChannel0": {
+      "file": "fish.png",
+      "wrap": "clamp",
+      "filter": "linear",
+      "role": "sprite",
+      "source": "Bevouliin《Fish Spaceship Game Character》，整张等比缩到 432×274，放在 512×512 透明画布正中，OpenGameArt：https://opengameart.org/content/fish-spacehip-game-character（CC0）"
+    }
+  },
+  "exercises": {
+    "fill-1": {
+      "hints": ["n − progress 是正的地方还在、负的地方烧掉了：拿它做 smoothstep，从 −0.02 到 0.02 升到 1。", "`float keep = smoothstep(-0.02, 0.02, n - progress);`"]
+    },
+    "fill-2": {
+      "hints": ["离那条线多远是 `abs(n - progress)`；离得越近越亮，smoothstep 的两条边反着写。", "`float edge = smoothstep(0.08, 0.0, abs(n - progress));`"]
+    },
+    "challenge": {
+      "hints": [
+        "什么时候烧到不再只看噪声：噪声占 0.4、从右往左的渐变 `1.0 - uv.x` 占 0.6，加起来当 n；进度先乘 1.2 再减 0.1，开头和结尾各停一会儿。",
+        "火光色 `mix(vec3(1.0, 0.35, 0.05), vec3(1.0, 0.9, 0.4), smoothstep(0.05, 0.0, abs(n - progress)))`；颜色 `mix(s.rgb, 火光色, edge)`；透明度 `s.a * max(keep, edge)`。"
+      ]
+    }
+  }
+}

@@ -1,0 +1,33 @@
+{
+  "id": "aberration-blur",
+  "title": "色差和径向模糊",
+  "prerequisites": ["vignette-scanlines"],
+  "summary": "色差是红、绿、蓝三个颜色各在稍微不同的地方读：沿着离开中心的方向，红往外、蓝往里，画面边上就出彩边；径向模糊是从这一点往中心取好几个点平均，中心不糊、越往外糊得越厉害，像冲得很快；强度随时间变，就是一下一下的冲刺。",
+  "tags": { "target": "fullscreen", "use": ["game"] },
+  "textures": {
+    "iChannel0": {
+      "file": "scene.png",
+      "wrap": "clamp",
+      "filter": "linear",
+      "role": "screen",
+      "source": "Bevouliin《Free Game Background》里的 full-background.png，取正中 1536×1536 缩到 512×512，OpenGameArt：https://opengameart.org/content/bevouliin-free-game-background-for-game-developers（CC0）"
+    }
+  },
+  "exercises": {
+    "fill-1": {
+      "hints": ["三个颜色各读一次：红在 `uv + dir * 0.03`、绿在 `uv`、蓝在 `uv - dir * 0.03`，每次只取一个分量。", "`vec3 col = vec3(texture(iChannel0, uv + dir * 0.03).r, texture(iChannel0, uv).g, texture(iChannel0, uv - dir * 0.03).b);`"]
+    },
+    "fill-2": {
+      "hints": ["第 i 个点从 uv 往中心挪 `dir * 0.15 * i / 8`：i 是 0 时就是这一点，i 越大越靠中心。", "`vec2 st = uv - dir * 0.15 * float(i) / 8.0;`"]
+    },
+    "fill-3": {
+      "hints": ["强度在 0 到 0.2 之间来回：0.1 加上 0.1 × sin。", "`float strength = 0.1 + 0.1 * sin(iTime * 2.0);`"]
+    },
+    "challenge": {
+      "hints": [
+        "还是往中心取 8 个点平均，只是红、绿、蓝各走各的：一次循环里读三次，每次只加一个分量。",
+        "`float t = float(i) / 8.0;` 然后 `col.r += texture(iChannel0, uv - dir * t * 0.16 * k).r;`，绿用 0.12、蓝用 0.08，循环完了 `col /= 8.0;`。"
+      ]
+    }
+  }
+}

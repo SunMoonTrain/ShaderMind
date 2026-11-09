@@ -1,0 +1,40 @@
+{
+  "id": "sprite-outline",
+  "title": "精灵描边",
+  "prerequisites": ["hit-flash"],
+  "summary": "描边画在精灵外面一圈：往四周各挪开描边的宽度，读那几个点的透明度取最大的，就是把精灵「胖」了一圈；描边垫在精灵下面，颜色按精灵的透明度混、透明度取两者大的；斜着的四个点也要看，尖角才不缺。",
+  "tags": { "target": "object", "use": ["game", "ui"] },
+  "alpha": true,
+  "textures": {
+    "iChannel0": {
+      "file": "fish.png",
+      "wrap": "clamp",
+      "filter": "linear",
+      "role": "sprite",
+      "source": "Bevouliin《Fish Spaceship Game Character》，整张等比缩到 432×274，放在 512×512 透明画布正中，OpenGameArt：https://opengameart.org/content/fish-spacehip-game-character（CC0）"
+    }
+  },
+  "exercises": {
+    "fill-1": {
+      "hints": [
+        "四个点是 uv 往右、往左、往上、往下各挪 w（右是 `uv + vec2(w.x, 0.0)`），两两取 max，再取一次 max。",
+        "`float around = max(max(alphaAt(uv + vec2(w.x, 0.0)), alphaAt(uv - vec2(w.x, 0.0))), max(alphaAt(uv + vec2(0.0, w.y)), alphaAt(uv - vec2(0.0, w.y))));`"
+      ]
+    },
+    "fill-2": {
+      "hints": ["精灵盖在描边上：精灵的透明度 s.a 是 1 的地方看到精灵色，0 的地方看到描边色。", "`vec3 col = mix(outlineColor, s.rgb, s.a);` 和 `float a = max(s.a, around);`"]
+    },
+    "fill-3": {
+      "hints": [
+        "斜着的四个点：右上 `uv + d`、左下 `uv - d`、右下 `uv + vec2(d.x, -d.y)`、左上 `uv + vec2(-d.x, d.y)`，和原来的 around 一起取最大。",
+        "`around = max(around, max(max(alphaAt(uv + d), alphaAt(uv - d)), max(alphaAt(uv + vec2(d.x, -d.y)), alphaAt(uv + vec2(-d.x, d.y)))));`"
+      ]
+    },
+    "challenge": {
+      "hints": [
+        "around 和填空 3 一样看八个点；呼吸只乘在描边的透明度上：`max(s.a, around * pulse)`。",
+        "颜色 `mix(vec3(1.0, 0.85, 0.2), s.rgb, s.a)`，透明度 `max(s.a, around * (0.6 + 0.4 * sin(iTime * 3.0)))`。"
+      ]
+    }
+  }
+}

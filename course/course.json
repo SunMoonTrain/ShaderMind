@@ -6,7 +6,7 @@
     { "title": "扭曲", "lessons": ["texture-uv", "ripple", "heat-haze", "pixelate", "shake"] },
     { "title": "噪声", "lessons": ["hash", "value-noise", "gradient-noise", "fbm", "clouds-fire"] },
     { "title": "合成", "lessons": ["mask", "blend-modes", "alpha", "layers"] },
-    { "title": "2D 游戏常用招式", "lessons": [] },
+    { "title": "2D 游戏常用招式", "lessons": ["hit-flash", "sprite-outline", "sprite-dissolve", "energy-shield", "vignette-scanlines", "aberration-blur"] },
     { "title": "进阶花样", "lessons": [] }
   ]
 }
