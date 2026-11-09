@@ -1,0 +1,20 @@
+{
+  "id": "clouds-fire",
+  "title": "云和火",
+  "prerequisites": ["fbm"],
+  "summary": "好看的效果都是「噪声 + 一点形状 + 上色」：云是随风漂的分形噪声，用 smoothstep 只留浓的地方；火是往上卷的分形噪声乘上越往上越弱的形状，再按亮度从黑到暗红、橙、亮黄上色。",
+  "exercises": {
+    "fill-1": {
+      "hints": ["smoothstep 的两条边：0.45 以下是 0，0.75 以上是 1。", "`float cloud = smoothstep(0.45, 0.75, n);`"]
+    },
+    "fill-2": {
+      "hints": ["从黑开始，三段各 mix 一次，权重是这一段的 smoothstep。", "第一段：`vec3 col = mix(vec3(0.0), vec3(0.6, 0.05, 0.0), smoothstep(0.1, 0.4, flame));`，后两段照这个样子在 col 上继续 mix。"]
+    },
+    "challenge": {
+      "hints": [
+        "先算噪声 n 和火苗的半宽 `width = 0.02 + 0.25 * (1.0 - uv.y)`，横向形状 `1.0 - smoothstep(0.0, width, abs(uv.x - 0.5))`。",
+        "`float flame = n * shape * (1.0 - uv.y) * 2.5;` 上色和填空 2 一样。"
+      ]
+    }
+  }
+}

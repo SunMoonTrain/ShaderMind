@@ -14,3 +14,59 @@ float sdBox(vec2 p, vec2 b) {
     vec2 d = abs(p) - b;
     return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0);
 }
+
+// ---------------------------------------------------------------- 第 5 级：随机和噪声
+
+// hash12、hash22 出自 Dave Hoskins 的 Hash without Sine（https://www.shadertoy.com/view/4djSRW），
+// MIT 许可，Copyright (c) 2014 David Hoskins，许可全文见 course/THIRD-PARTY.md。不用 sin，各显卡算出来一样。
+// 输入要用整数格点（floor 出来的格子编号）：同一个格点永远得到同一个数，相邻格点的数毫无关系。
+
+// 哈希：格点 p → 一个 0 到 1 的随机数
+float hash12(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.x + p3.y) * p3.z);
+}
+
+// 哈希：格点 p → 两个 0 到 1 的随机数
+vec2 hash22(vec2 p) {
+    vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+    p3 += dot(p3, p3.yzx + 33.33);
+    return fract((p3.xx + p3.yz) * p3.zy);
+}
+
+// 值噪声：四个格点各取一个随机数，格子里按平滑的权重插值；结果在 0 到 1 之间（第 5 级第 2 节）
+float valueNoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    float a = hash12(i);
+    float b = hash12(i + vec2(1.0, 0.0));
+    float c = hash12(i + vec2(0.0, 1.0));
+    float d = hash12(i + vec2(1.0, 1.0));
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+// 梯度噪声：四个格点各取一个随机方向，和「格点到这里」的偏移做点积，再平滑地插值；格点上正好是 0，结果大约在 -1 到 1 之间（第 5 级第 3 节）
+float gradientNoise(vec2 p) {
+    vec2 i = floor(p);
+    vec2 f = fract(p);
+    float a = dot(hash22(i) * 2.0 - 1.0, f);
+    float b = dot(hash22(i + vec2(1.0, 0.0)) * 2.0 - 1.0, f - vec2(1.0, 0.0));
+    float c = dot(hash22(i + vec2(0.0, 1.0)) * 2.0 - 1.0, f - vec2(0.0, 1.0));
+    float d = dot(hash22(i + vec2(1.0, 1.0)) * 2.0 - 1.0, f - vec2(1.0, 1.0));
+    vec2 u = f * f * (3.0 - 2.0 * f);
+    return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);
+}
+
+// 分形噪声：5 层值噪声叠起来，每层频率翻倍、幅度减半；结果在 0 到 0.97 之间（第 5 级第 4 节）
+float fbm(vec2 p) {
+    float value = 0.0;
+    float amplitude = 0.5;
+    for (int i = 0; i < 5; i++) {
+        value += amplitude * valueNoise(p);
+        p *= 2.0;
+        amplitude *= 0.5;
+    }
+    return value;
+}

@@ -1,0 +1,23 @@
+{
+  "id": "hash",
+  "title": "哈希与格子随机",
+  "prerequisites": ["shake"],
+  "summary": "shader 里没有 random()：哈希把格子的整数编号搅成一个看不出规律的 0 到 1 的数，同一个编号永远是同一个数；种子加不同的整数是另一个随机数，加上 floor(时间) 就按节拍换。",
+  "exercises": {
+    "fill-1": {
+      "hints": ["uv 乘 10 再 floor，就是第几格（第 4 级像素化里见过）。", "`vec2 cell = floor(uv * 10.0);`"]
+    },
+    "fill-2": {
+      "hints": ["三个通道各调一次 hash12，种子分别加 0、17、59。", "`vec3 col = vec3(hash12(cell), hash12(cell + 17.0), hash12(cell + 59.0));`"]
+    },
+    "fill-3": {
+      "hints": ["拍数是 `floor(iTime * 2.0)`，每半秒加 1；乘上 `vec2(7.0, 13.0)` 再加到 cell 上。", "`vec2 seed = cell + floor(iTime * 2.0) * vec2(7.0, 13.0);`"]
+    },
+    "challenge": {
+      "hints": [
+        "格子编号 `floor(uv * 12.0)`、格子里的坐标 `fract(uv * 12.0)`；星星在 `hash22(cell) * 0.6 + 0.2`，距离 `d = length(local - 星星的位置)`。",
+        "`float twinkle = 0.5 + 0.5 * sin(iTime * 3.0 + hash12(cell) * 6.2832);` 底色加上 `vec3(1.0, 0.95, 0.8) * shape * twinkle`。"
+      ]
+    }
+  }
+}

@@ -250,7 +250,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
 在 设置 → 课程模式 里打开开关（默认关闭；关闭时没有入口，也不加载课程的代码、不扫描课程文件夹，其余行为和没有这个功能时完全一样），
 工具栏多一个「课程」按钮。第一次进入时选课程文件夹，也就是仓库里的 `course/`（里面有 `course.json`）。方案见 [docs/course-plan.md](docs/course-plan.md)。
 
-- **课程地图**：8 级台阶，每级的节是一张卡片，标着已完成、可学、未解锁（前置节没完成）。现在写到第 4 级：坐标与颜色、形状、时间、扭曲
+- **课程地图**：8 级台阶，每级的节是一张卡片，标着已完成、可学、未解锁（前置节没完成）。现在写到第 5 级：坐标与颜色、形状、时间、扭曲、噪声
 - **课页**：左边讲解（可以收起），右边是题目、编辑器、预览和「目标」窗口。课页有自己的一套编辑器和渲染器，进出课程模式不动自由模式的代码、
   文件路径、纹理槽、画布比例和配置；暂停、归零作用于课页（预览和目标窗口共用一个时钟）。课程模式里不能打开、保存文件，也不接收拖进来的文件，
   第一阶段不接 AI 助手和公式视图
@@ -309,7 +309,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
 ShaderMind/
 ├─ index.html              页面骨架：工具栏 / 编辑区 / 预览区 / 纹理槽
 ├─ docs/course-plan.md     课程模式的方案（以它为准）
-├─ course/                 课程内容：course.json、公共函数库 common.glsl、每节一个文件夹（L级-序号-id，用到的图在里面的 assets/）
+├─ course/                 课程内容：course.json、公共函数库 common.glsl、第三方许可 THIRD-PARTY.md、每节一个文件夹（L级-序号-id，用到的图在里面的 assets/）
 ├─ package.json
 ├─ vite.config.ts          Vite 配置（固定 1420 端口供 Tauri 连接）
 ├─ tsconfig.json

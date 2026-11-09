@@ -1,0 +1,20 @@
+{
+  "id": "fbm",
+  "title": "分形噪声",
+  "prerequisites": ["gradient-noise"],
+  "summary": "分形噪声：几层噪声叠起来，每层频率翻倍、幅度减半，大起伏上面叠小起伏，像山、像云；用 for 循环写，层数越多细节越多。拿它当海拔按高低上色，就是一张随机地图。",
+  "exercises": {
+    "fill-1": {
+      "hints": ["每一层：先加上这一层，再为下一层做准备：p 乘 2、amplitude 乘 0.5。", "三行：`value += amplitude * valueNoise(p);`、`p *= 2.0;`、`amplitude *= 0.5;`"]
+    },
+    "fill-2": {
+      "hints": ["`smoothstep(0.44, 0.46, h)` 在海拔 0.45 附近从 0 升到 1，拿它当 mix 的权重。", "`vec3 col = mix(sea, land, smoothstep(0.44, 0.46, h));`"]
+    },
+    "challenge": {
+      "hints": [
+        "先用 for 循环把分形噪声写出来（和填空 1 一样），海拔 `h` 是它在 `uv * 3.0` 上的值。",
+        "从深海色开始，一层层盖：`col = mix(col, 浅海色, smoothstep(0.39, 0.41, h));`，后面每层换成自己的边界和颜色。"
+      ]
+    }
+  }
+}

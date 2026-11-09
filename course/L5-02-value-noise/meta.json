@@ -1,0 +1,23 @@
+{
+  "id": "value-noise",
+  "title": "值噪声",
+  "prerequisites": ["hash"],
+  "summary": "值噪声：只在格点上取随机数，格子里按 u = f²(3 − 2f) 的平滑权重把四个角的数混起来（先左右、再上下），得到连成一片、没有折痕的起伏。",
+  "exercises": {
+    "fill-1": {
+      "hints": ["四个角相对左下角 i 的偏移是 (0, 0)、(1, 0)、(0, 1)、(1, 1)。", "`float b = hash12(i + vec2(1.0, 0.0));`，c、d 照这个样子写。"]
+    },
+    "fill-2": {
+      "hints": ["两头平的 S 形曲线：f 乘 f 再乘 (3 − 2f)，也就是 smoothstep(0.0, 1.0, f)。", "`vec2 u = f * f * (3.0 - 2.0 * f);`"]
+    },
+    "fill-3": {
+      "hints": ["先按 u.x 把下边的 a、b 和上边的 c、d 各混一次，再按 u.y 把两个结果混起来。", "`return mix(mix(a, b, u.x), mix(c, d, u.x), u.y);`"]
+    },
+    "challenge": {
+      "hints": [
+        "先把值噪声写成函数 `float noise(vec2 p)`，三步照讲解：四个角的随机数、平滑权重、先左右再上下混。",
+        "`float n = noise(uv * 4.0 + vec2(iTime * 0.3, -iTime * 0.5));` 再按 `smoothstep(0.3, 0.7, n)` 在两个颜色之间 mix。"
+      ]
+    }
+  }
+}
