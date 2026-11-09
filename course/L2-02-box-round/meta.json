@@ -1,0 +1,23 @@
+{
+  "id": "box-round",
+  "title": "矩形和圆角",
+  "prerequisites": ["sdf-circle"],
+  "summary": "sdBox 把点折到一个角上算距离；先缩小 r 再往外扩 r，就得到大小不变、圆角半径为 r 的矩形。",
+  "exercises": {
+    "fill-1": {
+      "hints": ["sdBox 的第二个参数是半宽和半高。", "`float d = sdBox(p, vec2(0.6, 0.35));`"]
+    },
+    "fill-2": {
+      "hints": ["圆角：先把半边缩小 r，算完距离再减 r。", "`float d = sdBox(p, vec2(0.6, 0.35) - 0.15) - 0.15;`"]
+    },
+    "fill-3": {
+      "hints": ["和圆一样，中心挪到 c 就先把坐标挪过去：`p - c`。", "`float d = sdBox(p - vec2(-0.3, 0.2), vec2(0.4, 0.25));`"]
+    },
+    "challenge": {
+      "hints": [
+        "按钮是圆角矩形 `sdBox(p, vec2(0.7, 0.28) - 0.1) - 0.1`，图标是 `sdCircle(p - vec2(-0.42, 0.0), 0.14)`。",
+        "一层一层叠：先 `mix(背景, 按钮色, 按钮)`，再在结果上 `mix(col, vec3(1.0), 图标)`。"
+      ]
+    }
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "id": "glow",
+  "title": "外发光",
+  "prerequisites": ["outline"],
+  "summary": "光晕是离边越远越暗：exp(-k·max(d, 0))，k 越大越窄；光用加法叠上去，描边的距离再加光晕就是霓虹。",
+  "exercises": {
+    "fill-1": {
+      "hints": ["形状里面 glow 是 1；外面按离边的距离指数衰减，`max(d, 0.0)` 让里面的距离当 0。", "`float glow = exp(-6.0 * max(d, 0.0));`"]
+    },
+    "fill-2": {
+      "hints": ["光是加上去的：底色加上光的颜色乘亮度。", "`vec3 col = bg + glowColor * glow;`"]
+    },
+    "fill-3": {
+      "hints": [
+        "霓虹的光从细线发出来：把线的距离 `abs(d) - 0.02` 代替 d 放进指数衰减。",
+        "`float glow = exp(-10.0 * max(abs(d) - 0.02, 0.0));`"
+      ]
+    },
+    "challenge": {
+      "hints": [
+        "灯管的距离 ring = `abs(d) - 0.015`，d 是圆角矩形的距离；光晕 = `exp(-12.0 * max(ring, 0.0))`，加到底色上。",
+        "最后把白色的灯管盖上去：`col = mix(col, vec3(1.0), smoothstep(px, -px, ring));`"
+      ]
+    }
+  }
+}

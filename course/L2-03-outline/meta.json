@@ -1,0 +1,26 @@
+{
+  "id": "outline",
+  "title": "描边",
+  "prerequisites": ["box-round"],
+  "summary": "abs(d) 不管里外只看离边多远，abs(d) - w 就是一条宽 2w 的线；先挪边再取 abs 能往里或往外描，填充和描边用 mix 一层层叠。",
+  "exercises": {
+    "fill-1": {
+      "hints": ["离边不超过 0.03 的地方：把 `abs(d) - 0.03` 当成新的距离。", "`float line = smoothstep(px, -px, abs(d) - 0.03);`"]
+    },
+    "fill-2": {
+      "hints": [
+        "线宽 0.08、整条在外面：线的中线要在离边 0.04 的地方，先把边往外挪 0.04 再描。",
+        "`float line = smoothstep(px, -px, abs(d - 0.04) - 0.04);`"
+      ]
+    },
+    "fill-3": {
+      "hints": ["先画填充，再把描边盖上去：两次 mix。", "`vec3 col = mix(bg, fillColor, fill);` 下一行 `col = mix(col, lineColor, line);`"]
+    },
+    "challenge": {
+      "hints": [
+        "四层：背景 → 填充 → 往里描的边 → 白色圆环，每层都是 `col = mix(col, 颜色, 形状)`。",
+        "往里描：`abs(d + 0.03) - 0.03`；圆环骑在边上：`abs(d2) - 0.02`。"
+      ]
+    }
+  }
+}

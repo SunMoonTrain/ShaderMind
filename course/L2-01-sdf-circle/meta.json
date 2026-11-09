@@ -1,0 +1,26 @@
+{
+  "id": "sdf-circle",
+  "title": "圆和距离场",
+  "prerequisites": ["mix-color"],
+  "summary": "有向距离场把「离边界多远」变成一个数：里面负、外面正；smoothstep(px, -px, d) 画出边缘干净的形状，min 把两个形状合起来。",
+  "exercises": {
+    "fill-1": {
+      "hints": [
+        "先减去画布尺寸的一半让中心变成原点，再除以短边的一半。",
+        "`vec2 p = (fragCoord * 2.0 - iResolution.xy) / min(iResolution.x, iResolution.y);`"
+      ]
+    },
+    "fill-2": {
+      "hints": ["圆心不在原点：先把坐标挪到圆心，`length(p - 圆心)`，再减半径。", "`float d = length(p - vec2(0.3, 0.2)) - 0.4;`"]
+    },
+    "fill-3": {
+      "hints": ["每个点取离哪个形状更近：两个距离里较小的那个。", "`float d = min(d1, d2);`"]
+    },
+    "challenge": {
+      "hints": [
+        "两个圆各算一个距离：`sdCircle(p - 圆心, 半径)`，再用 `min` 合起来。",
+        "形状 = `smoothstep(px, -px, d)`，颜色 = `mix(背景, 形状色, 形状)`。"
+      ]
+    }
+  }
+}
