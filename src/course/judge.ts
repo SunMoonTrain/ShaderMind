@@ -23,17 +23,27 @@ export function bindTextures(renderer: Renderer, textures: readonly LoadedTextur
 /** 判定的四个时间点（秒）：避开整秒和半秒，周期效果常在这些时刻回到起点 */
 export const JUDGE_TIMES = [0.37, 1.23, 2.71, 4.19];
 
-export type RenderOutcome = { ok: true; frames: Uint8Array[] } | { ok: false; errors: ShaderDiagnostic[] };
+/** 画不出来：代码编译不过（errors），或者显卡上下文丢了（lost：不是代码的问题，这次不判，恢复后再画） */
+export type RenderFailure = { ok: false; lost: false; errors: ShaderDiagnostic[] } | { ok: false; lost: true };
+export type RenderOutcome = { ok: true; frames: Uint8Array[] } | RenderFailure;
+export const CONTEXT_LOST: RenderFailure = { ok: false, lost: true };
 
 export class OffscreenShader {
   private readonly renderer: Renderer;
   /** 这一节保不保留透明度（meta.json 的 alpha） */
   private keepAlpha = false;
 
-  constructor() {
+  /** onContextChange：离屏画布的显卡上下文丢了（true）或恢复了（false），见 Renderer.onContextChange */
+  constructor(onContextChange?: (lost: boolean) => void) {
     const canvas = document.createElement("canvas");
     canvas.width = canvas.height = 1;
     this.renderer = new Renderer(canvas);
+    this.renderer.onContextChange = onContextChange ?? null;
+  }
+
+  /** 显卡上下文丢了：判定和示意图都画不出来 */
+  isContextLost(): boolean {
+    return this.renderer.isContextLost();
   }
 
   /** 换成这一节的图：判定和示意图都用它 */
@@ -51,26 +61,33 @@ export class OffscreenShader {
     this.renderer.dispose();
   }
 
-  /** 按 times 里的每个时间点各画一帧；编译不过时返回报错（编译失败不会换掉上一份代码，所以一定要看报错） */
+  /**
+   * 按 times 里的每个时间点各画一帧；编译不过时返回报错（编译失败不会换掉上一份代码，所以一定要看报错）。
+   * 显卡上下文丢了时返回 lost，不给半截的帧，也不给编译报错
+   */
   render(source: string, width: number, height: number, times: readonly number[]): RenderOutcome {
     return this.draw(source, width, height, times, this.keepAlpha ? "keep" : "opaque");
   }
 
   private draw(source: string, width: number, height: number, times: readonly number[], alpha: AlphaMode): RenderOutcome {
+    if (this.renderer.isContextLost()) return CONTEXT_LOST;
     this.renderer.setAlphaMode(alpha);
     const errors = this.renderer.compile(source).filter((d) => d.severity === "error");
-    if (errors.length) return { ok: false, errors };
+    // 丢了的时候 compile 什么也不做、返回空数组；编到一半丢了的报错也不作数
+    if (this.renderer.isContextLost()) return CONTEXT_LOST;
+    if (errors.length) return { ok: false, lost: false, errors };
     const frames: Uint8Array[] = [];
     for (const time of times) {
+      // 刚编译成功，画不出来只会是画的时候显卡上下文丢了（isContextLost 可能还没变过来）
       const pixels = this.renderer.renderToPixels(width, height, time);
-      if (!pixels) return { ok: false, errors: [{ severity: "error", line: null, message: "没有能画的着色器", raw: "" }] };
+      if (!pixels) return CONTEXT_LOST;
       frames.push(pixels);
     }
     return { ok: true, frames };
   }
 
   /** 讲解里的示意图：画一帧，转成 PNG 的 data URL */
-  figure(source: string, width: number, height: number, time: number): { ok: true; url: string } | { ok: false; errors: ShaderDiagnostic[] } {
+  figure(source: string, width: number, height: number, time: number): { ok: true; url: string } | RenderFailure {
     const outcome = this.draw(source, width, height, [time], this.keepAlpha ? "checker" : "opaque");
     if (!outcome.ok) return outcome;
     return { ok: true, url: pixelsToCanvas(outcome.frames[0], width, height).toDataURL("image/png") };

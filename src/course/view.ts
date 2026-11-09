@@ -8,11 +8,21 @@ import { lockedEditing } from "../editor/locks";
 import type { AlphaMode, ShaderDiagnostic } from "../glsl";
 import { Clock, Renderer, type FrameStats } from "../renderer";
 import type { EditorSettings } from "../settings";
+import { gpuLostHint } from "../ui/gpu-lost";
 import { icon } from "../ui/icons";
 import { devSource, inTauri, loadProgress, saveProgress, tauriSource, type CourseSource } from "./fs";
-import { JUDGE_TIMES, OffscreenShader, bindTextures, heatmapCanvas, judgeFrames, pixelsToCanvas, type Verdict } from "./judge";
+import {
+  CONTEXT_LOST,
+  JUDGE_TIMES,
+  OffscreenShader,
+  bindTextures,
+  heatmapCanvas,
+  judgeFrames,
+  pixelsToCanvas,
+  type Verdict,
+} from "./judge";
 import { loadCourseMap, loadLesson, type CourseMap, type ExerciseFiles, type LessonContent, type LessonEntry } from "./loader";
-import { renderLessonMarkdown, type RenderedLesson } from "./markdown";
+import { renderLessonMarkdown, type LessonFigure, type RenderedLesson } from "./markdown";
 import { EXERCISE_LABELS, TEXTURE_ROLE_LABELS, exerciseConfig, tagsLabel, toleranceFor, type ExerciseKey } from "./model";
 import {
   emptyProgress,
@@ -46,6 +56,8 @@ type Tab = "example" | ExerciseKey;
 
 const SAVE_DEBOUNCE_MS = 600;
 const LOCKED_HINT = "这里是锁定区：只能改 TODO 区里的行";
+/** 判定用的离屏画布丢了显卡上下文：这次不判 */
+const CHECK_LOST = "显卡重置了，现在检查不了：等它恢复以后再点「检查」";
 
 function h<K extends keyof HTMLElementTagNameMap>(tag: K, cls = "", text?: string): HTMLElementTagNameMap[K] {
   const node = document.createElement(tag);
@@ -117,6 +129,8 @@ export class CourseView {
   private tab: Tab = "example";
   private hintsShown = 0;
   private verdict: Verdict | null = null;
+  /** 结果区写的是「显卡重置了，检查不了」：离屏画布恢复后改成可以接着检查 */
+  private resultLost = false;
   /** 参考答案的四帧，按「节 id、题名、尺寸、答案内容」缓存 */
   private readonly targetFrames = new Map<string, Uint8Array[]>();
   private visible = false;
@@ -172,20 +186,22 @@ export class CourseView {
     editorBox.append(editorHost, this.errors, this.toast);
 
     const views = h("div", "lesson-views");
-    const makeView = (label: string) => {
+    // lostDetail：显卡上下文丢了时的提示带不带「一直不恢复就重启」那几句（预览带，目标窗口只写第一句）
+    const makeView = (label: string, lostDetail: boolean) => {
       const fig = h("figure", "lesson-view");
       const caption = h("figcaption", "", label);
       const box = h("div", "lesson-canvas-box");
       const wrap = h("div", "lesson-canvas-wrap");
       const canvas = h("canvas");
+      const lost = gpuLostHint(lostDetail);
       wrap.append(canvas);
-      box.append(wrap);
+      box.append(wrap, lost);
       fig.append(caption, box);
       views.append(fig);
-      return { fig, box, wrap, canvas };
+      return { fig, box, wrap, canvas, lost };
     };
-    const previewView = makeView("预览");
-    const targetView = makeView("目标");
+    const previewView = makeView("预览", true);
+    const targetView = makeView("目标", false);
     this.targetView = targetView.fig;
     this.canvasBoxes = [previewView.box, targetView.box];
     this.canvasWraps = [previewView.wrap, targetView.wrap];
@@ -199,6 +215,15 @@ export class CourseView {
     this.preview = new Renderer(previewView.canvas, this.clock);
     this.target = new Renderer(targetView.canvas, this.clock);
     this.preview.onStats = (stats) => host.onStats(stats);
+    // 显卡上下文丢了：盖一层提示。恢复后渲染器照丢之前的代码接着画，这里按现在的代码和这道题的答案再编一遍
+    this.preview.onContextChange = (lost) => {
+      previewView.lost.hidden = !lost;
+      if (!lost && this.lesson) this.compilePreview();
+    };
+    this.target.onContextChange = (lost) => {
+      targetView.lost.hidden = !lost;
+      if (!lost) this.compileTarget();
+    };
 
     this.editor = createEditor({
       parent: editorHost,
@@ -451,33 +476,71 @@ export class CourseView {
     this.summary.append(h("span", "lesson-summary-label", "一句话总结"), h("span", "", entry.meta.summary));
     if (this.visible) this.startRenderers();
     // 这一节的图进纹理槽：预览、目标、判定和示意图用同一套。目标帧的缓存跟着清掉，图改过了重新打开这一节就按新图判
+    // （离屏画布还没建的话，建的时候带上，见 shader）
     bindTextures(this.preview, content.textures);
     bindTextures(this.target, content.textures);
-    this.shader().setTextures(content.textures);
+    this.offscreen?.setTextures(content.textures);
     // 保留透明度的节：预览和目标铺在棋盘格上，判定读原样的 alpha；其余的节和以前一样固定成 1
     const alphaMode: AlphaMode = entry.meta.alpha ? "checker" : "opaque";
     this.preview.setAlphaMode(alphaMode);
     this.target.setAlphaMode(alphaMode);
-    this.shader().setAlpha(entry.meta.alpha);
+    this.offscreen?.setAlpha(entry.meta.alpha);
     this.targetFrames.clear();
-    this.renderFigures(rendered);
+    this.renderFigures(rendered.figures);
     await this.selectTab("example");
   }
 
-  /** 讲解里的示意图：在离屏画布上画成静态图 */
-  private renderFigures(rendered: RenderedLesson): void {
-    for (const figure of rendered.figures) {
+  /** 讲解里的示意图：在离屏画布上画成静态图。显卡上下文丢了画不出来的先写明，恢复后 redrawLostFigures 补画 */
+  private renderFigures(figures: readonly LessonFigure[]): void {
+    for (const figure of figures) {
       const holder = this.body.querySelector<HTMLElement>(`[data-figure="${figure.index}"]`);
       const img = holder?.querySelector("img");
       if (!holder || !img) continue;
-      const outcome = this.shader().figure(figure.source, figure.width, figure.height, figure.time);
+      const outcome = this.shader()?.figure(figure.source, figure.width, figure.height, figure.time) ?? CONTEXT_LOST;
       if (outcome.ok) img.src = outcome.url;
+      else if (outcome.lost) holder.append(h("figcaption", "lesson-figure-error lesson-figure-lost", `示意图 ${figure.index + 1}：显卡重置了，等它恢复以后再画`));
       else holder.append(h("figcaption", "lesson-figure-error", `示意图 ${figure.index + 1} 编译不过：${firstError(outcome.errors)}`));
     }
   }
 
-  private shader(): OffscreenShader {
-    return (this.offscreen ??= new OffscreenShader());
+  /** 离屏画布的显卡上下文恢复了：补画丢的时候没画出来的示意图 */
+  private redrawLostFigures(): void {
+    const lost = (this.lesson?.rendered.figures ?? []).filter((figure) => {
+      const caption = this.body.querySelector(`[data-figure="${figure.index}"] .lesson-figure-lost`);
+      caption?.remove();
+      return caption !== null;
+    });
+    this.renderFigures(lost);
+  }
+
+  /**
+   * 判定和示意图用的离屏画布：第一次用到时建，建的时候带上这一节的图和透明度。
+   * 建不了（显卡重置以后浏览器可能不让这一页再建 WebGL 上下文）时返回 null，下次用到时再试
+   */
+  private shader(): OffscreenShader | null {
+    if (this.offscreen) return this.offscreen;
+    try {
+      this.offscreen = new OffscreenShader((lost) => this.offscreenContextChanged(lost));
+    } catch (err) {
+      console.warn("建判定用的离屏画布失败", err);
+      return null;
+    }
+    if (this.lesson) {
+      this.offscreen.setTextures(this.lesson.content.textures);
+      this.offscreen.setAlpha(this.lesson.entry.meta.alpha);
+    }
+    return this.offscreen;
+  }
+
+  /** 离屏画布的显卡上下文丢了 / 恢复了：结果区写明能不能检查，恢复后补画示意图 */
+  private offscreenContextChanged(lost: boolean): void {
+    if (lost) {
+      // 正在做题时写明检查不了。结果区原来的话一起盖掉：刚好在丢的时候点的检查，编译报错可能是假的
+      if (this.lesson && this.tab !== "example") this.showLostResult();
+      return;
+    }
+    if (this.resultLost) this.setResult("显卡恢复了，可以接着检查", "info");
+    this.redrawLostFigures();
   }
 
   private exercise(key: ExerciseKey): ExerciseFiles | undefined {
@@ -508,6 +571,9 @@ export class CourseView {
     this.verdict = null;
     this.result.textContent = "";
     this.result.className = "lesson-result";
+    this.resultLost = false;
+    // 判定用的离屏画布丢着显卡上下文：先写明检查不了
+    if (files && this.offscreen?.isContextLost()) this.showLostResult();
 
     this.loading = true;
     if (!files) {
@@ -516,8 +582,7 @@ export class CourseView {
     } else {
       this.editor.load(code, [lockedEditing(editableSpans, () => this.flash(LOCKED_HINT))]);
       this.targetView.hidden = false;
-      const errors = this.target.compile(files.answer).filter((d) => d.severity === "error");
-      if (errors.length) this.flash(`参考答案编译不过（课程文件的问题）：${firstError(errors)}`, 6000);
+      this.compileTarget();
     }
     this.loading = false;
 
@@ -723,7 +788,17 @@ export class CourseView {
     this.scheduleSave();
   }
 
+  /** 目标窗口画这道题的参考答案（示例页没有目标） */
+  private compileTarget(): void {
+    const files = this.tab === "example" ? undefined : this.exercise(this.tab);
+    if (!files) return;
+    const errors = this.target.compile(files.answer).filter((d) => d.severity === "error");
+    if (errors.length) this.flash(`参考答案编译不过（课程文件的问题）：${firstError(errors)}`, 6000);
+  }
+
   private compilePreview(): void {
+    // 显卡上下文丢了编译不了：报错先不动，恢复后再编
+    if (this.preview.isContextLost()) return;
     const diagnostics = this.preview.compile(this.editor.getSource());
     this.editor.setProblems(diagnostics);
     const errors = diagnostics.filter((d) => d.severity === "error");
@@ -765,12 +840,21 @@ export class CourseView {
   private setResult(text: string, kind: "pass" | "fail" | "info"): void {
     this.result.className = `lesson-result ${kind}`;
     this.result.textContent = text;
+    this.resultLost = false;
+  }
+
+  private showLostResult(): void {
+    this.setResult(CHECK_LOST, "info");
+    this.resultLost = true;
   }
 
   // ------------------------------------------------------------ 检查、重置、手动通过
 
   private check(): void {
     if (!this.lesson || this.tab === "example") return;
+    // 显卡上下文丢了：画不出来，不判，也不算检查过一次
+    const shader = this.shader();
+    if (!shader || shader.isContextLost()) return this.showLostResult();
     const key = this.tab;
     const { entry } = this.lesson;
     const files = this.exercise(key)!;
@@ -782,17 +866,25 @@ export class CourseView {
     if (record.status === "todo") updateExercise(this.progress, entry.id, key, { status: "doing" });
     this.scheduleSave();
 
+    // 下面画到一半显卡上下文丢了（lost）：这次已经记了次数，只是不判
     const cacheKey = `${entry.id}/${key}/${width}x${height}/${hashText(files.answer)}`;
     let target = this.targetFrames.get(cacheKey);
     if (!target) {
-      const outcome = this.shader().render(files.answer, width, height, JUDGE_TIMES);
-      if (!outcome.ok) return this.setResult(`参考答案编译不过（课程文件的问题）：${firstError(outcome.errors)}`, "fail");
+      const outcome = shader.render(files.answer, width, height, JUDGE_TIMES);
+      if (!outcome.ok) {
+        if (outcome.lost) {
+          this.renderTabs();
+          return this.showLostResult();
+        }
+        return this.setResult(`参考答案编译不过（课程文件的问题）：${firstError(outcome.errors)}`, "fail");
+      }
       target = outcome.frames;
       this.targetFrames.set(cacheKey, target);
     }
-    const student = this.shader().render(this.editor.getSource(), width, height, JUDGE_TIMES);
+    const student = shader.render(this.editor.getSource(), width, height, JUDGE_TIMES);
     if (!student.ok) {
       this.renderTabs();
+      if (student.lost) return this.showLostResult();
       return this.setResult(`编译不过，先修好再检查。${firstError(student.errors)}`, "fail");
     }
 

@@ -23,7 +23,10 @@ export interface FrameStats {
 }
 
 interface Channel {
-  texture: WebGLTexture;
+  /** 显卡上下文丢了、还没重建时为 null */
+  texture: WebGLTexture | null;
+  /** 槽里的图，空槽为 null：显卡上下文恢复后照它重新上传 */
+  image: TexImageSource | null;
   width: number;
   height: number;
   params: ChannelParams;
@@ -46,6 +49,12 @@ interface Uniforms {
 interface LinkedProgram {
   program: WebGLProgram;
   uniforms: Uniforms;
+}
+
+/** 一个 program 是照哪段代码、哪种 alpha 处理编的：显卡上下文恢复后照着重新编译 */
+interface ProgramSource {
+  source: string;
+  alpha: AlphaMode;
 }
 
 export const CHANNEL_COUNT = 4;
@@ -94,16 +103,25 @@ export class Clock {
  * 只负责画面：编译片段着色器、维护 4 个纹理槽、驱动 rAF 循环。
  *
  * 编译失败时不会替换 program，因此画面停留在上一次成功的着色器上，不会黑屏。
+ *
+ * 显卡上下文可能会丢：显卡重置（循环太重或停不下来时 Windows 会把显卡重启）、驱动更新等。丢了以后编译、画、
+ * 读回都不碰 GL，也不抛错；浏览器恢复上下文后自己重建，照丢之前最后一次编译成功的代码接着画。见 onContextChange。
  */
 export class Renderer {
   private readonly gl: WebGL2RenderingContext;
-  private readonly vertexShader: WebGLShader;
+  /** 内置的顶点着色器；显卡上下文丢了、还没重建时为 null */
+  private vertexShader: WebGLShader | null = null;
   private readonly channels: Channel[] = [];
 
   private program: WebGLProgram | null = null;
   private uniforms: Uniforms | null = null;
   /** 公式视图的探针版着色器：有它时预览显示它，program 还是用户的代码 */
   private probe: LinkedProgram | null = null;
+  /** program 和 probe 是照什么编的：显卡上下文恢复后照着重新编译 */
+  private programSource: ProgramSource | null = null;
+  private probeSource: ProgramSource | null = null;
+  /** dispose 过了：上下文是主动还回去的，丢了不提示，也不恢复 */
+  private disposed = false;
   /** mainImage 写出的 alpha 怎么处理；只有课程里保留透明度的节会改，改完要重新 compile 才生效 */
   private alphaMode: AlphaMode = "opaque";
 
@@ -126,12 +144,24 @@ export class Renderer {
   /** 每帧结束后回调，用于刷新工具栏上的读数。 */
   onStats: ((stats: FrameStats) => void) | null = null;
 
+  /**
+   * 显卡上下文丢了（lost 为 true）或恢复了（false）时回调，界面用它提示。恢复时渲染器已经重建好、
+   * 照丢之前的代码编好了；丢的时候宿主那边改过的代码，要宿主自己再 compile 一遍。dispose 主动还回去的不回调。
+   */
+  onContextChange: ((lost: boolean) => void) | null = null;
+
   /** clock：和别的渲染器共用的时钟（课程模式的预览和目标窗口）；不给就自己建一个 */
   constructor(
     private readonly canvas: HTMLCanvasElement,
     clock?: Clock,
   ) {
     this.clock = clock ?? new Clock();
+    // 建不了时浏览器会说原因（比如显卡重置过以后这一页不让再用 WebGL），写进报错
+    let reason = "";
+    const onCreationError = (event: Event) => {
+      reason = (event as WebGLContextEvent).statusMessage;
+    };
+    canvas.addEventListener("webglcontextcreationerror", onCreationError);
     const gl = canvas.getContext("webgl2", {
       alpha: false,
       antialias: false,
@@ -140,11 +170,41 @@ export class Renderer {
       preserveDrawingBuffer: false,
       powerPreference: "high-performance",
     });
-    if (!gl) throw new Error("当前环境不支持 WebGL2");
+    canvas.removeEventListener("webglcontextcreationerror", onCreationError);
+    if (!gl) throw new Error(reason ? `建不了 WebGL2 上下文：${reason}` : "当前环境不支持 WebGL2");
     this.gl = gl;
 
+    for (let i = 0; i < CHANNEL_COUNT; i++) {
+      this.channels.push({ texture: null, image: null, width: 1, height: 1, params: { wrap: "repeat", filter: "linear" } });
+    }
+    const error = this.setup();
+    if (error) throw new Error(error);
+
+    canvas.addEventListener("webglcontextlost", (event) => {
+      if (this.disposed) return;
+      // 不 preventDefault 的话浏览器不会恢复它
+      event.preventDefault();
+      this.forget();
+      // 丢了上下文的画布浏览器画成一片白：先藏起来，露出后面的底色，恢复后再显示
+      canvas.style.visibility = "hidden";
+      this.onContextChange?.(true);
+    });
+    canvas.addEventListener("webglcontextrestored", () => {
+      // dispose 之前就丢了、之后才恢复的：再还一次
+      if (this.disposed) this.gl.getExtension("WEBGL_lose_context")?.loseContext();
+      else this.restore();
+    });
+  }
+
+  /**
+   * 建内置顶点着色器、空 VAO 和四个纹理（槽里有图的照原样上传）。构造时和显卡上下文恢复后各调一次。
+   * 内置顶点着色器编不过时返回报错；上下文又丢了时什么也不建，等下一次恢复。
+   */
+  private setup(): string | null {
+    const gl = this.gl;
     const vs = this.compileStage(gl.VERTEX_SHADER, VERTEX_SHADER);
-    if (typeof vs === "string") throw new Error("内置顶点着色器编译失败：" + vs);
+    if (vs === null) return null;
+    if (typeof vs === "string") return "内置顶点着色器编译失败：" + vs;
     this.vertexShader = vs;
 
     // 绑定一个空 VAO；顶点数据完全由 gl_VertexID 生成，不需要任何属性。
@@ -152,27 +212,62 @@ export class Renderer {
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
 
     for (let i = 0; i < CHANNEL_COUNT; i++) {
-      this.channels.push({
-        texture: gl.createTexture()!,
-        width: 1,
-        height: 1,
-        params: { wrap: "repeat", filter: "linear" },
-      });
-      this.clearChannel(i);
+      this.channels[i].texture = gl.createTexture();
+      this.upload(i);
     }
+    return null;
+  }
+
+  /** 显卡上下文丢了：旧的 GL 对象跟着没了，不再用，也不再删（删别的上下文建的对象会报错） */
+  private forget(): void {
+    this.vertexShader = null;
+    this.program = null;
+    this.uniforms = null;
+    this.probe = null;
+    for (const channel of this.channels) channel.texture = null;
+  }
+
+  /** 显卡上下文恢复了：从头建一遍，照丢之前的代码重新编译用户的 program 和探针 */
+  private restore(): void {
+    this.forget();
+    const error = this.setup();
+    if (error) console.warn(error);
+    // 内置顶点着色器编不过，或者又丢了：提示留着
+    if (!this.vertexShader) return;
+    const user = this.programSource && this.link(this.programSource.source, this.programSource.alpha);
+    const probe = this.probeSource && this.link(this.probeSource.source, this.probeSource.alpha);
+    // 编到一半又丢了：记下的代码留着，等下一次恢复
+    if (this.gl.isContextLost()) return;
+    if (user && !Array.isArray(user)) {
+      this.program = user.program;
+      this.uniforms = user.uniforms;
+    } else {
+      this.programSource = null;
+    }
+    if (probe && !Array.isArray(probe)) this.probe = probe;
+    else this.probeSource = null;
+    this.canvas.style.visibility = "";
+    this.onContextChange?.(false);
+  }
+
+  /** 显卡上下文现在是不是丢了：丢了以后什么也不画，也编译不了（见 onContextChange） */
+  isContextLost(): boolean {
+    return this.gl.isContextLost();
   }
 
   // ---------------------------------------------------------------- 着色器
 
-  private compileStage(type: number, source: string): WebGLShader | string {
+  /** 成功返回 shader，编不过返回日志；显卡上下文丢了（建不了，或者编到一半丢了）返回 null */
+  private compileStage(type: number, source: string): WebGLShader | string | null {
     const gl = this.gl;
-    const shader = gl.createShader(type)!;
+    const shader = gl.createShader(type);
+    if (!shader) return null;
     gl.shaderSource(shader, source);
     gl.compileShader(shader);
     if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
       const log = gl.getShaderInfoLog(shader) ?? "";
       gl.deleteShader(shader);
-      return log;
+      return gl.isContextLost() ? null : log;
     }
     return shader;
   }
@@ -180,13 +275,16 @@ export class Renderer {
   /**
    * 编译并启用新的片段着色器。
    * 返回空数组表示成功；否则返回带编辑器行号的诊断信息，且画面保持不变。
+   * 显卡上下文丢了时什么也不做、返回空数组：画面和记下的代码都不动，宿主等 onContextChange 恢复后再编一遍。
    */
   compile(userSource: string): ShaderDiagnostic[] {
-    const linked = this.link(userSource);
+    const linked = this.link(userSource, this.alphaMode);
+    if (!linked) return [];
     if (Array.isArray(linked)) return linked;
     if (this.program) this.gl.deleteProgram(this.program);
     this.program = linked.program;
     this.uniforms = linked.uniforms;
+    this.programSource = { source: userSource, alpha: this.alphaMode };
     return [];
   }
 
@@ -195,26 +293,35 @@ export class Renderer {
     this.alphaMode = mode;
   }
 
-  /** 编译探针版代码，成功就让预览显示它；用户的 program 不动。失败时返回诊断，显示的内容不变 */
+  /**
+   * 编译探针版代码，成功就让预览显示它；用户的 program 不动。失败时返回诊断，显示的内容不变。
+   * 显卡上下文丢了时先记下、返回空数组，恢复后再编（编不过就不显示探针）。
+   */
   compileProbe(probeSource: string): ShaderDiagnostic[] {
-    const linked = this.link(probeSource);
+    const linked = this.link(probeSource, this.alphaMode);
     if (Array.isArray(linked)) return linked;
     this.clearProbe();
+    // linked 为 null 是上下文丢了：只记下代码
     this.probe = linked;
+    this.probeSource = { source: probeSource, alpha: this.alphaMode };
     return [];
   }
 
   /** 退出探针，预览回到用户的代码 */
   clearProbe(): void {
+    this.probeSource = null;
     if (!this.probe) return;
     this.gl.deleteProgram(this.probe.program);
     this.probe = null;
   }
 
-  private link(userSource: string): LinkedProgram | ShaderDiagnostic[] {
+  /** 编译、链接一份用户代码。编不过返回诊断；显卡上下文丢了（之前就丢了，或者编到一半丢了）返回 null */
+  private link(userSource: string, alpha: AlphaMode): LinkedProgram | ShaderDiagnostic[] | null {
     const gl = this.gl;
+    if (!this.vertexShader || gl.isContextLost()) return null;
     const userLines = userSource.split("\n").length;
-    const stage = this.compileStage(gl.FRAGMENT_SHADER, buildFragmentSource(userSource, this.alphaMode));
+    const stage = this.compileStage(gl.FRAGMENT_SHADER, buildFragmentSource(userSource, alpha));
+    if (stage === null) return null;
 
     if (typeof stage === "string") {
       const diagnostics = parseShaderLog(stage, HEADER_LINES, userLines);
@@ -230,7 +337,12 @@ export class Renderer {
           ];
     }
 
-    const program = gl.createProgram()!;
+    // 上下文丢了时旧版浏览器会返回 null
+    const program: WebGLProgram | null = gl.createProgram();
+    if (!program) {
+      gl.deleteShader(stage);
+      return null;
+    }
     gl.attachShader(program, this.vertexShader);
     gl.attachShader(program, stage);
     gl.linkProgram(program);
@@ -239,6 +351,7 @@ export class Renderer {
     if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
       const log = gl.getProgramInfoLog(program) ?? "";
       gl.deleteProgram(program);
+      if (gl.isContextLost()) return null;
       const diagnostics = parseShaderLog(log, HEADER_LINES, userLines);
       return diagnostics.length
         ? diagnostics
@@ -271,6 +384,7 @@ export class Renderer {
   private applyParams(index: number): void {
     const gl = this.gl;
     const channel = this.channels[index];
+    if (!channel.texture || gl.isContextLost()) return;
     const wrap = channel.params.wrap === "repeat" ? gl.REPEAT : gl.CLAMP_TO_EDGE;
     const filter = channel.params.filter === "linear" ? gl.LINEAR : gl.NEAREST;
 
@@ -282,48 +396,55 @@ export class Renderer {
     gl.bindTexture(gl.TEXTURE_2D, null);
   }
 
-  setChannelImage(index: number, image: TexImageSource, params?: Partial<ChannelParams>): void {
+  /** 把槽里的图传进纹理（空槽传 1×1 黑色），再设好采样方式。显卡上下文丢了时什么也不做，恢复后 setup 再传 */
+  private upload(index: number): void {
     const gl = this.gl;
+    const channel = this.channels[index];
+    if (!channel.texture || gl.isContextLost()) return;
+
+    gl.bindTexture(gl.TEXTURE_2D, channel.texture);
+    if (channel.image) {
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, channel.image);
+    } else {
+      gl.texImage2D(
+        gl.TEXTURE_2D,
+        0,
+        gl.RGBA,
+        1,
+        1,
+        0,
+        gl.RGBA,
+        gl.UNSIGNED_BYTE,
+        new Uint8Array([0, 0, 0, 255]),
+      );
+    }
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    this.applyParams(index);
+  }
+
+  setChannelImage(index: number, image: TexImageSource, params?: Partial<ChannelParams>): void {
     const channel = this.channels[index];
     Object.assign(channel.params, params);
 
-    gl.bindTexture(gl.TEXTURE_2D, channel.texture);
-    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image);
-    gl.bindTexture(gl.TEXTURE_2D, null);
-
     const width = (image as HTMLImageElement).naturalWidth || (image as ImageBitmap).width || 1;
     const height = (image as HTMLImageElement).naturalHeight || (image as ImageBitmap).height || 1;
+    channel.image = image;
     channel.width = width;
     channel.height = height;
     this.channelResolution[index * 3] = width;
     this.channelResolution[index * 3 + 1] = height;
-    this.applyParams(index);
+    this.upload(index);
   }
 
   /** 槽位置空：绑定 1×1 黑色纹理，保证采样它的着色器依然能正常运行。 */
   clearChannel(index: number): void {
-    const gl = this.gl;
     const channel = this.channels[index];
-
-    gl.bindTexture(gl.TEXTURE_2D, channel.texture);
-    gl.texImage2D(
-      gl.TEXTURE_2D,
-      0,
-      gl.RGBA,
-      1,
-      1,
-      0,
-      gl.RGBA,
-      gl.UNSIGNED_BYTE,
-      new Uint8Array([0, 0, 0, 255]),
-    );
-    gl.bindTexture(gl.TEXTURE_2D, null);
-
+    channel.image = null;
     channel.width = 1;
     channel.height = 1;
     this.channelResolution[index * 3] = 1;
     this.channelResolution[index * 3 + 1] = 1;
-    this.applyParams(index);
+    this.upload(index);
   }
 
   setChannelParams(index: number, params: Partial<ChannelParams>): void {
@@ -390,8 +511,10 @@ export class Renderer {
   /**
    * 不再用了（课程模式的开关关掉）：停掉循环，删掉 GL 对象，把上下文还给浏览器。
    * 一页能同时活着的 WebGL 上下文有上限，超了浏览器会丢掉最早建的那个，也就是自由模式的预览。之后不能再用这个渲染器。
+   * 主动还回去的不提示、不恢复；上下文已经丢了的（显卡重置以后），浏览器之后恢复它时再还一次。
    */
   dispose(): void {
+    this.disposed = true;
     this.stop();
     const gl = this.gl;
     if (this.program) gl.deleteProgram(this.program);
@@ -399,8 +522,14 @@ export class Renderer {
     this.program = null;
     this.uniforms = null;
     this.probe = null;
+    this.programSource = null;
+    this.probeSource = null;
     gl.deleteShader(this.vertexShader);
-    for (const channel of this.channels) gl.deleteTexture(channel.texture);
+    for (const channel of this.channels) {
+      gl.deleteTexture(channel.texture);
+      channel.texture = null;
+      channel.image = null;
+    }
     gl.getExtension("WEBGL_lose_context")?.loseContext();
   }
 
@@ -470,7 +599,7 @@ export class Renderer {
 
   /**
    * 截一帧：立刻重画一帧，趁绘制缓冲还没被合成清掉（同一个任务里），缩到 maxWidth 宽（比画布窄时不放大）
-   * 画进 2D 画布，导出 JPEG，同时返回缩小后的像素（本地预检用）。没有可用的着色器时返回 null。
+   * 画进 2D 画布，导出 JPEG，同时返回缩小后的像素（本地预检用）。没有可用的着色器、显卡上下文丢了时返回 null。
    *
    * fixedTime 为空时截的是当前画面（当前时间和输入）；给了就按这个时间画。按固定时间截完会在同一个任务里
    * 按当前时间再画一帧，屏幕上看到的始终是正常的画面，不会闪一下。
@@ -481,6 +610,7 @@ export class Renderer {
     quality: number,
     fixedTime?: number,
   ): { dataUrl: string; width: number; height: number; time: number; pixels: Uint8ClampedArray } | null {
+    if (this.gl.isContextLost()) return null;
     const [width, height] = this.resize();
     if (!this.render(width, height, 0, fixedTime, false)) return null;
 
@@ -492,6 +622,8 @@ export class Renderer {
     if (!ctx) return null;
     ctx.imageSmoothingQuality = "high";
     ctx.drawImage(this.canvas, 0, 0, out.width, out.height);
+    // 画的时候上下文丢了：截到的不是这份代码的画面
+    if (this.gl.isContextLost()) return null;
     if (fixedTime !== undefined || this.probe) this.render(width, height, 0);
     return {
       dataUrl: out.toDataURL("image/jpeg", quality),
@@ -506,17 +638,18 @@ export class Renderer {
    * 课程模式的判定和示意图用：按固定时间（uniform 的约定和截帧自检一样，见 render）把用户代码画进一张
    * width×height 的 8 位纹理，读回 RGBA 像素。和屏幕上看到的一样，超出 0..1 的部分被截断。
    * 第一行是画面最下面一行（和 gl_FragCoord 一样）。没有能画的着色器时返回 null；不碰画布和探针。
+   * 显卡上下文丢了（之前就丢了，或者画的时候丢了）也返回 null，不会把没画出来的缓冲当成画面。
    */
   renderToPixels(width: number, height: number, time: number): Uint8Array | null {
     const gl = this.gl;
-    if (!this.program) return null;
-    const texture = gl.createTexture()!;
+    if (!this.program || gl.isContextLost()) return null;
+    const texture = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, texture);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
     gl.bindTexture(gl.TEXTURE_2D, null);
-    const framebuffer = gl.createFramebuffer()!;
+    const framebuffer = gl.createFramebuffer();
     gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
     gl.viewport(0, 0, width, height);
@@ -524,7 +657,11 @@ export class Renderer {
     let pixels: Uint8Array | null = null;
     if (this.render(width, height, 0, time, false)) {
       pixels = new Uint8Array(width * height * 4);
+      // 先填上 0、1、2……255 循环的图样：画的时候上下文丢了、isContextLost 还没变过来时，readPixels 一个字节也不写，
+      // 读回的还是这个图样，着色器画不出它
+      for (let i = 0; i < pixels.length; i++) pixels[i] = i;
       gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+      if (gl.isContextLost() || pixels.every((v, i) => v === (i & 255))) pixels = null;
     }
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.deleteFramebuffer(framebuffer);
@@ -534,6 +671,8 @@ export class Renderer {
 
   private frame(now: number): void {
     const gl = this.gl;
+    // 显卡上下文丢了：什么也不画，时钟也不走，恢复后接着画
+    if (gl.isContextLost()) return;
 
     const dt = this.clock.advance(now);
 

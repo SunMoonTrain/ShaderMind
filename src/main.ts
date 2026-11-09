@@ -29,6 +29,7 @@ import type { FormulaView } from "./formula/view";
 import { DEFAULT_SHADER, type ShaderDiagnostic } from "./glsl";
 import { CHANNEL_COUNT, Renderer, type FrameStats } from "./renderer";
 import { FONT_SIZE_RANGE, sanitizeSettings, type EditorSettings } from "./settings";
+import { gpuLostHint } from "./ui/gpu-lost";
 import { icon } from "./ui/icons";
 import { CommandPalette, type PaletteCommand } from "./ui/palette";
 import { SettingsPanel } from "./ui/settings-panel";
@@ -272,6 +273,8 @@ async function main(): Promise<void> {
   }
 
   function compileNow(): ShaderDiagnostic[] {
+    // 显卡上下文丢了编译不了：报错和公式视图先不动，恢复后 onContextChange 里再编
+    if (renderer.isContextLost()) return [];
     const diagnostics = renderer.compile(editor.getSource());
     if (!diagnostics.some((d) => d.severity === "error")) everCompiled = true;
     showDiagnostics(diagnostics);
@@ -990,6 +993,16 @@ async function main(): Promise<void> {
     el.statFps.textContent = `${Math.round(stats.fps)} fps`;
   }
   renderer.onStats = showStats;
+
+  // 显卡上下文丢了（显卡重置）：预览上盖一层提示，「编译失败」的角标先收起来。
+  // 恢复后渲染器照丢之前的代码接着画，这里按编辑器里现在的代码再编一遍，报错、角标、公式视图跟着更新
+  const previewLost = gpuLostHint();
+  el.canvasWrap.append(previewLost);
+  renderer.onContextChange = (lost) => {
+    previewLost.hidden = !lost;
+    if (lost) el.previewBadge.hidden = true;
+    else compileNow();
+  };
 
   renderer.setPaused(config.paused);
   updatePauseButton();

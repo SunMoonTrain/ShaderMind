@@ -1,0 +1,204 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { FAIL_MARK, FakeCanvas } from "./fake-gl";
+import { Renderer } from "./renderer";
+
+/** 一段能编译的 mainImage；名字写在注释里，看 draws 就知道画的是哪段 */
+const shader = (name: string) => `// shader-${name}\nvoid mainImage(out vec4 c, in vec2 p) { c = vec4(1.0); }`;
+const A = shader("a");
+const B = shader("b");
+const C = shader("c");
+const BAD = `${shader("bad")}\n${FAIL_MARK}`;
+
+const image = (width: number, height: number) => ({ naturalWidth: width, naturalHeight: height }) as unknown as HTMLImageElement;
+
+function setup() {
+  const canvas = new FakeCanvas();
+  const renderer = new Renderer(canvas as unknown as HTMLCanvasElement);
+  const changes: boolean[] = [];
+  renderer.onContextChange = (lost) => changes.push(lost);
+  return { canvas, gl: canvas.gl, renderer, changes };
+}
+
+// 渲染循环：rAF 的回调攒起来，nextFrame 推一帧
+let pending: FrameRequestCallback[] = [];
+const nextFrame = (now: number) => {
+  const callbacks = pending;
+  pending = [];
+  for (const callback of callbacks) callback(now);
+};
+
+beforeEach(() => {
+  pending = [];
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => pending.push(callback));
+  vi.stubGlobal("cancelAnimationFrame", () => (pending = []));
+  vi.stubGlobal("window", { devicePixelRatio: 1 });
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("显卡上下文丢了", () => {
+  it("编译、探针、换图、画、读回都不碰 GL，也不抛错", () => {
+    const { gl, renderer, changes } = setup();
+    expect(renderer.compile(A)).toEqual([]);
+    renderer.start();
+    nextFrame(16);
+    expect(gl.draws).toHaveLength(1);
+
+    gl.loseContext();
+    expect(changes).toEqual([true]);
+    expect(renderer.isContextLost()).toBe(true);
+    // 编不了：不报编译错，返回空数组
+    expect(renderer.compile(B)).toEqual([]);
+    expect(renderer.compile(BAD)).toEqual([]);
+    expect(renderer.compileProbe(C)).toEqual([]);
+    renderer.clearProbe();
+    renderer.setChannelImage(0, image(4, 2), { wrap: "clamp" });
+    renderer.setChannelParams(1, { filter: "nearest" });
+    renderer.clearChannel(2);
+    expect(renderer.renderToPixels(8, 8, 1)).toBeNull();
+    nextFrame(32);
+    nextFrame(48);
+    expect(gl.draws).toHaveLength(1);
+    expect(gl.misuse).toEqual([]);
+  });
+
+  it("丢了、丢失事件还没到的时候也不抛错", () => {
+    const { gl, renderer, changes } = setup();
+    renderer.compile(A);
+    gl.lost = true;
+    expect(renderer.compile(B)).toEqual([]);
+    expect(renderer.compileProbe(C)).toEqual([]);
+    renderer.setChannelImage(0, image(4, 2));
+    expect(renderer.renderToPixels(8, 8, 1)).toBeNull();
+    expect(changes).toEqual([]);
+    expect(gl.misuse).toEqual([]);
+  });
+
+  it("恢复后重建顶点着色器、VAO、UNPACK_FLIP_Y 和四个纹理（原来的图和采样方式），照丢之前最后一次编译成功的代码接着画", () => {
+    const { canvas, gl, renderer, changes } = setup();
+    const picture = image(4, 2);
+    renderer.setChannelImage(0, picture, { wrap: "clamp", filter: "nearest" });
+    renderer.setChannelParams(3, { wrap: "clamp" });
+    expect(renderer.compile(A)).toEqual([]);
+    // 编不过的不换掉画面
+    expect(renderer.compile(BAD)).not.toEqual([]);
+    renderer.start();
+
+    gl.loseContext();
+    // 丢了的画布浏览器画成一片白：藏起来
+    expect(canvas.style.visibility).toBe("hidden");
+    // 丢的时候编的不算：恢复后宿主自己再编一遍
+    renderer.compile(B);
+    expect(gl.restoreContext()).toBe(true);
+    expect(changes).toEqual([true, false]);
+    expect(renderer.isContextLost()).toBe(false);
+    expect(canvas.style.visibility).toBe("");
+
+    expect(gl.flipY).toBe(true);
+    expect(gl.vao?.generation).toBe(1);
+    const textures = gl.liveTextures();
+    expect(textures).toHaveLength(4);
+    expect(textures[0]).toMatchObject({
+      image: picture,
+      width: 4,
+      height: 2,
+      flipY: true,
+      params: {
+        [gl.TEXTURE_WRAP_S]: gl.CLAMP_TO_EDGE,
+        [gl.TEXTURE_WRAP_T]: gl.CLAMP_TO_EDGE,
+        [gl.TEXTURE_MIN_FILTER]: gl.NEAREST,
+        [gl.TEXTURE_MAG_FILTER]: gl.NEAREST,
+      },
+    });
+    expect(textures[1]).toMatchObject({ image: null, width: 1, height: 1, params: { [gl.TEXTURE_WRAP_S]: gl.REPEAT, [gl.TEXTURE_MIN_FILTER]: gl.LINEAR } });
+    expect(textures[3]).toMatchObject({ image: null, params: { [gl.TEXTURE_WRAP_S]: gl.CLAMP_TO_EDGE } });
+
+    nextFrame(16);
+    expect(gl.draws.at(-1)).toContain("shader-a");
+    // 宿主按现在的代码再编：照常换掉
+    expect(renderer.compile(B)).toEqual([]);
+    nextFrame(32);
+    expect(gl.draws.at(-1)).toContain("shader-b");
+    expect(renderer.renderToPixels(4, 4, 1)?.every((v) => v === gl.readback)).toBe(true);
+    expect(gl.misuse).toEqual([]);
+  });
+
+  it("丢的时候换的图，恢复后传的是新图", () => {
+    const { gl, renderer } = setup();
+    renderer.setChannelImage(1, image(4, 2));
+    gl.loseContext();
+    const next = image(8, 8);
+    renderer.setChannelImage(1, next, { filter: "nearest" });
+    renderer.clearChannel(0);
+    gl.restoreContext();
+    const textures = gl.liveTextures();
+    expect(textures[1]).toMatchObject({ image: next, width: 8, height: 8, params: { [gl.TEXTURE_MIN_FILTER]: gl.NEAREST } });
+    expect(textures[0]).toMatchObject({ image: null, width: 1, height: 1 });
+    expect(gl.misuse).toEqual([]);
+  });
+
+  it("探针也照丢之前的重新编译；丢的时候换的、退出的，恢复后照新的来", () => {
+    const { gl, renderer } = setup();
+    renderer.compile(A);
+    renderer.compileProbe(B);
+    renderer.start();
+    gl.loseContext();
+    gl.restoreContext();
+    nextFrame(16);
+    expect(gl.draws.at(-1)).toContain("shader-b");
+
+    gl.loseContext();
+    renderer.compileProbe(C);
+    gl.restoreContext();
+    nextFrame(32);
+    expect(gl.draws.at(-1)).toContain("shader-c");
+
+    gl.loseContext();
+    renderer.clearProbe();
+    gl.restoreContext();
+    nextFrame(48);
+    expect(gl.draws.at(-1)).toContain("shader-a");
+    expect(gl.misuse).toEqual([]);
+  });
+
+  it("画的时候丢了、isContextLost 还没变过来（readPixels 什么也没写）：renderToPixels 返回 null", () => {
+    const { gl, renderer } = setup();
+    renderer.compile(A);
+    expect(renderer.renderToPixels(4, 4, 1)?.every((v) => v === gl.readback)).toBe(true);
+    gl.dropReadback = true;
+    expect(renderer.renderToPixels(4, 4, 1)).toBeNull();
+  });
+
+  it("dispose 主动还回去的：不回调，也不让浏览器恢复", () => {
+    const { gl, renderer, changes } = setup();
+    renderer.compile(A);
+    renderer.dispose();
+    expect(gl.lost).toBe(true);
+    expect(changes).toEqual([]);
+    expect(gl.restoreContext()).toBe(false);
+    expect(gl.misuse).toEqual([]);
+  });
+
+  it("丢着的时候 dispose 的，浏览器之后恢复它时马上再还回去", () => {
+    const { gl, renderer, changes } = setup();
+    gl.loseContext();
+    renderer.dispose();
+    expect(gl.restoreContext()).toBe(true);
+    expect(gl.lost).toBe(true);
+    expect(changes).toEqual([true]);
+    expect(gl.misuse).toEqual([]);
+  });
+
+  it("建不了上下文时，报错里带上浏览器给的原因", () => {
+    const canvas = new FakeCanvas();
+    canvas.getContext = () => {
+      canvas.dispatchEvent(Object.assign(new Event("webglcontextcreationerror"), { statusMessage: "Web page caused context loss and was blocked" }));
+      return null;
+    };
+    expect(() => new Renderer(canvas as unknown as HTMLCanvasElement)).toThrow("建不了 WebGL2 上下文：Web page caused context loss and was blocked");
+    canvas.getContext = () => null;
+    expect(() => new Renderer(canvas as unknown as HTMLCanvasElement)).toThrow("当前环境不支持 WebGL2");
+  });
+});
