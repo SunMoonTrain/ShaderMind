@@ -129,6 +129,35 @@ describe("课程内容的校验", () => {
     expect(problemsAfter((f) => (f["L9-01-lost/meta.json"] = JSON.stringify({ id: "lost", title: "x", summary: "y" })))).toMatch(/L9-01-lost\/ 不在 course\.json 里/);
   });
 
+  it("第 7、8 级要写 tags；role 要配 target，用精灵的要写 alpha，全屏的不写 alpha；前六级不写 tags 和 role", () => {
+    const fish = { file: "fish.png", wrap: "clamp", filter: "linear", source: "s" };
+    /** 把第二节挪到第 7 级（或者留在第 1 级），改它的 meta.json，带上那张图再校验 */
+    const run = (level: 1 | 7, change: (meta: Record<string, unknown>) => void) => {
+      const files = course();
+      const folder = level === 7 ? "L7-01-second" : "L1-02-second";
+      if (level === 7) {
+        const empty = [2, 3, 4, 5, 6].map((n) => ({ title: `${n}`, lessons: [] }));
+        files["course.json"] = JSON.stringify({ levels: [{ title: "1", lessons: ["circle"] }, ...empty, { title: "7", lessons: ["second"] }] });
+        for (const key of Object.keys(files).filter((k) => k.startsWith("L1-02-second/"))) {
+          files[key.replace("L1-02-second", folder)] = files[key];
+          delete files[key];
+        }
+      }
+      const meta = JSON.parse(files[`${folder}/meta.json`]);
+      change(meta);
+      files[`${folder}/meta.json`] = JSON.stringify(meta);
+      return checkCourse(files, { [`${folder}/assets/fish.png`]: 1000 }).join("\n");
+    };
+    const sprite = (m: Record<string, unknown>) => (m.textures = { iChannel0: { ...fish, role: "sprite" } });
+    expect(run(7, (m) => (sprite(m), (m.tags = { target: "object", use: ["game"] }), (m.alpha = true)))).toBe("");
+    expect(run(7, (m) => sprite(m))).toMatch(/第 7、8 级的节要写 tags/);
+    expect(run(7, (m) => (sprite(m), (m.tags = { target: "fullscreen", use: ["game"] }), (m.alpha = true)))).toMatch(/role "sprite" 要配 target "object"/);
+    expect(run(7, (m) => (sprite(m), (m.tags = { target: "object", use: ["game"] })))).toMatch(/用了精灵（role "sprite"）的节要写 "alpha": true/);
+    expect(run(7, (m) => ((m.tags = { target: "fullscreen", use: ["ui"] }), (m.alpha = true)))).toMatch(/全屏的节不写 alpha/);
+    expect(run(1, (m) => (m.tags = { target: "object", use: ["game"] }))).toMatch(/第 1 到 6 级不写 tags/);
+    expect(run(1, (m) => (m.textures = { iChannel0: { ...fish, role: "screen" } }))).toMatch(/role 只用在第 7、8 级/);
+  });
+
   it("填空要连着编号；#define 里用的 iChannel 也算；示意图那一行写错要报", () => {
     const skipped = problemsAfter((f) => {
       for (const name of ["fill-2.glsl", "fill-2.answer.glsl"]) {

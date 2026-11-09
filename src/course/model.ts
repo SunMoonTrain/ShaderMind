@@ -25,6 +25,15 @@ export interface LessonTags {
   use: ("game" | "ui")[];
 }
 
+export const TARGET_LABELS: Record<LessonTags["target"], string> = { object: "贴物体", fullscreen: "全屏" };
+export const USE_LABELS: Record<LessonTags["use"][number], string> = { game: "游戏", ui: "界面" };
+
+/** 课页标题上的一行：贴物体还是全屏、用在哪；没有标签的节（第 1 到 6 级）是空的 */
+export function tagsLabel(tags: LessonTags | null): string {
+  if (!tags) return "";
+  return [TARGET_LABELS[tags.target], tags.use.map((u) => USE_LABELS[u]).join("、")].join(" · ");
+}
+
 export interface ExerciseConfig {
   hints: string[];
   size: [number, number];
@@ -42,7 +51,15 @@ export interface LessonTexture {
   filter: FilterMode;
   /** 从哪来、什么授权 */
   source: string;
+  /**
+   * 第 7、8 级的 iChannel0 可以写：这张图代替精灵（sprite）还是代替屏幕（screen）。
+   * 课页照样当普通的图用，翻译成 Unity 时换成 SpriteRenderer 或 cmd.Blit 给的 _MainTex（docs/course-plan.md「存进 shader 库和翻译成 Unity」）
+   */
+  role: TextureRole | null;
 }
+
+export type TextureRole = "sprite" | "screen";
+export const TEXTURE_ROLE_LABELS: Record<TextureRole, string> = { sprite: "代替精灵", screen: "代替屏幕" };
 
 export const CHANNEL_KEYS = ["iChannel0", "iChannel1", "iChannel2", "iChannel3"] as const;
 
@@ -161,17 +178,20 @@ function parseTextures(value: unknown, where: string, problems: string[]): Lesso
       continue;
     }
     for (const extra of Object.keys(entry)) {
-      if (!["file", "wrap", "filter", "source"].includes(extra)) problems.push(`${at} 里没有 ${extra} 这一项`);
+      if (!["file", "wrap", "filter", "source", "role"].includes(extra)) problems.push(`${at} 里没有 ${extra} 这一项`);
     }
-    const { file, wrap, filter, source } = entry;
+    const { file, wrap, filter, source, role } = entry;
     const before = problems.length;
     // 只认英文文件名：路径里不能有子文件夹，也省得在不同系统上碰到编码问题
     if (!isString(file) || !/^[\w.-]+\.(png|jpe?g|webp)$/i.test(file)) problems.push(`${at} 的 file 要是 assets/ 里的图片文件名（英文，png、jpg 或 webp）`);
     if (wrap !== "repeat" && wrap !== "clamp") problems.push(`${at} 的 wrap 要是 "repeat" 或 "clamp"`);
     if (filter !== "linear" && filter !== "nearest") problems.push(`${at} 的 filter 要是 "linear" 或 "nearest"`);
     if (!isString(source) || !source.trim()) problems.push(`${at} 没有 source（图从哪来、什么授权）`);
+    if (role !== undefined && role !== "sprite" && role !== "screen") problems.push(`${at} 的 role 要是 "sprite" 或 "screen"`);
+    else if (role !== undefined && channel !== 0) problems.push(`${at}：role 只能写在 iChannel0 上`);
     if (problems.length === before) {
-      out.push({ channel, file: file as string, wrap: wrap as WrapMode, filter: filter as FilterMode, source: source as string });
+      const parsedRole = (role as TextureRole | undefined) ?? null;
+      out.push({ channel, file: file as string, wrap: wrap as WrapMode, filter: filter as FilterMode, source: source as string, role: parsedRole });
     }
   }
   return out.sort((a, b) => a.channel - b.channel);

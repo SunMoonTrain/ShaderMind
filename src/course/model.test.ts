@@ -81,10 +81,18 @@ describe("meta.json", () => {
     });
     expect(problems).toEqual([]);
     expect(m!.textures).toEqual([
-      { channel: 0, file: "bricks.jpg", wrap: "clamp", filter: "linear", source: "Poly Haven（CC0）" },
-      { channel: 1, file: "noise.png", wrap: "repeat", filter: "nearest", source: "自己画的" },
+      { channel: 0, file: "bricks.jpg", wrap: "clamp", filter: "linear", source: "Poly Haven（CC0）", role: null },
+      { channel: 1, file: "noise.png", wrap: "repeat", filter: "nearest", source: "自己画的", role: null },
     ]);
     expect(meta({ id: "x", title: "t", summary: "s" }).meta!.textures).toEqual([]);
+  });
+
+  it("role：iChannel0 可以写 sprite 或 screen，别的值、别的槽都不行", () => {
+    const texture = (role: unknown) => ({ file: "fish.png", wrap: "clamp", filter: "linear", source: "s", role });
+    expect(meta({ id: "x", title: "t", summary: "s", textures: { iChannel0: texture("sprite") } }).meta!.textures[0].role).toBe("sprite");
+    expect(meta({ id: "x", title: "t", summary: "s", textures: { iChannel0: texture("screen") } }).meta!.textures[0].role).toBe("screen");
+    expect(meta({ id: "x", title: "t", summary: "s", textures: { iChannel0: texture("mask") } }).problems.join("\n")).toMatch(/role 要是 "sprite" 或 "screen"/);
+    expect(meta({ id: "x", title: "t", summary: "s", textures: { iChannel1: texture("sprite") } }).problems.join("\n")).toMatch(/role 只能写在 iChannel0 上/);
   });
 
   it("纹理写错的地方逐条记下来，写错的那张不收", () => {

@@ -13,7 +13,7 @@ import { devSource, inTauri, loadProgress, saveProgress, tauriSource, type Cours
 import { JUDGE_TIMES, OffscreenShader, bindTextures, heatmapCanvas, judgeFrames, pixelsToCanvas, type Verdict } from "./judge";
 import { loadCourseMap, loadLesson, type CourseMap, type ExerciseFiles, type LessonContent, type LessonEntry } from "./loader";
 import { renderLessonMarkdown, type RenderedLesson } from "./markdown";
-import { EXERCISE_LABELS, exerciseConfig, toleranceFor, type ExerciseKey } from "./model";
+import { EXERCISE_LABELS, TEXTURE_ROLE_LABELS, exerciseConfig, tagsLabel, toleranceFor, type ExerciseKey } from "./model";
 import {
   emptyProgress,
   exerciseProgress,
@@ -442,7 +442,8 @@ export class CourseView {
     this.onLessonPage = true;
     this.mapPage.hidden = true;
     this.lessonPage.hidden = false;
-    this.where.textContent = `第 ${entry.level} 级 · 第 ${entry.index} 节`;
+    const tags = tagsLabel(entry.meta.tags);
+    this.where.textContent = `第 ${entry.level} 级 · 第 ${entry.index} 节${tags ? ` · ${tags}` : ""}`;
     this.title.textContent = entry.meta.title;
     this.body.innerHTML = rendered.html;
     this.body.scrollTop = 0;
@@ -646,7 +647,7 @@ export class CourseView {
     // 课页不显示纹理槽，图是这一节定好的，在这里写明每个槽放了什么
     const { textures } = this.lesson.content;
     if (textures.length) {
-      const list = textures.map((t) => `iChannel${t.channel} 是 ${t.file}（${t.wrap}、${t.filter}）`).join("；");
+      const list = textures.map((t) => `iChannel${t.channel} 是 ${t.file}（${t.role ? `${TEXTURE_ROLE_LABELS[t.role]}，` : ""}${t.wrap}、${t.filter}）`).join("；");
       this.task.append(h("p", "lesson-task-note", `纹理：${list}`));
     }
     if (this.lesson.entry.meta.alpha) {

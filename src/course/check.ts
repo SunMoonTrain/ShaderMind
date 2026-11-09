@@ -25,6 +25,9 @@ export type CourseAssets = Record<string, number>;
 /** 一张图最大多少字节 */
 export const MAX_ASSET_BYTES = 600 * 1024;
 
+/** 从这一级起（第 7、8 级的招式课）要写 tags，iChannel0 才能写 role */
+const TAGGED_FROM_LEVEL = 7;
+
 export interface GlslFunction {
   name: string;
   /** 从返回类型开头到结尾的花括号后面 */
@@ -120,6 +123,8 @@ export function checkCourse(files: CourseFiles, assets: CourseAssets = {}): stri
 
   // ---------------------------------------------------------------- 结构：course.json 和文件夹对得上
   const order = new Map<string, number>();
+  /** 节在第几级，从 1 起 */
+  const levelOf = new Map<string, number>();
   index.levels.forEach((level, li) => {
     level.lessons.forEach((id, i) => {
       if (order.has(id)) {
@@ -127,6 +132,7 @@ export function checkCourse(files: CourseFiles, assets: CourseAssets = {}): stri
         return;
       }
       order.set(id, order.size);
+      levelOf.set(id, li + 1);
       const found = byId.get(id);
       if (!found) {
         problems.push(`course.json 第 ${li + 1} 级的 ${id} 没有对应的文件夹（找 meta.json 里 id 是 ${id} 的）`);
@@ -141,6 +147,27 @@ export function checkCourse(files: CourseFiles, assets: CourseAssets = {}): stri
     for (const pre of meta.prerequisites) {
       if (!order.has(pre)) problems.push(`${folder}/meta.json 的前置节 ${pre} 不存在`);
       else if (order.has(meta.id) && order.get(pre)! >= order.get(meta.id)!) problems.push(`${folder}/meta.json 的前置节 ${pre} 要排在这一节前面`);
+    }
+  }
+
+  // ---------------------------------------------------------------- 第 7、8 级的标签、role 和透明度（翻译成 Unity 时按它们选模板）
+  for (const { folder, meta } of byId.values()) {
+    const level = levelOf.get(meta.id);
+    if (level === undefined) continue;
+    const at = `${folder}/meta.json`;
+    const tagged = level >= TAGGED_FROM_LEVEL;
+    if (tagged && !meta.tags) problems.push(`${at}：第 7、8 级的节要写 tags（贴物体还是全屏、用在游戏还是界面）`);
+    if (!tagged && meta.tags) problems.push(`${at}：第 1 到 6 级不写 tags`);
+    for (const texture of meta.textures) {
+      if (!texture.role) continue;
+      if (!tagged) problems.push(`${at}：role 只用在第 7、8 级`);
+      else if (meta.tags && (texture.role === "sprite") !== (meta.tags.target === "object")) {
+        problems.push(`${at}：role "${texture.role}" 要配 target "${texture.role === "sprite" ? "object" : "fullscreen"}"`);
+      }
+      if (texture.role === "sprite" && !meta.alpha) problems.push(`${at}：用了精灵（role "sprite"）的节要写 "alpha": true`);
+    }
+    if (meta.tags?.target === "fullscreen" && meta.alpha) {
+      problems.push(`${at}：全屏的节不写 alpha（翻译成全屏照旧输出 1；要和画面混合，就读屏幕 iChannel0 自己混）`);
     }
   }
 
