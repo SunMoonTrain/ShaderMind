@@ -14,7 +14,10 @@ import {
   type ParsedShader,
   type PiecewiseTarget,
 } from "./skeleton";
-import { P, TexPrinter, calleeName, callArgs, nameTex, postfixChain, visibleLength, type Node, type Printed, type TexEnv } from "./tex";
+import { P, TexPrinter, UNKNOWN, calleeName, callArgs, nameTex, postfixChain, visibleLength, type Node, type Printed, type TexEnv } from "./tex";
+
+/** 推断出来的类型；不知道的不标，免得盒子上写着 unknown */
+const knownType = (type: string | undefined): string | null => (type && type !== UNKNOWN ? type : null);
 
 /**
  * 依赖图：从 fragColor 出发，每个变量沿自己的赋值链代入，碰到别的变量、辅助函数、代码块就停，停下的东西成为子节点。
@@ -288,6 +291,8 @@ class GraphBuilder implements TexEnv {
   private readonly inExponent = new Set<Version>();
   /** 不带花括号的 if 分支：探针要插在它后面时得先包一层花括号 */
   private readonly braceless = new Set<Node>();
+  /** mainImage 的参数（fragCoord）的类型：灰标签要标，它们不在着色器头部的清单里 */
+  private readonly paramTypes = new Map<string, string>();
   private readonly keyCounts = new Map<string, number>();
   /** 正在走的声明或表达式语句：函数写的变量，探针插在这条语句后面 */
   private currentStatement: Node | null = null;
@@ -1191,10 +1196,19 @@ class GraphBuilder implements TexEnv {
     return rows.map((row) => ({ ...row, depth: row.depth - base }));
   }
 
+  /** 盒子上标的数据类型 */
+  private typeOf(draft: Draft): string | null {
+    if (draft.fn) {
+      const returns = [...new Set((this.functions.get(draft.fn) ?? []).map((overload) => overload.ret))];
+      return returns.length ? returns.join(" | ") : null;
+    }
+    return draft.sym ? knownType(draft.sym.type) : null;
+  }
+
   /** 一个节点在内容面板里显示的东西 */
-  private contentOf(draft: Draft): Pick<GraphNode, "notes" | "tex" | "texNotes" | "texProbes" | "where" | "whereNotes" | "whereProbes" | "probe" | "rows" | "flows" | "flowProbes"> {
+  private contentOf(draft: Draft): Pick<GraphNode, "notes" | "tex" | "texNotes" | "texProbes" | "where" | "whereNotes" | "whereProbes" | "probe" | "rows" | "flows" | "flowProbes" | "flowTypes"> {
     const seen = new Set<string>();
-    const none = { notes: [], tex: [], texNotes: [], texProbes: [], where: [], whereNotes: [], whereProbes: [], probe: null, rows: [], flows: [], flowProbes: [] };
+    const none = { notes: [], tex: [], texNotes: [], texProbes: [], where: [], whereNotes: [], whereProbes: [], probe: null, rows: [], flows: [], flowProbes: [], flowTypes: [] };
     if (draft.fn) {
       const content = this.functionContent(draft.fn, seen);
       return { ...none, ...content, texNotes: content.tex.map(() => []), texProbes: content.tex.map(() => null) };
@@ -1207,6 +1221,7 @@ class GraphBuilder implements TexEnv {
         rows: this.annotate(this.blockRows(draft.block), seen),
         flows: flows.map((f) => f.sym.name),
         flowProbes: flows.map((f) => f.probe),
+        flowTypes: flows.map((f) => knownType(f.sym.type)),
         probe: flows.find((f) => f.probe)?.probe ?? null,
       };
     }
@@ -1241,6 +1256,7 @@ class GraphBuilder implements TexEnv {
       if (!p.identifier) continue;
       const sym = this.declare(p.identifier.identifier, this.printer.specifierType(p.specifier));
       sym.builtin = true;
+      this.paramTypes.set(sym.name, sym.type);
       this.builtins.add(sym.name);
       this.coordinates.add(sym.name);
       this.current.set(sym, this.initialVersion(sym));
@@ -1317,7 +1333,8 @@ class GraphBuilder implements TexEnv {
     const builtinNode = (name: string): GraphNode => {
       let node = builtinNodes.get(name);
       if (!node) {
-        node = { id: `i:${name}`, kind: "builtin", label: name, notes: [], tex: [], texNotes: [], texProbes: [], where: [], whereNotes: [], whereProbes: [], probe: null, rows: [], deps: [], inputs: [], users: [], flows: [], flowProbes: [], layer: -1 };
+        const type = knownType(this.paramTypes.get(name) ?? this.lookup(name));
+        node = { id: `i:${name}`, kind: "builtin", label: name, type, notes: [], tex: [], texNotes: [], texProbes: [], where: [], whereNotes: [], whereProbes: [], probe: null, rows: [], deps: [], inputs: [], users: [], flows: [], flowProbes: [], flowTypes: [], layer: -1 };
         builtinNodes.set(name, node);
       }
       return node;
@@ -1329,6 +1346,7 @@ class GraphBuilder implements TexEnv {
         id,
         kind: draft.kind,
         label: labels.get(draft)!,
+        type: this.typeOf(draft),
         ...this.contentOf(draft),
         deps: [],
         inputs: [],

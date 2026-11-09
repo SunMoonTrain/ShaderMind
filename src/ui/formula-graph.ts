@@ -28,6 +28,10 @@ const KIND_NAMES: Record<GraphNodeKind, string> = {
 
 const BOX_FONT = 12;
 const LABEL_FONT = 11;
+/** 名字后面跟着的数据类型：小一号、颜色淡，和名字隔开一点 */
+const BOX_TYPE_FONT = 10;
+const LABEL_TYPE_FONT = 9.5;
+const TYPE_GAP = 5;
 /** 打开时的缩放：图比面板大时不缩得太小，否则字看不清，宁可拖着看 */
 const MIN_AUTO_SCALE = 0.6;
 const MIN_SCALE = 0.25;
@@ -109,7 +113,7 @@ export class FormulaGraph {
     this.message.hidden = !!graph;
     this.message.textContent = graph ? "" : error ? `依赖图生成出错：${error}` : "没有 mainImage，画不出依赖图";
 
-    const signature = JSON.stringify(graph?.nodes.map((n) => [n.id, n.label, n.layer, n.deps, n.inputs]) ?? null);
+    const signature = JSON.stringify(graph?.nodes.map((n) => [n.id, n.label, n.type, n.layer, n.deps, n.inputs]) ?? null);
     if (signature !== this.signature) {
       this.signature = signature;
       // 盒子换掉一大半：多半是打开了另一份着色器，上一份拖到的位置对它没有意义
@@ -160,8 +164,10 @@ export class FormulaGraph {
     this.content.replaceChildren();
     this.layout = null;
     if (!graph) return;
+    const textOf = (node: GraphNode, font: number, typeFont: number) =>
+      this.textWidth(node.label, font) + (node.type ? TYPE_GAP + this.textWidth(node.type, typeFont) : 0);
     const layout = layoutGraph(graph, (node) =>
-      node.layer < 0 ? Math.ceil(this.textWidth(node.label, LABEL_FONT)) + 14 : Math.max(Math.ceil(this.textWidth(node.label, BOX_FONT)) + 20, 40),
+      node.layer < 0 ? Math.ceil(textOf(node, LABEL_FONT, LABEL_TYPE_FONT)) + 14 : Math.max(Math.ceil(textOf(node, BOX_FONT, BOX_TYPE_FONT)) + 20, 40),
     );
     this.layout = layout;
 
@@ -181,7 +187,7 @@ export class FormulaGraph {
       group.dataset.id = node.id;
       group.setAttribute("transform", `translate(${place.x} ${place.y})`);
       group.setAttribute("role", "button");
-      group.setAttribute("aria-label", `${KIND_NAMES[node.kind]} ${node.label}`);
+      group.setAttribute("aria-label", `${KIND_NAMES[node.kind]} ${node.label}${node.type ? ` ${node.type}` : ""}`);
       const rect = svg("rect");
       rect.setAttribute("width", String(place.width));
       rect.setAttribute("height", String(place.height));
@@ -189,7 +195,15 @@ export class FormulaGraph {
       const text = svg("text");
       text.setAttribute("x", String(place.width / 2));
       text.setAttribute("y", String(place.height / 2));
-      text.textContent = node.label;
+      const name = svg("tspan", "graph-name");
+      name.textContent = node.label;
+      text.append(name);
+      if (node.type) {
+        const type = svg("tspan", "graph-type");
+        type.setAttribute("dx", String(TYPE_GAP));
+        type.textContent = node.type;
+        text.append(type);
+      }
       group.append(rect, text);
       items.append(group);
     }
@@ -375,7 +389,9 @@ export class FormulaGraph {
 
   private renderDetail(node: GraphNode): void {
     const head = el("div", "graph-detail-head");
-    head.append(el("span", "graph-detail-name", node.label), el("span", "graph-detail-kind", KIND_NAMES[node.kind]));
+    head.append(el("span", "graph-detail-name", node.label));
+    if (node.type) head.append(el("code", "graph-detail-type", node.type));
+    head.append(el("span", "graph-detail-kind", KIND_NAMES[node.kind]));
     const parts: HTMLElement[] = [head];
 
     if (node.kind === "builtin") parts.push(this.builtinInfo(node));
@@ -455,6 +471,8 @@ export class FormulaGraph {
     line.append(el("span", "graph-link-title", "流出："));
     node.flows.forEach((name, i) => {
       line.append(el("span", "graph-link-text", name));
+      const type = node.flowTypes[i];
+      if (type) line.append(el("code", "graph-link-type", type));
       const probe = node.flowProbes[i];
       if (probe) line.append(this.options.probeButton(probe, PROBE_HINT));
     });

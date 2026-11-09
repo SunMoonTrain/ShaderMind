@@ -231,6 +231,50 @@ describe("源码注释", () => {
   });
 });
 
+describe("数据类型", () => {
+  const graph = graphOf(liquidGlass);
+  const typeOf = (label: string) => get(graph, label).type;
+
+  it("变量是它的类型，输出是 vec4", () => {
+    expect(["col", "glass", "fragColor", "p", "center", "n", "d", "k", "depth", "spec"].map(typeOf)).toEqual(["vec3", "vec3", "vec4", "vec2", "vec2", "vec2", "float", "float", "float", "float"]);
+  });
+
+  it("函数是返回值的类型", () => {
+    expect(["sdGlass", "bg", "palette"].map(typeOf)).toEqual(["float", "vec3", "vec3"]);
+  });
+
+  it("灰标签：输入类变量和内建输入，mainImage 的参数也有", () => {
+    expect(["uv", "scale", "px", "e", "L"].map(typeOf)).toEqual(["vec2", "float", "float", "vec2", "vec2"]);
+    expect(["iTime", "iResolution", "iMouse", "fragCoord"].map(typeOf)).toEqual(["float", "vec3", "vec4", "vec2"]);
+  });
+
+  it("代码块不是一个值，没有类型；流出的变量各自有", () => {
+    const loop = get(graph, "循环 · 第 71 行");
+    expect(loop.type).toBeNull();
+    expect(loop.flowTypes).toEqual(["vec3"]);
+  });
+
+  it("重载的返回值不一样时都列出来，一样时只写一个", () => {
+    const different = graphBody("fragColor = vec4(f(1.0), f(vec2(1.0)), 0.0);", "float f(float a) { return a; }\nvec2 f(vec2 a) { return a; }");
+    expect(get(different, "f").type).toBe("float | vec2");
+    const same = graphBody("fragColor = vec4(f(1.0), f(1.0, 2.0), 0.0, 1.0);", "float f(float a) { return a; }\nfloat f(float a, float b) { return a + b; }");
+    expect(get(same, "f").type).toBe("float");
+  });
+
+  it("#define 起的类型别名、纹理、数组", () => {
+    // w 被两个盒子用，不会并进去
+    const graph2 = graphBody(`V a = V(iTime) * 2.0 * 3.0 * 4.0 * 5.0;\nfloat w[2] = float[2](iTime, iTime);\nvec4 t = texture(iChannel0, a) * w[0] * w[1] * 2.0 * 3.0;\nvec2 u = a * w[0] * w[1] * 2.0 * 3.0;\nfragColor = t + vec4(u, a);`, "#define V vec2");
+    expect(get(graph2, "a").type).toBe("vec2");
+    expect(get(graph2, "t").type).toBe("vec4");
+    expect(get(graph2, "iChannel0").type).toBe("sampler2D");
+    expect(get(graph2, "w").type).toBe("float[]");
+  });
+
+  it("结果能跨线程传", () => {
+    expect(structuredClone(graph)).toEqual(graph);
+  });
+});
+
 describe("探针", () => {
   const graph = graphOf(liquidGlass);
   const keys = (list: ({ key: string } | null)[]) => list.map((probe) => probe?.key ?? null);

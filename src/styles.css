@@ -615,6 +615,9 @@ kbd {
 .graph-box.kind-block rect { stroke-dasharray: 4 3; }
 .graph-label rect { fill: color-mix(in srgb, var(--ui-fg-dim) 12%, transparent); stroke: none; }
 .graph-label text { font-size: 11px; fill: var(--ui-fg-dim); }
+/* 名字后面的数据类型：小一号、颜色淡；高亮名字时它不跟着变色（选中时底色变了，另说，见下面的 .selected） */
+.graph-box .graph-type, .graph-label .graph-type { font-size: 10px; fill: var(--ui-fg-dim); }
+.graph-label .graph-type { font-size: 9.5px; opacity: .8; }
 .has-selection .graph-box { opacity: .5; }
 .has-selection .graph-box.related { opacity: 1; }
 .has-selection .graph-box.direct rect { stroke: var(--ui-accent); stroke-width: 1.4; }
@@ -625,6 +628,7 @@ kbd {
 .has-selection .graph-box.selected, .has-selection .graph-label.selected { opacity: 1; }
 .has-selection .graph-box.selected rect, .has-selection .graph-label.selected rect { fill: var(--ui-accent); stroke: var(--ui-accent); }
 .has-selection .graph-box.selected text, .has-selection .graph-label.selected text { fill: var(--ui-accent-fg); }
+.has-selection .graph-box.selected .graph-type, .has-selection .graph-label.selected .graph-type { fill: var(--ui-accent-fg); opacity: .75; }
 /* 预览里正在画的是哪个盒子：选中的盒子换了也看得出来 */
 .has-selection .graph-box.probing, .has-selection .graph-label.probing { opacity: 1; }
 .has-selection .graph-box.probing rect, .has-selection .graph-label.probing rect { stroke: var(--ui-warn); stroke-width: 2; }
@@ -637,6 +641,7 @@ kbd {
 .graph-detail-head { display: flex; align-items: baseline; gap: 8px; margin-bottom: 4px; }
 .graph-detail-name { font-family: var(--mono-font); font-size: 12.5px; font-weight: 600; color: var(--ui-fg); }
 .graph-detail-kind { font-size: 11px; color: var(--ui-fg-dim); }
+.graph-detail-type, .graph-link-type { font-family: var(--mono-font); font-size: 11px; color: var(--ui-fg-dim); }
 .graph-detail-line { display: flex; align-items: center; gap: 6px; }
 .graph-detail-tex { flex: 1; min-width: 0; overflow-x: auto; overflow-y: hidden; padding: 2px 0; }
 .graph-note { margin: 6px 0 1px calc(var(--depth, 0) * 14px); font-size: 11.5px; line-height: 1.45; color: var(--ui-fg-dim); }

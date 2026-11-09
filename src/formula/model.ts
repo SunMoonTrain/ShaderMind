@@ -75,6 +75,11 @@ export interface GraphNode {
   kind: GraphNodeKind;
   /** 盒子上写的字：col⁽²⁾、sdGlass、循环 · 第 71 行 */
   label: string;
+  /**
+   * 数据类型：变量、灰标签是它自己的类型，函数是返回值的类型（重载的返回值不一样时用「 | 」连起来）。
+   * 代码块不是一个值，是 null，流出的变量各自的类型在 flowTypes；推断不出来的也是 null
+   */
+  type: string | null;
   /** 函数定义、代码块上面的源码注释 */
   notes: string[];
   /** 代入后的公式，一行一条。多出来的行：按分量写入、中间版本被别处读到、中间版本太长不代入、长的求和按项分行 */
@@ -102,6 +107,8 @@ export interface GraphNode {
   flows: string[];
   /** flows 每个变量的探针：看的是块结束之后的值 */
   flowProbes: (ProbeTarget | null)[];
+  /** flows 每个变量的数据类型 */
+  flowTypes: (string | null)[];
   /** 节点高度：到叶子的最长路径。灰标签不参与分层，是 -1 */
   layer: number;
 }
