@@ -33,11 +33,14 @@ export interface GlslFunction {
   text: string;
 }
 
+/** 注释换成等长的空格（换行留着），位置不变 */
+function maskComments(source: string): string {
+  return source.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, (m) => m.replace(/[^\n]/g, " "));
+}
+
 /** 注释和预处理指令换成等长的空格（换行留着），位置不变 */
 function mask(source: string): string {
-  return source
-    .replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, (m) => m.replace(/[^\n]/g, " "))
-    .replace(/^[ \t]*#[^\n]*/gm, (m) => " ".repeat(m.length));
+  return maskComments(source).replace(/^[ \t]*#[^\n]*/gm, (m) => " ".repeat(m.length));
 }
 
 const FUNCTION_HEADER = /^\s*((?:(?:highp|mediump|lowp|const)\s+)*[A-Za-z_]\w*)\s+([A-Za-z_]\w*)\s*\(([^()]*)\)\s*$/;
@@ -152,6 +155,10 @@ export function checkCourse(files: CourseFiles, assets: CourseAssets = {}): stri
     const exercises = exercisesIn(files, folder);
     const fills = exercises.length - 1;
     if (fills < 2) problems.push(`${folder}/ 只有 ${fills} 道填空，每节要 2 到 3 道`);
+    const gap = FILL_KEYS.findIndex((key) => !exercises.includes(key));
+    if (gap >= 0 && FILL_KEYS.slice(gap + 1).some((key) => exercises.includes(key))) {
+      problems.push(`${folder}/ 的填空要从 fill-1 起连着编号：课页读到第一个缺的就停，后面的题出不来`);
+    }
     for (const key of FILL_KEYS) {
       const has = exercises.includes(key);
       if (!has && `${folder}/${answerFile(key)}` in files) problems.push(`${folder}/ 有 ${answerFile(key)} 但没有 ${templateFile(key)}`);
@@ -219,12 +226,15 @@ export function checkCourse(files: CourseFiles, assets: CourseAssets = {}): stri
     const shaders = Object.entries(files).filter(([path]) => path.startsWith(`${folder}/`) && path.endsWith(".glsl"));
     const lessonPath = `${folder}/lesson.md`;
     if (lessonPath in files) {
-      for (const figure of renderLessonMarkdown(files[lessonPath], () => "").figures) {
+      const rendered = renderLessonMarkdown(files[lessonPath], () => "");
+      for (const p of rendered.problems) problems.push(`${lessonPath} 的${p}`);
+      for (const figure of rendered.figures) {
         shaders.push([`${lessonPath} 的示意图 ${figure.index + 1}`, figure.source]);
       }
     }
     for (const [where, source] of shaders) {
-      const used = new Set([...mask(source).matchAll(/\biChannel([0-3])\b/g)].map((m) => Number(m[1])));
+      // 只去掉注释：#define 里写的 iChannel 也算用到了
+      const used = new Set([...maskComments(source).matchAll(/\biChannel([0-3])\b/g)].map((m) => Number(m[1])));
       for (const channel of [...used].sort()) {
         if (!channels.has(channel)) problems.push(`${where} 用了 iChannel${channel}，但 meta.json 的 textures 里没写这个槽`);
       }

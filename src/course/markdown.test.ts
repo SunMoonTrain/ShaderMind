@@ -32,4 +32,11 @@ describe("lesson.md 的写法", () => {
     expect(html).toContain('data-figure="0"');
     expect(html).toContain('data-figure="1"');
   });
+
+  it("示意图那一行写错了照样画（尺寸夹到范围里、认不出的不管），问题记下来", () => {
+    const { figures, problems } = renderLessonMarkdown("```figure 2000x100 t=1.5 big\nx\n```", math);
+    expect(figures[0]).toMatchObject({ width: 1024, height: 100, time: 1.5 });
+    expect(problems).toEqual(["示意图 1：尺寸 2000x100 的宽和高要在 16 到 1024 之间", "示意图 1：认不出「big」：尺寸写成 320x180，时间写成 t=1.5"]);
+    expect(renderLessonMarkdown("```figure 256x128 t=1.5\nx\n```", math).problems).toEqual([]);
+  });
 });

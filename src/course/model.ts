@@ -4,7 +4,7 @@
  * 课程地图和校验脚本都显示这些问题。
  */
 import type { FilterMode, WrapMode } from "../renderer";
-import { CHALLENGE_TOLERANCE, FILL_TOLERANCE, type Tolerance } from "./metric";
+import { BLOCK, CHALLENGE_TOLERANCE, FILL_TOLERANCE, type Tolerance } from "./metric";
 
 export const EXERCISE_KEYS = ["fill-1", "fill-2", "fill-3", "challenge"] as const;
 export type ExerciseKey = (typeof EXERCISE_KEYS)[number];
@@ -235,11 +235,14 @@ export function parseLessonMeta(text: string, where: string): { meta: LessonMeta
     for (const extra of Object.keys(value)) {
       if (!["hints", "size", "tolerance"].includes(extra)) problems.push(`${at} 里没有 ${extra} 这一项`);
     }
-    exercises[key as ExerciseKey] = {
-      hints: hints.slice(0, 3),
-      size: parseSize(value.size, at, problems),
-      tolerance: parseTolerance(value.tolerance, at, key === "challenge", problems),
-    };
+    const size = parseSize(value.size, at, problems);
+    const tolerance = parseTolerance(value.tolerance, at, key === "challenge", problems);
+    // 缩小以后还要能整块地按 16×16 分：除不尽时最右、最上剩下的像素不比，缩成 0 的话任何代码都判过
+    const downscale = tolerance.downscale ?? (key === "challenge" ? CHALLENGE_TOLERANCE : FILL_TOLERANCE).downscale;
+    if (size.some((n) => n % (downscale * BLOCK) !== 0)) {
+      problems.push(`${at} 的 size 要能被 ${downscale * BLOCK} 整除（缩小 ${downscale} 倍以后按 ${BLOCK}×${BLOCK} 分块）`);
+    }
+    exercises[key as ExerciseKey] = { hints: hints.slice(0, 3), size, tolerance };
   }
 
   return {

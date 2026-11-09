@@ -54,6 +54,16 @@ describe("meta.json", () => {
     expect(problems.join("\n")).toMatch(/fill-9/);
   });
 
+  it("挑战改了缩小倍数时，size 缩小以后还要能按 16×16 分块", () => {
+    const problemsWith = (size: number[], downscale: number) =>
+      meta({ id: "x", title: "t", summary: "s", exercises: { challenge: { size, tolerance: { downscale } } } }).problems.join("\n");
+    expect(problemsWith([256, 192], 8)).toMatch(/size 要能被 128 整除/);
+    // 缩成 0×0 就一块都没有，任何代码都判过
+    expect(problemsWith([256, 256], 512)).toMatch(/size 要能被 8192 整除/);
+    expect(problemsWith([256, 256], 8)).toBe("");
+    expect(problemsWith([192, 192], 4)).toBe("");
+  });
+
   it("标签只认 object / fullscreen 和 game / ui", () => {
     expect(meta({ id: "x", title: "t", summary: "s", tags: { target: "object", use: ["game", "ui"] } }).meta!.tags).toEqual({ target: "object", use: ["game", "ui"] });
     expect(meta({ id: "x", title: "t", summary: "s", tags: { target: "sprite", use: ["game"] } }).problems[0]).toContain("tags");

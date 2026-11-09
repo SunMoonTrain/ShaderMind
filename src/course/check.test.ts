@@ -128,4 +128,19 @@ describe("课程内容的校验", () => {
     expect(problemsAfter((f) => delete f["L1-01-circle/fill-2.answer.glsl"])).toMatch(/有 fill-2\.glsl 但没有 fill-2\.answer\.glsl/);
     expect(problemsAfter((f) => (f["L9-01-lost/meta.json"] = JSON.stringify({ id: "lost", title: "x", summary: "y" })))).toMatch(/L9-01-lost\/ 不在 course\.json 里/);
   });
+
+  it("填空要连着编号；#define 里用的 iChannel 也算；示意图那一行写错要报", () => {
+    const skipped = problemsAfter((f) => {
+      for (const name of ["fill-2.glsl", "fill-2.answer.glsl"]) {
+        f[`L1-01-circle/${name.replace("2", "3")}`] = f[`L1-01-circle/${name}`];
+        delete f[`L1-01-circle/${name}`];
+      }
+    });
+    expect(skipped).toMatch(/填空要从 fill-1 起连着编号/);
+    const defined = problemsAfter((f) => (f["L1-01-circle/example.glsl"] = `#define TEX iChannel1\n${f["L1-01-circle/example.glsl"]}`));
+    expect(defined).toMatch(/example\.glsl 用了 iChannel1/);
+    const figure = problemsAfter((f) => (f["L1-01-circle/lesson.md"] = "# 圆\n\n```figure 320×180 t=-1\nx\n```\n"));
+    expect(figure).toMatch(/lesson\.md 的示意图 1：认不出「320×180」/);
+    expect(figure).toMatch(/认不出「t=-1」/);
+  });
 });

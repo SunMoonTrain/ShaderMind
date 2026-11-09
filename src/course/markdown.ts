@@ -24,6 +24,8 @@ export interface LessonFigure {
 export interface RenderedLesson {
   html: string;
   figures: LessonFigure[];
+  /** 示意图那一行写得不对的地方（照样用默认值画），校验脚本报出来 */
+  problems: string[];
 }
 
 /** 公式怎么排：课页传 KaTeX 进来，测试里可以随便给一个 */
@@ -56,20 +58,34 @@ function joinLines(lines: string[]): string {
   }, "");
 }
 
-function parseFigureInfo(info: string): { width: number; height: number; time: number } {
-  const size = /(\d+)\s*x\s*(\d+)/.exec(info);
-  const time = /\bt\s*=\s*([\d.]+)/.exec(info);
-  return {
-    width: size ? Math.min(Math.max(Number(size[1]), 16), 1024) : 320,
-    height: size ? Math.min(Math.max(Number(size[2]), 16), 1024) : 180,
-    time: time ? Number(time[1]) : 0,
-  };
+const FIGURE_MIN = 16;
+const FIGURE_MAX = 1024;
+
+/** figure 后面写的尺寸和时间，比如 `320x180 t=1.5`；都可以不写。认不出的地方记成问题，照样用默认值 */
+function parseFigureInfo(info: string): { width: number; height: number; time: number; problems: string[] } {
+  const out = { width: 320, height: 180, time: 0, problems: [] as string[] };
+  for (const token of info.trim().split(/\s+/).filter(Boolean)) {
+    const size = /^(\d+)x(\d+)$/.exec(token);
+    const time = /^t=(\d+(?:\.\d+)?)$/.exec(token);
+    if (size) {
+      const [width, height] = [Number(size[1]), Number(size[2])];
+      if ([width, height].some((n) => n < FIGURE_MIN || n > FIGURE_MAX)) out.problems.push(`尺寸 ${token} 的宽和高要在 ${FIGURE_MIN} 到 ${FIGURE_MAX} 之间`);
+      out.width = Math.min(Math.max(width, FIGURE_MIN), FIGURE_MAX);
+      out.height = Math.min(Math.max(height, FIGURE_MIN), FIGURE_MAX);
+    } else if (time) {
+      out.time = Number(time[1]);
+    } else {
+      out.problems.push(`认不出「${token}」：尺寸写成 320x180，时间写成 t=1.5`);
+    }
+  }
+  return out;
 }
 
 export function renderLessonMarkdown(md: string, math: MathRenderer): RenderedLesson {
   const lines = md.replace(/\r\n?/g, "\n").split("\n");
   const html: string[] = [];
   const figures: LessonFigure[] = [];
+  const problems: string[] = [];
   let paragraph: string[] = [];
   let list: { ordered: boolean; items: string[][] } | null = null;
   let quote: string[] | null = null;
@@ -105,7 +121,9 @@ export function renderLessonMarkdown(md: string, math: MathRenderer): RenderedLe
       const body: string[] = [];
       for (i++; i < lines.length && lines[i].trim() !== "```"; i++) body.push(lines[i]);
       if (fence[1] === "figure") {
-        const figure = { index: figures.length, source: body.join("\n"), ...parseFigureInfo(fence[2]) };
+        const { problems: infoProblems, ...info } = parseFigureInfo(fence[2]);
+        const figure = { index: figures.length, source: body.join("\n"), ...info };
+        for (const p of infoProblems) problems.push(`示意图 ${figure.index + 1}：${p}`);
         figures.push(figure);
         html.push(
           `<figure class="lesson-figure" data-figure="${figure.index}"><img alt="示意图 ${figure.index + 1}" width="${figure.width}" height="${figure.height}"></figure>`,
@@ -167,5 +185,5 @@ export function renderLessonMarkdown(md: string, math: MathRenderer): RenderedLe
     paragraph.push(trimmed);
   }
   flush();
-  return { html: html.join("\n"), figures };
+  return { html: html.join("\n"), figures, problems };
 }
