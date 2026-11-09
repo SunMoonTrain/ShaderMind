@@ -15,6 +15,7 @@
       "file": "wall_normal.png",
       "wrap": "repeat",
       "filter": "linear",
+      "data": true,
       "source": "GoldenThumbs《PBR Bricks (512x512)》里的 brick_pbr_norm.png，去掉了 alpha 里的高度、存成 RGB，OpenGameArt：https://opengameart.org/content/pbr-bricks-512x512（CC0）"
     }
   },

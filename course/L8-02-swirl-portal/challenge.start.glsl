@@ -1,4 +1,4 @@
-// 公共函数库里的旋转（哈希的出处和许可见 course/THIRD-PARTY.md）：锁定不能改，下面直接调用
+// 公共函数库里的旋转：锁定不能改，下面直接调用
 vec2 rotate(vec2 p, float a) {
     float c = cos(a);
     float s = sin(a);

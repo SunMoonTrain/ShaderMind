@@ -1,7 +1,7 @@
 // 示例：传送门
 // 单击 2.5 拖一拖，改漩涡拧得多厉害；这里随便改，不会保存
 
-// 公共函数库里的旋转（哈希的出处和许可见 course/THIRD-PARTY.md）
+// 公共函数库里的旋转
 vec2 rotate(vec2 p, float a) {
     float c = cos(a);
     float s = sin(a);

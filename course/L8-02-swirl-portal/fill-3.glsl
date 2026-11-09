@@ -2,7 +2,7 @@
 // 目标：门是半径 0.7 的圆：inside 在门里是 1、门外是 0，边上两个像素过渡（照 smoothstep(px, -px, 距离) 写，距离是 r − 0.7）；门边一圈紫光 glow = exp(-20.0 × |r − 0.7|)
 // 现在 inside 是 1、glow 是 0：整块都看得见，没有门边
 
-// 公共函数库里的旋转（哈希的出处和许可见 course/THIRD-PARTY.md）：锁定不能改，下面直接调用
+// 公共函数库里的旋转：锁定不能改，下面直接调用
 vec2 rotate(vec2 p, float a) {
     float c = cos(a);
     float s = sin(a);
