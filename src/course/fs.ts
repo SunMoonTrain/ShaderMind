@@ -5,7 +5,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { loadImageDataUrl, readTextFile } from "../config";
 import { folderName, parseCourseIndex } from "./model";
-import { emptyProgress, sanitizeProgress, type CourseProgress } from "./progress";
+import { emptyProgress, isNewerProgress, sanitizeProgress, type CourseProgress } from "./progress";
 
 export const inTauri = () => typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
 
@@ -71,14 +71,34 @@ export function devSource(): CourseSource {
 
 const PROGRESS_KEY = "shadermind.course.progress";
 
-export async function loadProgress(): Promise<CourseProgress> {
+/** 读进度的结果：writable 为 false 时这次不往磁盘写，读不了的文件不会被空进度覆盖；notice 是地图上要显示的话 */
+export interface LoadedProgress {
+  progress: CourseProgress;
+  writable: boolean;
+  notice: string | null;
+}
+
+export async function loadProgress(): Promise<LoadedProgress> {
   try {
-    if (inTauri()) return sanitizeProgress(await invoke<unknown>("load_progress"));
-    return sanitizeProgress(JSON.parse(localStorage.getItem(PROGRESS_KEY) ?? "null"));
+    if (inTauri()) {
+      // backup：progress.json 解析不了时，Rust 把它改名留着，这里是新名字
+      const file = await invoke<{ progress: unknown; backup: string | null }>("load_progress");
+      const notice = file.backup ? `进度文件坏了，读不出来：原来的文件改名成 ${file.backup} 留着，进度从头记。` : null;
+      return fromStored(file.progress, notice);
+    }
+    return fromStored(JSON.parse(localStorage.getItem(PROGRESS_KEY) ?? "null"), null);
   } catch (err) {
-    console.warn("读取课程进度失败，从头开始", err);
-    return emptyProgress();
+    console.warn("读取课程进度失败", err);
+    return { progress: emptyProgress(), writable: false, notice: `读不了课程进度（${String(err)}），这次做的题不会保存。关掉应用再打开试试。` };
   }
+}
+
+function fromStored(value: unknown, notice: string | null): LoadedProgress {
+  if (isNewerProgress(value)) {
+    const newer = "进度文件是更新版本的 ShaderMind 写的，这个版本认不出来。这次做的题不会保存，免得把它覆盖掉。";
+    return { progress: emptyProgress(), writable: false, notice: newer };
+  }
+  return { progress: sanitizeProgress(value), writable: true, notice };
 }
 
 export async function saveProgress(progress: CourseProgress): Promise<void> {

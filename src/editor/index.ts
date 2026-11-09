@@ -330,6 +330,8 @@ export interface EditorHandle {
   applySettings(settings: EditorSettings): void;
   goToLine(line: number): void;
   focus(): void;
+  /** 不再用了（课程模式的开关关掉）：拆掉编辑器，摘掉它挂在 window、document 上的监听 */
+  destroy(): void;
 }
 
 export interface EditorOptions {
@@ -496,5 +498,6 @@ export function createEditor(options: EditorOptions): EditorHandle {
       view.focus();
     },
     focus: () => view.focus(),
+    destroy: () => view.destroy(),
   };
 }

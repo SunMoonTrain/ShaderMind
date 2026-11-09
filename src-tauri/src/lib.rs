@@ -1,6 +1,6 @@
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine as _;
@@ -30,13 +30,19 @@ fn load_json(app: &tauri::AppHandle, name: &str) -> Result<Option<serde_json::Va
     Ok(serde_json::from_str(&text).ok())
 }
 
-fn save_json(app: &tauri::AppHandle, name: &str, value: &serde_json::Value) -> Result<(), String> {
+/// atomic：先写同目录的临时文件再改名覆盖，写到一半崩溃或断电，原来的文件还在（课程进度用；配置照旧直接写）
+fn save_json(app: &tauri::AppHandle, name: &str, value: &serde_json::Value, atomic: bool) -> Result<(), String> {
     let path = app_file(app, name)?;
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent).map_err(|e| format!("创建配置目录失败：{e}"))?;
     }
     let text = serde_json::to_string_pretty(value).map_err(|e| format!("序列化 {name} 失败：{e}"))?;
-    fs::write(&path, text).map_err(|e| format!("写入 {name} 失败：{e}"))
+    if !atomic {
+        return fs::write(&path, text).map_err(|e| format!("写入 {name} 失败：{e}"));
+    }
+    let tmp = path.with_extension("json.tmp");
+    fs::write(&tmp, text).map_err(|e| format!("写入 {name} 失败：{e}"))?;
+    fs::rename(&tmp, &path).map_err(|e| format!("写入 {name} 失败：{e}"))
 }
 
 /// 读取本地配置。文件不存在或内容损坏都返回 null，由前端回落到默认值。
@@ -47,17 +53,36 @@ fn load_config(app: tauri::AppHandle) -> Result<Option<serde_json::Value>, Strin
 
 #[tauri::command]
 fn save_config(app: tauri::AppHandle, config: serde_json::Value) -> Result<(), String> {
-    save_json(&app, CONFIG_FILE, &config)
+    save_json(&app, CONFIG_FILE, &config, false)
+}
+
+/// 读出来的课程进度。backup：原来的 progress.json 解析不了时改名留着，这是新名字；这时 progress 为空，从头记
+#[derive(serde::Serialize)]
+struct ProgressFile {
+    progress: Option<serde_json::Value>,
+    backup: Option<String>,
 }
 
 #[tauri::command]
-fn load_progress(app: tauri::AppHandle) -> Result<Option<serde_json::Value>, String> {
-    load_json(&app, PROGRESS_FILE)
+fn load_progress(app: tauri::AppHandle) -> Result<ProgressFile, String> {
+    let path = app_file(&app, PROGRESS_FILE)?;
+    if !path.exists() {
+        return Ok(ProgressFile { progress: None, backup: None });
+    }
+    let text = fs::read_to_string(&path).map_err(|e| format!("读取 {PROGRESS_FILE} 失败：{e}"))?;
+    if let Ok(value) = serde_json::from_str(&text) {
+        return Ok(ProgressFile { progress: Some(value), backup: None });
+    }
+    // 内容坏了：改名留着再从头记，不拿空进度在原地覆盖
+    let stamp = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let backup = format!("progress.broken-{stamp}.json");
+    fs::rename(&path, path.with_file_name(&backup)).map_err(|e| format!("{PROGRESS_FILE} 坏了，改名留着也失败了：{e}"))?;
+    Ok(ProgressFile { progress: None, backup: Some(backup) })
 }
 
 #[tauri::command]
 fn save_progress(app: tauri::AppHandle, progress: serde_json::Value) -> Result<(), String> {
-    save_json(&app, PROGRESS_FILE, &progress)
+    save_json(&app, PROGRESS_FILE, &progress, true)
 }
 
 #[derive(serde::Serialize)]

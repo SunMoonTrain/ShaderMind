@@ -384,16 +384,17 @@ async function main(): Promise<void> {
       formula = null;
       return;
     }
+    // 课程模式里浮窗一律藏着（它看的是自由模式的代码），回到自由模式时 exitCourse 再按 formulaOpen 恢复
     if (formula) {
-      formula.setVisible(formulaOpen);
+      formula.setVisible(formulaOpen && !courseActive);
       return;
     }
-    if (!formulaOpen || formulaLoading) return;
+    if (!formulaOpen || formulaLoading || courseActive) return;
     formulaLoading = true;
     import("./formula/view")
       .then(({ FormulaView }) => {
-        // 加载期间又关掉了
-        if (!settings.formulaView || !formulaOpen) return;
+        // 加载期间又关掉了，或者进了课程模式
+        if (!settings.formulaView || !formulaOpen || courseActive) return;
         formula = new FormulaView({
           parent: el.app,
           toolbar: el.toolbar,

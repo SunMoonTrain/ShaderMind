@@ -95,13 +95,25 @@ export class CourseView {
   private readonly preview: Renderer;
   private readonly target: Renderer;
   private offscreen: OffscreenShader | null = null;
+  private readonly observer: ResizeObserver;
 
   private source: CourseSource | null = null;
   private sourceKey = "";
   private map: CourseMap | null = null;
   private progress: CourseProgress = emptyProgress();
-  private progressLoaded = false;
-  private lesson: { entry: LessonEntry; content: LessonContent; rendered: RenderedLesson } | null = null;
+  /** 第一次显示时读一次进度；读不了或版本认不出时 progressWritable 为 false，这次不写盘，免得覆盖原文件 */
+  private progressReady: Promise<void> | null = null;
+  private progressWritable = true;
+  private progressNotice: string | null = null;
+  /** 写盘一次接一次排队：后发的不会先落盘，关窗时等它们都写完 */
+  private saving: Promise<void> = Promise.resolve();
+  /** 换课、换题、回地图各算一次；等读文件或弹窗回来，发现又换过了，这次的结果就不用了 */
+  private navSeq = 0;
+  /** 正开着的「保留 / 重置」弹窗：离开课页时关掉，算没选 */
+  private cancelDialog: (() => void) | null = null;
+  /** 正开着的三联图 */
+  private resultOverlay: HTMLElement | null = null;
+  private lesson:{ entry: LessonEntry; content: LessonContent; rendered: RenderedLesson } | null = null;
   private tab: Tab = "example";
   private hintsShown = 0;
   private verdict: Verdict | null = null;
@@ -177,8 +189,8 @@ export class CourseView {
     this.targetView = targetView.fig;
     this.canvasBoxes = [previewView.box, targetView.box];
     this.canvasWraps = [previewView.wrap, targetView.wrap];
-    const observer = new ResizeObserver(() => this.fitViews());
-    for (const box of this.canvasBoxes) observer.observe(box);
+    this.observer = new ResizeObserver(() => this.fitViews());
+    for (const box of this.canvasBoxes) this.observer.observe(box);
     main.append(editorBox, views);
     work.append(this.tabs, this.task, this.toolbar, this.hints, main);
     this.lessonPage.append(this.side, work);
@@ -220,19 +232,31 @@ export class CourseView {
     this.visible = false;
     this.root.hidden = true;
     this.stopRenderers();
+    // 浮层挂在 body 上，离开课页时一起关掉；没选的「保留 / 重置」算没选，存档不动，下次打开再问
+    this.cancelDialog?.();
+    this.resultOverlay?.remove();
+    this.resultOverlay = null;
   }
 
+  /** 课程模式的开关关掉：拆干净。编辑器挂在 window 上的监听不摘，整个课页连同三个 WebGL 上下文都回收不掉 */
   destroy(): void {
     this.hide();
+    this.observer.disconnect();
+    clearTimeout(this.compileTimer);
+    clearTimeout(this.toastTimer);
+    cancelAnimationFrame(this.compileFrame);
+    this.editor.destroy();
+    this.preview.dispose();
+    this.target.dispose();
+    this.offscreen?.dispose();
+    this.offscreen = null;
     this.root.remove();
   }
 
-  /** 关窗前把还没写盘的进度写掉 */
+  /** 关窗前把还没写盘的进度写掉，并等排着队的写盘都落盘 */
   async flush(): Promise<void> {
-    if (!this.saveTimer) return;
-    clearTimeout(this.saveTimer);
-    this.saveTimer = 0;
-    await saveProgress(this.progress);
+    this.flushSave();
+    await this.saving;
   }
 
   applySettings(settings: EditorSettings): void {
@@ -274,27 +298,39 @@ export class CourseView {
   /** 换了课程文件夹或第一次打开：重新扫描，回到地图 */
   private async reload(): Promise<void> {
     const key = this.currentSourceKey();
-    if (!this.progressLoaded) {
-      this.progress = await loadProgress();
-      this.progressLoaded = true;
-    }
+    await this.ensureProgress();
     if (key === this.sourceKey && this.map) {
       if (!this.onLessonPage) this.renderMap();
       return;
     }
     this.sourceKey = key;
-    this.source = inTauri() ? (key ? tauriSource(key) : null) : devSource();
+    const source = inTauri() ? (key ? tauriSource(key) : null) : devSource();
+    this.source = source;
     this.lesson = null;
     this.map = null;
     this.targetFrames.clear();
     this.showMap();
-    if (!this.source) return;
-    this.map = await loadCourseMap(this.source);
-    if (this.sourceKey === key) this.renderMap();
+    if (!source) return;
+    const map = await loadCourseMap(source);
+    // 扫描期间又换了文件夹：旧文件夹的结果不要
+    if (this.sourceKey !== key) return;
+    this.map = map;
+    this.renderMap();
+  }
+
+  /** 第一次显示时读进度；几处同时要时只读一次 */
+  private ensureProgress(): Promise<void> {
+    return (this.progressReady ??= loadProgress().then((loaded) => {
+      this.progress = loaded.progress;
+      this.progressWritable = loaded.writable;
+      this.progressNotice = loaded.notice;
+    }));
   }
 
   private showMap(): void {
     this.flushSave();
+    // 回地图也算一次换页：还在读的课读完不再打开
+    this.navSeq++;
     this.onLessonPage = false;
     this.stopRenderers();
     this.lessonPage.hidden = true;
@@ -332,6 +368,11 @@ export class CourseView {
 
     const scroll = h("div", "course-map-scroll");
     page.append(scroll);
+    if (this.progressNotice) {
+      const box = h("div", "course-problems");
+      box.append(h("div", "course-problem", this.progressNotice));
+      scroll.append(box);
+    }
     if (!this.source) {
       scroll.append(h("p", "course-empty", "课程文件夹是里面有 course.json 的那个文件夹（仓库里的 course/）。点上面的按钮选一个。"));
       return;
@@ -384,14 +425,18 @@ export class CourseView {
 
   private async openLesson(entry: LessonEntry): Promise<void> {
     if (!this.source) return;
+    const seq = ++this.navSeq;
     let content: LessonContent;
     try {
       content = await loadLesson(this.source, entry);
     } catch (err) {
+      if (seq !== this.navSeq) return;
       this.map?.problems.unshift(`打不开 ${entry.folder}/：${String(err)}`);
       this.renderMap();
       return;
     }
+    // 读的时候又点了别的课、回了地图或换了文件夹：这次不打开
+    if (seq !== this.navSeq) return;
     const rendered = renderLessonMarkdown(content.lesson, math);
     this.lesson = { entry, content, rendered };
     this.onLessonPage = true;
@@ -444,9 +489,19 @@ export class CourseView {
   }
 
   private async selectTab(tab: Tab): Promise<void> {
-    if (!this.lesson || !this.tabUnlocked(tab)) return;
+    const lesson = this.lesson;
+    if (!lesson || !this.tabUnlocked(tab)) return;
+    const seq = ++this.navSeq;
     this.flushSave();
-    const { content } = this.lesson;
+    // 先定下要放进编辑器的代码（可能要等「保留 / 重置」），再改页面上的状态
+    const files = tab === "example" ? null : this.exercise(tab)!;
+    let code = lesson.content.example;
+    if (files && tab !== "example") {
+      const saved = await this.savedCode(lesson.entry.id, tab, files);
+      // 弹窗没选就关了，或者等的时候又换了题、换了课：这次作废
+      if (saved === null || seq !== this.navSeq || this.lesson !== lesson) return;
+      code = saved;
+    }
     this.tab = tab;
     this.hintsShown = 0;
     this.verdict = null;
@@ -454,12 +509,10 @@ export class CourseView {
     this.result.className = "lesson-result";
 
     this.loading = true;
-    if (tab === "example") {
-      this.editor.load(content.example);
+    if (!files) {
+      this.editor.load(code);
       this.targetView.hidden = true;
     } else {
-      const files = this.exercise(tab)!;
-      const code = await this.savedCode(tab, files);
       this.editor.load(code, [lockedEditing(editableSpans, () => this.flash(LOCKED_HINT))]);
       this.targetView.hidden = false;
       const errors = this.target.compile(files.answer).filter((d) => d.severity === "error");
@@ -475,9 +528,11 @@ export class CourseView {
     this.editor.focus();
   }
 
-  /** 这道题要放进编辑器的代码：没存过就是题目；存过且题目没改就接着写；题目改过了让你选保留还是重置 */
-  private async savedCode(key: ExerciseKey, files: ExerciseFiles): Promise<string> {
-    const id = this.lesson!.entry.id;
+  /**
+   * 这道题要放进编辑器的代码：没存过就是题目；存过且题目没改就接着写；题目改过了让你选保留还是重置。
+   * 弹窗没选就被关掉（离开了课页）时返回 null，存档不动，下次打开再问。
+   */
+  private async savedCode(id: string, key: ExerciseKey, files: ExerciseFiles): Promise<string | null> {
     const record = exerciseProgress(this.progress, id, key);
     const hash = hashText(files.template);
     if (record.code === null) return files.template;
@@ -486,13 +541,15 @@ export class CourseView {
     const old = regionContents(record.code);
     const merged = old && fillRegions(files.template, old);
     const keep = await this.askKeepOrReset(merged !== null);
+    if (keep === null) return null;
     const code = keep && merged !== null ? merged : files.template;
     updateExercise(this.progress, id, key, { code: keep ? code : null, hash });
     this.scheduleSave();
     return code;
   }
 
-  private askKeepOrReset(canKeep: boolean): Promise<boolean> {
+  /** 选了保留是 true、重置是 false；没选就被 hide 关掉是 null */
+  private askKeepOrReset(canKeep: boolean): Promise<boolean | null> {
     return new Promise((resolve) => {
       const overlay = h("div", "overlay course-dialog-overlay");
       const dialog = h("div", "course-dialog");
@@ -507,8 +564,10 @@ export class CourseView {
         ),
       );
       const buttons = h("div", "course-dialog-buttons");
-      const done = (keep: boolean) => {
+      const done = (keep: boolean | null) => {
         overlay.remove();
+        this.root.inert = false;
+        this.cancelDialog = null;
         resolve(keep);
       };
       if (canKeep) {
@@ -522,6 +581,9 @@ export class CourseView {
       dialog.append(buttons);
       overlay.append(dialog);
       document.body.append(overlay);
+      // 弹窗开着时课页点不了，Tab 键也挪不到后面的题目页签上
+      this.root.inert = true;
+      this.cancelDialog = () => done(null);
       buttons.querySelector<HTMLButtonElement>("button")?.focus();
     });
   }
@@ -674,7 +736,7 @@ export class CourseView {
     clearTimeout(this.saveTimer);
     this.saveTimer = window.setTimeout(() => {
       this.saveTimer = 0;
-      void saveProgress(this.progress);
+      this.persist();
     }, SAVE_DEBOUNCE_MS);
   }
 
@@ -682,7 +744,13 @@ export class CourseView {
     if (!this.saveTimer) return;
     clearTimeout(this.saveTimer);
     this.saveTimer = 0;
-    void saveProgress(this.progress);
+    this.persist();
+  }
+
+  /** 写盘排在上一次后面，写的是轮到它时的进度；读进度失败时这次一律不写 */
+  private persist(): void {
+    if (!this.progressWritable) return;
+    this.saving = this.saving.then(() => saveProgress(this.progress));
   }
 
   /** 编辑器角上的轻提示，过一会儿自己消失 */
@@ -817,7 +885,10 @@ export class CourseView {
       b.addEventListener("click", () => show(i));
       times.append(b);
     });
-    const done = () => overlay.remove();
+    const done = () => {
+      overlay.remove();
+      if (this.resultOverlay === overlay) this.resultOverlay = null;
+    };
     close.addEventListener("click", done);
     overlay.addEventListener("mousedown", (e) => {
       if (e.target === overlay) done();
@@ -830,6 +901,7 @@ export class CourseView {
       }
     });
     document.body.append(overlay);
+    this.resultOverlay = overlay;
     show(Math.max(0, verdict.frames.findIndex((f) => !f.comparison.pass)));
     dialog.tabIndex = -1;
     dialog.focus();

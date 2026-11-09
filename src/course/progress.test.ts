@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { LessonMeta } from "./model";
-import { emptyProgress, fillUnlocked, hashText, lessonCompleted, lessonUnlocked, sanitizeProgress, updateExercise } from "./progress";
+import { emptyProgress, fillUnlocked, hashText, isNewerProgress, lessonCompleted, lessonUnlocked, sanitizeProgress, updateExercise } from "./progress";
 
 const meta = (id: string, prerequisites: string[] = []): LessonMeta => ({ id, title: id, prerequisites, summary: "", tags: null, textures: [], alpha: false, exercises: {} });
 
@@ -37,5 +37,13 @@ describe("进度", () => {
   it("哈希只看内容：一样的文本一样，改一个字就不一样", () => {
     expect(hashText("abc")).toBe(hashText("abc"));
     expect(hashText("abc")).not.toBe(hashText("abd"));
+  });
+
+  it("更新版本写的进度认得出来（不拿去覆盖），旧的、坏的、空的都不算", () => {
+    expect(isNewerProgress({ version: 2, lessons: {} })).toBe(true);
+    expect(isNewerProgress({ version: 1, lessons: {} })).toBe(false);
+    expect(isNewerProgress({ lessons: {} })).toBe(false);
+    expect(isNewerProgress(null)).toBe(false);
+    expect(isNewerProgress("x")).toBe(false);
   });
 });

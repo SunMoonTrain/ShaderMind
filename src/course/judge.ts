@@ -46,6 +46,11 @@ export class OffscreenShader {
     this.keepAlpha = keep;
   }
 
+  /** 课程模式拆掉时调用：把离屏画布的上下文还回去，之后不能再用 */
+  dispose(): void {
+    this.renderer.dispose();
+  }
+
   /** 按 times 里的每个时间点各画一帧；编译不过时返回报错（编译失败不会换掉上一份代码，所以一定要看报错） */
   render(source: string, width: number, height: number, times: readonly number[]): RenderOutcome {
     return this.draw(source, width, height, times, this.keepAlpha ? "keep" : "opaque");

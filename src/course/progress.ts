@@ -28,6 +28,16 @@ export interface CourseProgress {
 
 export const emptyProgress = (): CourseProgress => ({ version: 1, lessons: {} });
 
+/** 进度的格式版本；读到比它大的，说明是更新的 ShaderMind 写的 */
+export const PROGRESS_VERSION = 1;
+
+/** 更新版本写的进度：这个版本认不出来，也不能拿空进度去覆盖它 */
+export function isNewerProgress(value: unknown): boolean {
+  if (!value || typeof value !== "object") return false;
+  const version = (value as Record<string, unknown>).version;
+  return typeof version === "number" && version > PROGRESS_VERSION;
+}
+
 const blank = (): ExerciseProgress => ({ status: "todo", passMode: null, attempts: 0, code: null, hash: null, passedAt: null });
 
 function sanitizeExercise(value: unknown): ExerciseProgress | null {

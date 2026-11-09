@@ -44,4 +44,28 @@ describe("TODO 区以外锁定", () => {
     expect(isLocked(state, TODO_LINE, TODO_END + 1)).toBe(true);
     expect(isLocked(EditorState.create({ doc: DOC }), 2)).toBe(false);
   });
+
+  it("在区里打出或粘进标记行整笔拒绝：不然整份代码解析不了，全部锁死", async () => {
+    const { state, rejected } = setup();
+    expect(edit(state, [{ from: TODO_END, insert: "\n// TODO 结束" }])).toBe(DOC);
+    expect(edit(state, [{ from: TODO_LINE, insert: "  // TODO 开始\n" }])).toBe(DOC);
+    // 一对标记会把一个区拆成两个，也不行
+    expect(edit(state, [{ from: TODO_END, insert: "\n// TODO 结束\nx\n// TODO 开始" }])).toBe(DOC);
+    await Promise.resolve();
+    expect(rejected()).toBe(3);
+  });
+
+  it("区里有几行时，Ctrl+Shift+K 删第一行、不选中按 Ctrl+X 剪最后一行都放行；区里只剩一行时照旧拒绝", () => {
+    const lines = ["vec2 uv = vUV;", "// TODO 开始", "float a = 1.0;", "float b = 2.0;", "// TODO 结束", "x"];
+    const doc = lines.join("\n");
+    const state = EditorState.create({ doc, extensions: lockedEditing(editableSpans, () => {}) });
+    const first = doc.indexOf("float a");
+    const last = doc.indexOf("float b");
+    const without = (prefix: string) => lines.filter((l) => !l.startsWith(prefix)).join("\n");
+    // 删行：这一行连同前面的换行
+    expect(edit(state, [{ from: first - 1, to: first + "float a = 1.0;".length }])).toBe(without("float a"));
+    // 剪切整行：这一行连同后面的换行
+    expect(edit(state, [{ from: last, to: last + "float b = 2.0;".length + 1 }])).toBe(without("float b"));
+    expect(edit(setup().state, [{ from: TODO_LINE - 1, to: TODO_END }])).toBe(DOC);
+  });
 });

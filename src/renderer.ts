@@ -387,6 +387,23 @@ export class Renderer {
     this.rafId = 0;
   }
 
+  /**
+   * 不再用了（课程模式的开关关掉）：停掉循环，删掉 GL 对象，把上下文还给浏览器。
+   * 一页能同时活着的 WebGL 上下文有上限，超了浏览器会丢掉最早建的那个，也就是自由模式的预览。之后不能再用这个渲染器。
+   */
+  dispose(): void {
+    this.stop();
+    const gl = this.gl;
+    if (this.program) gl.deleteProgram(this.program);
+    if (this.probe) gl.deleteProgram(this.probe.program);
+    this.program = null;
+    this.uniforms = null;
+    this.probe = null;
+    gl.deleteShader(this.vertexShader);
+    for (const channel of this.channels) gl.deleteTexture(channel.texture);
+    gl.getExtension("WEBGL_lose_context")?.loseContext();
+  }
+
   private resize(): [number, number] {
     const gl = this.gl;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
