@@ -44,5 +44,6 @@ describe("仓库里的课程内容", () => {
       return result.ok ? [] : [`${where}：第 ${result.line} 行 ${result.message}`];
     });
     expect(failures).toEqual([]);
-  });
+    // 两百多段 shader 逐个解析，和别的测试一起跑时会超过默认的 5 秒
+  }, 60_000);
 });
