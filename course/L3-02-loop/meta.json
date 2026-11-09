@@ -1,0 +1,23 @@
+{
+  "id": "loop",
+  "title": "fract 与循环",
+  "prerequisites": ["pulse"],
+  "summary": "fract 只留小数部分：fract(iTime / T) 每 T 秒从 0 走到 1 再跳回，拿这个进度驱动位置、大小和亮度；减一个数就错开，结束时淡掉就看不出跳。",
+  "exercises": {
+    "fill-1": {
+      "hints": ["每 2 秒一轮：把 iTime 除以 2 再取小数部分。", "`float t = fract(iTime / 2.0);`"]
+    },
+    "fill-2": {
+      "hints": ["半径从 0 到 0.8 是 0.8 乘 t；亮度从 1 到 0 是 1 减 t。", "`float r = 0.8 * t;` 和 `float fade = 1.0 - t;`"]
+    },
+    "fill-3": {
+      "hints": ["错开半轮：在 fract 里面加 0.5（减 0.5 也一样）。", "`float t2 = fract(iTime + 0.5);`"]
+    },
+    "challenge": {
+      "hints": [
+        "晚三分之一轮就在 fract 里减 1/3：`fract(iTime / 1.2 - 1.0 / 3.0)`；第 3 个点减 2/3。",
+        "三个点各算一次形状和颜色，从左到右用 `col = mix(col, 这个点的颜色, 这个点的形状)` 叠上去。"
+      ]
+    }
+  }
+}

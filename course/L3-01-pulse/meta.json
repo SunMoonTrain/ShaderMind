@@ -1,0 +1,23 @@
+{
+  "id": "pulse",
+  "title": "sin 与脉动",
+  "prerequisites": ["glow"],
+  "summary": "iTime 是秒数；sin 在 −1 和 1 之间来回，c + a·sin(w·t) 定范围和快慢（周期 2π/w），减去相位就晚一点，相位随距离变就是往外走的波纹。",
+  "exercises": {
+    "fill-1": {
+      "hints": ["sin(iTime) 在 −1 和 1 之间；乘 0.5 再加 0.5，就落到 0 和 1 之间。", "`float b = 0.5 + 0.5 * sin(iTime);`"]
+    },
+    "fill-2": {
+      "hints": ["中间值 0.35、幅度 0.1；周期 2 秒就乘 6.2832 / 2.0。", "`float r = 0.35 + 0.1 * sin(iTime * 6.2832 / 2.0);`"]
+    },
+    "fill-3": {
+      "hints": ["离中心的距离是 `length(p)`；相位里减去时间，同一个亮环就随时间往外挪。", "`float wave = 0.5 + 0.5 * sin(length(p) * 20.0 - iTime * 4.0);`"]
+    },
+    "challenge": {
+      "hints": [
+        "k = 中间值 + 幅度 × sin(…)：中间值 8、幅度 4；周期 2 秒就乘 3.1416。",
+        "`float k = 8.0 + 4.0 * sin(iTime * 3.1416);` 再照第 2 级外发光的写法算 glow，加到底色上。"
+      ]
+    }
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "id": "uv-scroll",
+  "title": "uv 滚动与流光",
+  "prerequisites": ["loop"],
+  "summary": "f(x − v·t) 让图案以速度 v 往右走；流光是一条用 fract 定位、隔一会儿扫过一次的斜亮带，乘上形状再加到颜色上。",
+  "exercises": {
+    "fill-1": {
+      "hints": ["往右走就从坐标里减去走过的路：每秒 0.3，过了 iTime 秒就走了 0.3 × iTime。", "`float x = p.x - iTime * 0.3;`"]
+    },
+    "fill-2": {
+      "hints": ["fract(iTime / 2.0) 每 2 秒从 0 走到 1；乘 3 再减 1.5，就是从 −1.5 走到 1.5。", "`float pos = fract(iTime / 2.0) * 3.0 - 1.5;`"]
+    },
+    "fill-3": {
+      "hints": [
+        "离斜线多远是 `abs(p.x - 0.5 * p.y - pos)`；smoothstep 的两条边反着写，离得越近值越大。",
+        "`float band = smoothstep(0.15, 0.0, abs(p.x - 0.5 * p.y - pos));`"
+      ]
+    },
+    "challenge": {
+      "hints": [
+        "位置是 `fract(iTime / 1.8) * 3.0 - 1.5`；离斜线多远是 `abs(p.x - p.y - pos)`。",
+        "先用 mix 画出金币，再 `col += vec3(0.8, 0.75, 0.6) * band * 金币的形状`。"
+      ]
+    }
+  }
+}
