@@ -616,25 +616,41 @@ export class SettingsPanel {
     );
     if (!s.courseMode) return sec;
 
+    sec.append(
+      this.row(
+        "课程文件夹",
+        "里面有 course.json 的文件夹（仓库里的 course/）。进度存在配置文件旁边的 progress.json，换文件夹不会丢",
+        this.folderPicker(s.courseDir, "还没有选，进课程模式时也会问", "选择课程文件夹", (dir) => this.change({ courseDir: dir })),
+      ),
+      this.row(
+        "shader 库文件夹",
+        "课页挑战过了以后点「存进 shader 库」，代码存成 课名.glsl，用到的图复制进旁边同名的文件夹；重名时加序号，不覆盖已有的文件",
+        this.folderPicker(s.shaderLibraryDir, "还没有选，第一次存时会问", "选择 shader 库文件夹", (dir) => this.change({ shaderLibraryDir: dir })),
+      ),
+    );
+    return sec;
+  }
+
+  /** 只读的路径框加「选择…」按钮，选了文件夹就交给 onPick */
+  private folderPicker(value: string, placeholder: string, what: string, onPick: (dir: string) => void): HTMLElement {
     const box = el("div", "key-box");
     const row = el("div", "key-row");
     const path = el("input", "text-input") as HTMLInputElement;
     path.readOnly = true;
-    path.value = s.courseDir;
-    path.placeholder = "还没有选，进课程模式时也会问";
-    path.title = s.courseDir;
+    path.value = value;
+    path.placeholder = placeholder;
+    path.title = value;
     const pick = el("button", "btn", "选择…");
     pick.addEventListener("click", () => {
-      open({ directory: true, multiple: false, defaultPath: s.courseDir || undefined })
+      open({ directory: true, multiple: false, defaultPath: value || undefined })
         .then((chosen) => {
-          if (typeof chosen === "string") this.change({ courseDir: chosen });
+          if (typeof chosen === "string") onPick(chosen);
         })
-        .catch((err) => console.warn("选择课程文件夹失败", err));
+        .catch((err) => console.warn(`${what}失败`, err));
     });
     row.append(path, pick);
     box.append(row);
-    sec.append(this.row("课程文件夹", "里面有 course.json 的文件夹（仓库里的 course/）。进度存在配置文件旁边的 progress.json，换文件夹不会丢", box));
-    return sec;
+    return box;
   }
 
   private shortcutSection(): HTMLElement {

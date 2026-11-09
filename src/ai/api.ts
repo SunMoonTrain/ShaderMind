@@ -38,3 +38,9 @@ export function createMessage(params: MessageParams): Promise<Message> {
   const body: MessageParams = { ...params, fallbacks: "default" };
   return invoke<Message>("ai_messages", { body, betas: [FALLBACK_BETA] });
 }
+
+/** 给用户看的失败原因 */
+export function errorText(err: unknown): string {
+  // Rust 侧的错误是字符串；其余是 Error
+  return err instanceof Error ? err.message : String(err);
+}

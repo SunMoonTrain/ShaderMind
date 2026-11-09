@@ -148,6 +148,29 @@ fn write_text_file(path: String, contents: String) -> Result<(), String> {
     fs::write(&path, contents).map_err(|e| format!("{e}"))
 }
 
+// ---------------------------------------------------------------- 课程：存进 shader 库
+
+/// 文件或文件夹在不在（挑不重名的名字用）；没有权限看之类的错误照实报，不当成不在。
+#[tauri::command]
+fn path_exists(path: String) -> Result<bool, String> {
+    Path::new(&path).try_exists().map_err(|e| format!("{e}"))
+}
+
+/// 建一个新文件夹，上级文件夹要已经在；已经有了就报错，不往别人的文件夹里写。
+#[tauri::command]
+fn create_dir(path: String) -> Result<(), String> {
+    fs::create_dir(&path).map_err(|e| format!("建不了文件夹 {path}：{e}"))
+}
+
+/// 复制文件；目标已经在了就报错，不覆盖。
+#[tauri::command]
+fn copy_file(from: String, to: String) -> Result<(), String> {
+    if Path::new(&to).try_exists().map_err(|e| format!("{e}"))? {
+        return Err(format!("{to} 已经在了，没有覆盖"));
+    }
+    fs::copy(&from, &to).map(|_| ()).map_err(|e| format!("复制 {from} 失败：{e}"))
+}
+
 // ---------------------------------------------------------------- AI 助手
 
 /// 凭据管理器里的条目。keyring 在 Windows 上把目标名写成 "user.service"，
@@ -361,6 +384,9 @@ pub fn run() {
             load_image,
             read_text_file,
             write_text_file,
+            path_exists,
+            create_dir,
+            copy_file,
             ai_key_status,
             ai_set_key,
             ai_delete_key,

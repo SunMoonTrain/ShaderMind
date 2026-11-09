@@ -8,6 +8,9 @@
  * 模板按 URP 12（Unity 2021.3 + 2D Renderer）写，这是目标工程实际用的版本。写法核对过工程 PackageCache 里的
  * URP 12.1.15 源码，并用 D3DCompiler_47 加这些头文件实际编译过（Unity 的 D3D11 目标用的同一个编译器）。
  * 注意 URP 12 没有 GlobalSamplers.hlsl，也没有内置的 Full Screen Pass。
+ *
+ * 课程模式的课页也用这套翻译，多传一个 CourseTranslation（精灵、屏幕、透明度、存数据的图这几条约定）；
+ * 自由模式不传，发给模型的消息、本地检查和显示的说明都和以前一样。
  */
 import { FRAGMENT_HEADER } from "../glsl";
 import type { FilterMode, WrapMode } from "../renderer";
@@ -18,6 +21,37 @@ import { UNIFORM_MEANINGS } from "./prompt";
 export type UnityTarget = "object" | "fullscreen";
 
 export const UNITY_TARGET_LABELS: Record<UnityTarget, string> = { object: "贴物体", fullscreen: "全屏" };
+
+/** 课页翻译时多给的东西（docs/course-plan.md「存进 shader 库和翻译成 Unity」） */
+export interface CourseTranslation {
+  /** 课名，Windows 不允许的字符已经换掉：Shader 名和保存时的默认文件名用它 */
+  name: string;
+  /** 文件开头说明里的出处，比如「第 7 级第 3 节「精灵溶解」」 */
+  origin: string;
+  /** 文件开头多加的注释行（带 //），比如哈希的许可 */
+  notice: string[];
+  /** 这一节保留透明度（meta.json 的 alpha）：只有翻成贴物体时照算出的 alpha 输出 */
+  alpha: boolean;
+  /** 代码用到了 iChannel0，而它代替精灵还是屏幕（meta.json 的 role）；没写 role 或代码没用到时为 null */
+  role: "sprite" | "screen" | null;
+  /** 代码用到的、存数据的图（meta.json 的 data）在哪几个槽 */
+  dataChannels: number[];
+}
+
+/** 这次翻译实际要照做的课程例外：透明度只在贴物体时保留；精灵只配贴物体、屏幕只配全屏（校验脚本保证配得上） */
+function courseRules(course: CourseTranslation | undefined, target: UnityTarget) {
+  return {
+    alpha: !!course?.alpha && target === "object",
+    sprite: course?.role === "sprite" && target === "object",
+    screen: course?.role === "screen" && target === "fullscreen",
+    data: course?.dataChannels ?? [],
+  };
+}
+
+/** 代码（注释不算）用到了 iChannelN 或 iChannelResolution[N] */
+export function usesChannel(source: string, channel: number): boolean {
+  return new RegExp(`\\biChannel${channel}\\b|\\biChannelResolution\\s*\\[\\s*${channel}\\s*\\]`).test(stripComments(source));
+}
 
 /** 两个模板共用的颜色输出：先截断到 0..1，再按工程的色彩空间转换 */
 const OUTPUT_COLOR = `                // ShaderMind 的画布是 8 位的，超出 0..1 的部分被截断；输出的值直接就是屏幕上的颜色，线性色彩空间的工程要转一下才和预览一样
@@ -229,6 +263,17 @@ float4 PreviewColor(float4 c)
 - 不要把内置名字用 #define 定义回 GLSL 的名字（比如 \`#define iTime _Time.y\`），要直接换掉。
 - 除了模板里的 Core.hlsl 和 Color.hlsl，不要 include 别的文件：URP 12 里不一定有（比如 GlobalSamplers.hlsl 就没有）。
 
+## 课程的例外（只有消息里写明时才照做）
+
+ShaderMind 的课程模式也用这个翻译。消息里有「课程的例外」这一段时，按列出的几条改上面的做法，没列的照旧；消息里没有这一段，下面这些一条也不用。
+
+- 保留透明度（只和贴物体一起出现）：输出算出的 alpha，不再固定成 1。模板里的 \`return float4(color.rgb, 1.0);\` 改成 \`return float4(color.rgb, saturate(color.a));\`（color.rgb 不乘 alpha），并在 \`ZWrite Off\` 下面加一行 \`Blend SrcAlpha OneMinusSrcAlpha\`。frag 里 color 的初值、截断和色彩空间的转换照旧。
+- iChannel0 代替精灵（只和贴物体一起出现）：材质用在 SpriteRenderer 上，iChannel0 换成 SpriteRenderer 填进来的精灵图 \`_MainTex\`，不再有 \`_iChannel0\`。属性写 \`_MainTex ("Sprite Texture", 2D) = "white" {}\`，和 URP 12 自带的 Sprite-Unlit-Default 一样在 CBUFFER 外面写 \`TEXTURE2D(_MainTex); SAMPLER(sampler_MainTex);\`，采样写 \`SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, p)\`，采样结果照旧过 PreviewColor。\`iChannelResolution[0]\` 换成 \`float3(_MainTex_TexelSize.zw, 1.0)\`，用到时在 CBUFFER 外面声明 \`float4 _MainTex_TexelSize;\`。
+- iChannel0 代替屏幕（只和全屏一起出现）：iChannel0 换成 cmd.Blit 传进来的画面 \`_MainTex\`，不再有 \`_iChannel0\`。属性写 \`_MainTex ("Source", 2D) = "black" {}\`（材质没有这个属性时 Blit 不传画面），其余写法和上一条一样。
+- 存数据的图（消息里写明是哪几个 iChannel）：这几张图存的是数（比如法线），不是颜色，读它们的结果不过 PreviewColor；别的图照旧过。
+
+这几条带来的用法（精灵怎么设、画面怎么传进来、导入时关掉 sRGB）程序会写在用法说明里，notes 里不用写。
+
 ## 怎么回复
 
 调用一次 write_unity_shader，不要只用文字回复。shader 是完整的 .shader 文件内容，不带 Markdown 代码块标记；summary 用一句中文说明这是什么效果；notes 是用户在 Unity 里要注意的事，每条一句中文，比如哪些输入在 Unity 里没有（iMouse、iDate 成了材质属性）；贴图的 Wrap、Filter 程序会提醒，不用写；没有就给空数组。`;
@@ -258,38 +303,85 @@ function stem(path: string): string {
   return (path.split(/[\\/]/).pop() ?? "").replace(/\.[^.]*$/, "");
 }
 
-/** .shader 里 Shader "…" 的路径，决定它在 Unity 材质的着色器菜单里的位置 */
-export function unityShaderPath(shaderPath: string | null, target: UnityTarget): string {
-  const name = (shaderPath && stem(shaderPath).replace(/["\\/]/g, "_")) || "Effect";
+/** .shader 里 Shader "…" 的路径，决定它在 Unity 材质的着色器菜单里的位置；课页用课名 */
+export function unityShaderPath(shaderPath: string | null, target: UnityTarget, course?: CourseTranslation): string {
+  const name = course ? course.name : (shaderPath && stem(shaderPath).replace(/["\\/]/g, "_")) || "Effect";
   return `ShaderMind/${name}${target === "fullscreen" ? " (Fullscreen)" : ""}`;
 }
 
-/** 保存对话框的默认路径：和 GLSL 文件放在一起，全屏版加后缀，两种可以并存 */
-export function unityFilePath(shaderPath: string | null, target: UnityTarget): string {
-  return `${shaderPath ? shaderPath.replace(/\.[^.\\/]*$/, "") : "effect"}${target === "fullscreen" ? "_fullscreen" : ""}.shader`;
+/** 保存对话框的默认路径：和 GLSL 文件放在一起，全屏版加后缀，两种可以并存；课页只给文件名（课名） */
+export function unityFilePath(shaderPath: string | null, target: UnityTarget, course?: CourseTranslation): string {
+  const base = course ? course.name : shaderPath ? shaderPath.replace(/\.[^.\\/]*$/, "") : "effect";
+  return `${base}${target === "fullscreen" ? "_fullscreen" : ""}.shader`;
 }
 
-/** 文件开头的说明：由程序加，不靠模型，「未经 Unity 编译验证」一定在 */
-export function withFileHeader(shader: string, shaderPath: string | null, target: UnityTarget): string {
-  const from = shaderPath ? (shaderPath.split(/[\\/]/).pop() ?? "") : "未命名的代码";
-  return `// 由 ShaderMind 从 ${from} 翻译（${UNITY_TARGET_LABELS[target]}，URP 12 的写法）。未经 Unity 编译验证。\n${shader}`;
+/** 文件开头的说明：由程序加，不靠模型，「未经 Unity 编译验证」一定在；课页的还写上出自哪一节、哈希的许可 */
+export function withFileHeader(shader: string, shaderPath: string | null, target: UnityTarget, course?: CourseTranslation): string {
+  const from = course ? `课程${course.origin}的从零挑战` : shaderPath ? (shaderPath.split(/[\\/]/).pop() ?? "") : "未命名的代码";
+  const head = `// 由 ShaderMind 从 ${from} 翻译（${UNITY_TARGET_LABELS[target]}，URP 12 的写法）。未经 Unity 编译验证。`;
+  return [head, ...(course?.notice ?? []), shader].join("\n");
 }
 
-/** 面板上的用法说明 */
-export function unityHowTo(target: UnityTarget): string {
+/** 面板上的用法说明；课页的按这一节的精灵、屏幕、透明度和存数据的图写 */
+export function unityHowTo(target: UnityTarget, course?: CourseTranslation): string {
+  if (!course) {
+    return target === "fullscreen"
+      ? "用法：新建材质选这个着色器，填到工程里用 cmd.Blit 画全屏的 Renderer Feature 的 Material 上（URP 12 没有内置的全屏 Pass）。这个特效不读屏幕颜色，会盖住整个画面。"
+      : "用法：新建材质选这个着色器，贴到 Quad、Mesh 或 Sprite 上。uv 0..1 对应整个画布，打进图集的 Sprite 的 uv 不是 0..1，画面会不对。Resolution 决定比例，默认是现在预览画布的尺寸。";
+  }
+  const rules = courseRules(course, target);
+  const parts: string[] = [];
+  if (target === "fullscreen") {
+    parts.push("用法：新建材质选这个着色器，填到工程里用 cmd.Blit 画全屏的 Renderer Feature 的 Material 上（URP 12 没有内置的全屏 Pass）。");
+    parts.push(
+      rules.screen
+        ? "这个特效读屏幕：Renderer Feature 要把相机画面当 source 传给 cmd.Blit，着色器从 _MainTex 读到它。"
+        : "这个特效不读屏幕颜色，会盖住整个画面。",
+    );
+  } else if (rules.sprite) {
+    parts.push(
+      "用法：新建材质选这个着色器，填到 SpriteRenderer 的 Material 上，精灵的图由 SpriteRenderer 填进 _MainTex。精灵的 Mesh Type 要选 Full Rect、不打进图集，不然 uv 不是 0 到 1，画面会错位；描边、外发光这类画在精灵外面的效果，图的四周要留透明的边。SpriteRenderer 上的 Color 不起作用。Resolution 决定比例，默认是这道挑战的判定尺寸。",
+    );
+  } else {
+    parts.push(
+      "用法：新建材质选这个着色器，贴到 Quad、Mesh 或 Sprite 上。uv 0..1 对应整个画布，打进图集的 Sprite 的 uv 不是 0..1，画面会不对。Resolution 决定比例，默认是这道挑战的判定尺寸。",
+    );
+  }
+  if (rules.alpha) parts.push("透明的地方按算出的 alpha 和后面的画面混合（Blend SrcAlpha OneMinusSrcAlpha）。");
+  if (rules.data.length) {
+    const names = rules.data.map((c) => `iChannel${c}`).join("、");
+    parts.push(`${names} 存的是数不是颜色：导入这张图时 Texture Type 保持 Default（选 Normal map 的话 Unity 会换一种存法），把 sRGB (Color Texture) 关掉。`);
+  }
+  return parts.join("");
+}
+
+/** 课页结果区多给的提醒：保留透明度的节翻成全屏时透明度没了，翻成贴物体时半透明的地方和课页看起来不一样 */
+export function unityCourseNotes(target: UnityTarget, course?: CourseTranslation): string[] {
+  if (!course?.alpha) return [];
   return target === "fullscreen"
-    ? "用法：新建材质选这个着色器，填到工程里用 cmd.Blit 画全屏的 Renderer Feature 的 Material 上（URP 12 没有内置的全屏 Pass）。这个特效不读屏幕颜色，会盖住整个画面。"
-    : "用法：新建材质选这个着色器，贴到 Quad、Mesh 或 Sprite 上。uv 0..1 对应整个画布，打进图集的 Sprite 的 uv 不是 0..1，画面会不对。Resolution 决定比例，默认是现在预览画布的尺寸。";
+    ? ["这一节保留透明度，但翻成全屏时 alpha 和别的节一样固定成 1：透明的地方不会透出底下的画面，显示的是算出的颜色，会盖住整个画面"]
+    : ["线性色彩空间的工程里，Unity 按线性值混合半透明，课页的棋盘格上是按 sRGB 的值混的：半透明的地方看起来会不一样（亮的光晕更亮更宽，暗的阴影更淡）"];
 }
 
-/** 代码用到的纹理槽在 Unity 里要注意的事：Wrap、Filter 由贴图的导入设置决定 */
-export function unityChannelNotes(source: string, channels: ({ wrap: WrapMode; filter: FilterMode } | null)[]): string[] {
-  const code = stripComments(source);
+/** 代码用到的纹理槽在 Unity 里要注意的事：Wrap、Filter 由贴图的导入设置决定；课页上代替屏幕的 iChannel0 看传进来的那张贴图 */
+export function unityChannelNotes(
+  source: string,
+  channels: ({ wrap: WrapMode; filter: FilterMode } | null)[],
+  course?: CourseTranslation,
+): string[] {
   return channels.flatMap((params, i) => {
-    if (!new RegExp(`\\biChannel${i}\\b|\\biChannelResolution\\s*\\[\\s*${i}\\s*\\]`).test(code)) return [];
+    if (!usesChannel(source, i)) return [];
     if (!params) return [`代码用到了 iChannel${i}，这个槽现在是空的（黑色）；材质上不指定贴图时也是黑色`];
     const wrap = params.wrap === "repeat" ? "Repeat" : "Clamp";
     const filter = params.filter === "linear" ? "Bilinear" : "Point";
+    if (i === 0 && course?.role === "sprite") {
+      return [`iChannel0（精灵）在 ShaderMind 里是 ${wrap}、${filter}：把精灵图导入设置的 Wrap Mode、Filter Mode 设成一样`];
+    }
+    if (i === 0 && course?.role === "screen") {
+      return [
+        `iChannel0（屏幕）在 ShaderMind 里是 ${wrap}、${filter}：Unity 里看 Renderer Feature 传进来的那张贴图，要一样就在建它时指定（cmd.GetTemporaryRT 不传 filter 时是 Point）`,
+      ];
+    }
     return [`iChannel${i} 在 ShaderMind 里是 ${wrap}、${filter}：给材质指定贴图时，把贴图导入设置的 Wrap Mode、Filter Mode 设成一样`];
   });
 }
@@ -299,14 +391,36 @@ export interface TranslateContext {
   target: UnityTarget;
   /** 编辑器里的代码对应的文件；还没保存时为空 */
   shaderPath: string | null;
+  /** _Resolution 的默认值：自由模式是预览画布现在的尺寸，课页是这道挑战的判定尺寸 */
   canvas: { width: number; height: number };
+  course?: CourseTranslation;
+}
+
+/** 消息里「课程的例外」那一段列的几条；自由模式、没有例外的节都是空的 */
+function courseExceptions(course: CourseTranslation | undefined, target: UnityTarget): string[] {
+  const rules = courseRules(course, target);
+  return [
+    ...(rules.alpha ? ["保留透明度"] : []),
+    ...(rules.sprite ? ["iChannel0 代替精灵"] : []),
+    ...(rules.screen ? ["iChannel0 代替屏幕"] : []),
+    ...(rules.data.length ? [`存数据的图：${rules.data.map((c) => `iChannel${c}`).join("、")}`] : []),
+  ];
 }
 
 export function buildTranslateMessage(ctx: TranslateContext): MessageParam {
+  const { width, height } = ctx.canvas;
+  const exceptions = courseExceptions(ctx.course, ctx.target);
   const text = [
     `目标：${UNITY_TARGET_LABELS[ctx.target]}`,
-    `Shader 路径：${unityShaderPath(ctx.shaderPath, ctx.target)}`,
-    ...(ctx.target === "object" ? [`预览画布现在是 ${ctx.canvas.width}×${ctx.canvas.height} 像素，作为 _Resolution 的默认值。`] : []),
+    `Shader 路径：${unityShaderPath(ctx.shaderPath, ctx.target, ctx.course)}`,
+    ...(ctx.target === "object"
+      ? [
+          ctx.course
+            ? `这道挑战的判定尺寸是 ${width}×${height} 像素，作为 _Resolution 的默认值。`
+            : `预览画布现在是 ${width}×${height} 像素，作为 _Resolution 的默认值。`,
+        ]
+      : []),
+    ...(exceptions.length ? ["", "课程的例外（照系统提示词里「课程的例外」做）：", ...exceptions.map((e) => `- ${e}`)] : []),
     "",
     `要翻译的代码（共 ${ctx.source.split("\n").length} 行）：`,
     "```glsl",
@@ -400,8 +514,44 @@ function hasTwoArgAtan(code: string): boolean {
   return false;
 }
 
-/** 本地检查翻译结果，返回发现的问题；这只是文本检查，通过了也不代表能编译 */
-export function checkUnityShader(shader: string, target: UnityTarget): string[] {
+/** 函数体（不含外面的花括号）；没找到这个函数时为 null */
+function functionBody(code: string, name: string): string | null {
+  const m = new RegExp(`\\b${name}\\s*\\([^)]*\\)\\s*(?::\\s*\\w+\\s*)?\\{`).exec(code);
+  if (!m) return null;
+  const start = m.index + m[0].length;
+  let depth = 1;
+  for (let i = start; i < code.length; i++) {
+    if (code[i] === "{") depth++;
+    else if (code[i] === "}" && --depth === 0) return code.slice(start, i);
+  }
+  return code.slice(start);
+}
+
+/** 课程例外的检查：保留透明度的要有 Blend 行、输出的 alpha 不是固定的 1；精灵和屏幕换成了 _MainTex；存数据的图不过 PreviewColor */
+function courseProblems(code: string, withStrings: string, rules: ReturnType<typeof courseRules>): string[] {
+  const problems: string[] = [];
+  if (rules.alpha) {
+    if (!/\bBlend\s+SrcAlpha\s+OneMinusSrcAlpha\b/.test(withStrings)) problems.push("保留透明度的节要加 Blend SrcAlpha OneMinusSrcAlpha");
+    const frag = functionBody(code, "frag");
+    if (frag !== null && /\breturn\s+float4\s*\([^;]*,\s*1(?:\.0*)?[fFhH]?\s*\)\s*;/.test(frag)) {
+      problems.push("保留透明度的节，frag 输出的 alpha 不能固定成 1（要输出 saturate(color.a)）");
+    }
+  }
+  if (rules.sprite || rules.screen) {
+    const what = rules.sprite ? "精灵" : "屏幕";
+    if (!/\b_MainTex\b/.test(code)) problems.push(`iChannel0 代替${what}，要换成 _MainTex`);
+    if (/\b_iChannel0\b/.test(code)) problems.push(`iChannel0 代替${what}，不该再有 _iChannel0（要换成 _MainTex）`);
+  }
+  for (const c of rules.data) {
+    if (new RegExp(`\\bPreviewColor\\s*\\(\\s*SAMPLE_TEXTURE2D(?:_LOD)?\\s*\\(\\s*_iChannel${c}\\b`).test(code)) {
+      problems.push(`iChannel${c} 存的是数，读它的结果不过 PreviewColor`);
+    }
+  }
+  return problems;
+}
+
+/** 本地检查翻译结果，返回发现的问题；这只是文本检查，通过了也不代表能编译。课页多查课程例外的几条 */
+export function checkUnityShader(shader: string, target: UnityTarget, course?: CourseTranslation): string[] {
   const withStrings = stripComments(shader);
   const code = codeOnly(shader);
   const problems = [...REQUIRED.both, ...REQUIRED[target]].flatMap(([re, problem]) => (re.test(withStrings) ? [] : [problem]));
@@ -415,6 +565,7 @@ export function checkUnityShader(shader: string, target: UnityTarget): string[] 
   if (hasTwoArgAtan(code)) problems.push("还有两个参数的 atan（要换成 atan2）");
   const globals = nonStaticGlobals(code);
   if (globals.length) problems.push(`文件级的 ${globals.join("、")} 没写 static（不带 static 是 uniform，初值不生效）`);
+  problems.push(...courseProblems(code, withStrings, courseRules(course, target)));
   return problems;
 }
 
@@ -432,8 +583,8 @@ export type TranslationOutcome =
   | { kind: "retry"; reason: string; reply: MessageParam; draft?: Translation }
   | { kind: "fail"; reason: string };
 
-/** 解读模型的一次回复 */
-export function interpretTranslation(message: Message, target: UnityTarget): TranslationOutcome {
+/** 解读模型的一次回复；course 是课页翻译时的约定，本地检查用 */
+export function interpretTranslation(message: Message, target: UnityTarget, course?: CourseTranslation): TranslationOutcome {
   if (message.stop_reason === "refusal") {
     const category = message.stop_details?.category;
     return { kind: "fail", reason: `模型拒绝了这个请求${category ? `（类别：${category}）` : ""}` };
@@ -465,7 +616,7 @@ export function interpretTranslation(message: Message, target: UnityTarget): Tra
     shader,
     summary: (typeof input.summary === "string" && input.summary.trim()) || "翻译完成",
     notes: Array.isArray(input.notes) ? input.notes.filter((note): note is string => typeof note === "string" && !!note.trim()) : [],
-    problems: checkUnityShader(shader, target),
+    problems: checkUnityShader(shader, target, course),
   };
   if (!translation.problems.length) return { kind: "done", translation };
   return {

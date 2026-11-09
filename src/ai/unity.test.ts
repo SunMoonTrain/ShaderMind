@@ -11,9 +11,13 @@ import {
   interpretTranslation,
   translateSystemFor,
   unityChannelNotes,
+  unityCourseNotes,
   unityFilePath,
+  unityHowTo,
   unityShaderPath,
+  usesChannel,
   withFileHeader,
+  type CourseTranslation,
 } from "./unity";
 
 const MAIN_IMAGE = `static const float WIDTH = 0.04; // 圆环宽度
@@ -327,5 +331,191 @@ describe("interpretTranslation", () => {
   it("summary、notes 缺了也能用", () => {
     const outcome = interpretTranslation(tool({ shader: OBJECT, notes: "不是数组" }), "object");
     expect(outcome).toMatchObject({ kind: "done", translation: { summary: "翻译完成", notes: [] } });
+  });
+});
+
+describe("自由模式不传课程参数：发出去的消息和显示的说明跟以前逐字一样", () => {
+  it("消息", () => {
+    const source = "void mainImage(out vec4 c, in vec2 p) {\n    c = vec4(1.0);\n}";
+    const text = (target: "object" | "fullscreen") =>
+      (buildTranslateMessage({ source, target, shaderPath: "D:\\fx\\plasma.glsl", canvas: { width: 640, height: 480 } }).content as { text: string }[])[0].text;
+    expect(text("object")).toBe(
+      `目标：贴物体\nShader 路径：ShaderMind/plasma\n预览画布现在是 640×480 像素，作为 _Resolution 的默认值。\n\n要翻译的代码（共 3 行）：\n\`\`\`glsl\n${source}\n\`\`\``,
+    );
+    expect(text("fullscreen")).toBe(`目标：全屏\nShader 路径：ShaderMind/plasma (Fullscreen)\n\n要翻译的代码（共 3 行）：\n\`\`\`glsl\n${source}\n\`\`\``);
+  });
+
+  it("用法说明、提醒和检查", () => {
+    expect(unityHowTo("object")).toBe(
+      "用法：新建材质选这个着色器，贴到 Quad、Mesh 或 Sprite 上。uv 0..1 对应整个画布，打进图集的 Sprite 的 uv 不是 0..1，画面会不对。Resolution 决定比例，默认是现在预览画布的尺寸。",
+    );
+    expect(unityHowTo("fullscreen")).toBe(
+      "用法：新建材质选这个着色器，填到工程里用 cmd.Blit 画全屏的 Renderer Feature 的 Material 上（URP 12 没有内置的全屏 Pass）。这个特效不读屏幕颜色，会盖住整个画面。",
+    );
+    expect(unityCourseNotes("object")).toEqual([]);
+    expect(withFileHeader("x", "D:\\fx\\plasma.glsl", "object")).toBe("// 由 ShaderMind 从 plasma.glsl 翻译（贴物体，URP 12 的写法）。未经 Unity 编译验证。\nx");
+    // 保留透明度的写法在自由模式里不查
+    expect(checkUnityShader(OBJECT, "object")).toEqual([]);
+  });
+});
+
+describe("课页的翻译：课程的例外", () => {
+  const course = (extra: Partial<CourseTranslation> = {}): CourseTranslation => ({
+    name: "精灵溶解",
+    origin: "第 7 级「2D 游戏常用招式」第 3 节「精灵溶解」",
+    notice: [],
+    alpha: false,
+    role: null,
+    dataChannels: [],
+    ...extra,
+  });
+  const source = "void mainImage(out vec4 c, in vec2 p) {\n    c = texture(iChannel0, p);\n}";
+  const textOf = (target: "object" | "fullscreen", c: CourseTranslation) =>
+    (buildTranslateMessage({ source, target, shaderPath: null, canvas: { width: 256, height: 128 }, course: c }).content as { text: string }[])[0].text;
+
+  it("系统提示词有「课程的例外」一节：只有消息里写明时才照做，写明了透明度、精灵、屏幕和存数据的图怎么改", () => {
+    const section = TRANSLATE_SYSTEM_PROMPT.slice(TRANSLATE_SYSTEM_PROMPT.indexOf("## 课程的例外"), TRANSLATE_SYSTEM_PROMPT.indexOf("## 怎么回复"));
+    expect(section).toContain("只有消息里写明时才照做");
+    expect(section).toContain("return float4(color.rgb, saturate(color.a));");
+    expect(section).toContain("Blend SrcAlpha OneMinusSrcAlpha");
+    expect(section).toContain('_MainTex ("Sprite Texture", 2D) = "white" {}');
+    expect(section).toContain("float3(_MainTex_TexelSize.zw, 1.0)");
+    expect(section).toContain('_MainTex ("Source", 2D) = "black" {}');
+    expect(section).toContain("不过 PreviewColor");
+    // 没有例外时照模板输出 1 的说法还在，自由模式照旧
+    expect(TRANSLATE_SYSTEM_PROMPT).toContain("输出的 alpha 被程序固定成 1.0");
+  });
+
+  it("消息：Shader 名用课名，贴物体的默认尺寸是这道挑战的判定尺寸", () => {
+    const text = textOf("object", course());
+    expect(text).toContain("Shader 路径：ShaderMind/精灵溶解");
+    expect(text).toContain("这道挑战的判定尺寸是 256×128 像素，作为 _Resolution 的默认值。");
+    expect(text).not.toContain("预览画布");
+    // 没有例外的节不写那一段
+    expect(text).not.toContain("课程的例外");
+  });
+
+  it("消息：列出这一次要照做的例外；保留透明度只在贴物体时算", () => {
+    const sprite = textOf("object", course({ alpha: true, role: "sprite" }));
+    expect(sprite).toContain("课程的例外（照系统提示词里「课程的例外」做）：\n- 保留透明度\n- iChannel0 代替精灵\n");
+    expect(textOf("fullscreen", course({ role: "screen" }))).toContain("- iChannel0 代替屏幕");
+    expect(textOf("object", course({ dataChannels: [1, 2] }))).toContain("- 存数据的图：iChannel1、iChannel2");
+    expect(textOf("fullscreen", course({ alpha: true }))).not.toContain("课程的例外");
+  });
+
+  it("名字和文件头：用课名；文件头写出自哪一节，许可紧跟在第一行后面", () => {
+    const c = course({ notice: ["//", "// 许可"] });
+    expect(unityShaderPath(null, "fullscreen", c)).toBe("ShaderMind/精灵溶解 (Fullscreen)");
+    expect(unityFilePath(null, "object", c)).toBe("精灵溶解.shader");
+    expect(unityFilePath(null, "fullscreen", c)).toBe("精灵溶解_fullscreen.shader");
+    expect(withFileHeader('Shader "x" {}', null, "object", c).split("\n")).toEqual([
+      "// 由 ShaderMind 从 课程第 7 级「2D 游戏常用招式」第 3 节「精灵溶解」的从零挑战 翻译（贴物体，URP 12 的写法）。未经 Unity 编译验证。",
+      "//",
+      "// 许可",
+      'Shader "x" {}',
+    ]);
+  });
+
+  it("用法说明：精灵写明 Full Rect、不打进图集、留透明边；屏幕写明把相机画面传进来；存数据的图关掉 sRGB", () => {
+    const sprite = unityHowTo("object", course({ alpha: true, role: "sprite" }));
+    expect(sprite).toContain("SpriteRenderer");
+    expect(sprite).toContain("Full Rect");
+    expect(sprite).toContain("不打进图集");
+    expect(sprite).toContain("透明的边");
+    expect(sprite).toContain("默认是这道挑战的判定尺寸");
+    expect(sprite).toContain("Blend SrcAlpha OneMinusSrcAlpha");
+    const screen = unityHowTo("fullscreen", course({ role: "screen" }));
+    expect(screen).toContain("把相机画面当 source 传给 cmd.Blit");
+    expect(screen).not.toContain("不读屏幕颜色");
+    expect(unityHowTo("fullscreen", course())).toContain("不读屏幕颜色");
+    const data = unityHowTo("object", course({ dataChannels: [1] }));
+    expect(data).toContain("iChannel1 存的是数不是颜色");
+    expect(data).toContain("sRGB (Color Texture) 关掉");
+    expect(data).toContain("Texture Type 保持 Default");
+  });
+
+  it("提醒：保留透明度的节翻成全屏时透明度没了；翻成贴物体时提醒线性工程里半透明看起来不一样", () => {
+    expect(unityCourseNotes("fullscreen", course({ alpha: true }))).toEqual([expect.stringContaining("透明的地方不会透出底下的画面")]);
+    expect(unityCourseNotes("object", course({ alpha: true }))).toEqual([expect.stringContaining("线性色彩空间的工程里")]);
+    expect(unityCourseNotes("object", course())).toEqual([]);
+  });
+
+  it("纹理槽的提醒：精灵看精灵图的导入设置，屏幕看 Renderer Feature 传进来的贴图", () => {
+    const channels = [{ wrap: "clamp" as const, filter: "linear" as const }, null, null, null];
+    expect(unityChannelNotes(source, channels, course({ role: "sprite" }))).toEqual([
+      expect.stringContaining("iChannel0（精灵）在 ShaderMind 里是 Clamp、Bilinear：把精灵图导入设置"),
+    ]);
+    expect(unityChannelNotes(source, channels, course({ role: "screen" }))).toEqual([expect.stringContaining("cmd.GetTemporaryRT 不传 filter 时是 Point")]);
+  });
+
+  describe("本地检查", () => {
+    const ALPHA = OBJECT.replace("ZWrite Off", "ZWrite Off\n        Blend SrcAlpha OneMinusSrcAlpha").replace(
+      "return float4(color.rgb, 1.0);",
+      "return float4(color.rgb, saturate(color.a));",
+    );
+    const SPRITE = ALPHA.replace(
+      "static const float WIDTH = 0.04; // 圆环宽度",
+      "TEXTURE2D(_MainTex);\nSAMPLER(sampler_MainTex);\nstatic const float WIDTH = 0.04; // 圆环宽度",
+    ).replace("float r = length(fragCoord / _Resolution.xy);", "float r = SAMPLE_TEXTURE2D(_MainTex, sampler_MainTex, fragCoord / _Resolution.xy).a;");
+
+    it("按例外写好的能过", () => {
+      expect(checkUnityShader(ALPHA, "object", course({ alpha: true }))).toEqual([]);
+      expect(checkUnityShader(SPRITE, "object", course({ alpha: true, role: "sprite" }))).toEqual([]);
+    });
+
+    it("保留透明度：要有 Blend 行，frag 输出的 alpha 不能固定成 1；翻成全屏时不查", () => {
+      const found = checkUnityShader(OBJECT, "object", course({ alpha: true })).join("\n");
+      expect(found).toContain("要加 Blend SrcAlpha OneMinusSrcAlpha");
+      expect(found).toContain("frag 输出的 alpha 不能固定成 1");
+      const one = OBJECT.replace("return float4(color.rgb, 1.0);", "return float4(color.rgb, 1);");
+      expect(checkUnityShader(one, "object", course({ alpha: true })).join()).toContain("不能固定成 1");
+      // 别的函数里返回 alpha 为 1 的颜色不算
+      const helper = ALPHA.replace("static const float WIDTH", "float4 Opaque(float3 c) { return float4(c, 1.0); }\nstatic const float WIDTH");
+      expect(checkUnityShader(helper, "object", course({ alpha: true }))).toEqual([]);
+      expect(checkUnityShader(FULLSCREEN, "fullscreen", course({ alpha: true }))).toEqual([]);
+    });
+
+    it("精灵、屏幕：要换成 _MainTex，不该再有 _iChannel0", () => {
+      const old = ALPHA.replace(
+        "static const float WIDTH = 0.04; // 圆环宽度",
+        "TEXTURE2D(_iChannel0);\nSAMPLER(sampler_iChannel0);\nstatic const float WIDTH = 0.04; // 圆环宽度",
+      );
+      const found = checkUnityShader(old, "object", course({ alpha: true, role: "sprite" })).join("\n");
+      expect(found).toContain("iChannel0 代替精灵，要换成 _MainTex");
+      expect(found).toContain("不该再有 _iChannel0");
+      expect(checkUnityShader(FULLSCREEN, "fullscreen", course({ role: "screen" })).join()).toContain("iChannel0 代替屏幕，要换成 _MainTex");
+    });
+
+    it("存数据的图：读它的结果不过 PreviewColor", () => {
+      const read = (line: string) => OBJECT.replace("float r = length(fragCoord / _Resolution.xy);", `${line}\n    float r = 1.0;`);
+      const data = course({ dataChannels: [1] });
+      const wrapped = read("float3 n = PreviewColor(SAMPLE_TEXTURE2D(_iChannel1, sampler_iChannel1, fragCoord)).rgb;");
+      expect(checkUnityShader(wrapped, "object", data).join()).toContain("iChannel1 存的是数，读它的结果不过 PreviewColor");
+      expect(checkUnityShader(read("float3 n = SAMPLE_TEXTURE2D(_iChannel1, sampler_iChannel1, fragCoord).rgb;"), "object", data)).toEqual([]);
+      // 颜色图照旧过 PreviewColor
+      expect(checkUnityShader(read("float3 c = PreviewColor(SAMPLE_TEXTURE2D(_iChannel0, sampler_iChannel0, fragCoord)).rgb;"), "object", data)).toEqual([]);
+    });
+
+    it("解读回复时用课程的检查", () => {
+      const reply = {
+        id: "m",
+        type: "message",
+        role: "assistant",
+        model: "t",
+        content: [{ type: "tool_use", id: "toolu_1", name: WRITE_UNITY_SHADER_TOOL.name, input: { shader: OBJECT, summary: "x", notes: [] } }],
+        stop_reason: "tool_use",
+        stop_sequence: null,
+        stop_details: null,
+        usage: { input_tokens: 1, output_tokens: 1 },
+      } as unknown as Message;
+      expect(interpretTranslation(reply, "object").kind).toBe("done");
+      expect(interpretTranslation(reply, "object", course({ alpha: true })).kind).toBe("retry");
+    });
+  });
+
+  it("usesChannel：注释里的不算，iChannelResolution 算", () => {
+    expect(usesChannel("// iChannel0\nfloat a;", 0)).toBe(false);
+    expect(usesChannel("vec2 s = iChannelResolution[ 1 ].xy;", 1)).toBe(true);
+    expect(usesChannel("texture(iChannel10, p)", 1)).toBe(false);
   });
 });

@@ -2,7 +2,7 @@ import type { ShaderDiagnostic } from "../glsl";
 import type { FilterMode, WrapMode } from "../renderer";
 import type { EditorSettings } from "../settings";
 import { AiPanel } from "../ui/ai-panel";
-import { createMessage, type ContentBlockParam, type Message, type MessageParam, type Usage } from "./api";
+import { createMessage, errorText, type ContentBlockParam, type Message, type Usage } from "./api";
 import { describeChange, diffLines, sameCode } from "./diff";
 import type { AppliedEdit, Change } from "./patch";
 import { atSeconds, describeStats, firstVisibleFrame } from "./precheck";
@@ -24,19 +24,8 @@ import {
   type Turn,
 } from "./prompt";
 import { interpret, type Outcome, type ToolName } from "./reply";
-import {
-  UNITY_TARGET_LABELS,
-  WRITE_UNITY_SHADER_TOOL,
-  buildTranslateMessage,
-  interpretTranslation,
-  translateSystemFor,
-  unityChannelNotes,
-  unityFilePath,
-  unityHowTo,
-  withFileHeader,
-  type Translation,
-  type UnityTarget,
-} from "./unity";
+import { translateToUnity } from "./translate";
+import { UNITY_TARGET_LABELS, type UnityTarget } from "./unity";
 
 /** 助手需要从 ShaderMind 拿到 / 交还的东西。 */
 export interface AssistantHost {
@@ -105,11 +94,6 @@ interface Attempt {
 /** 撤销和重新应用记成新的一轮，不改历史里的旧内容：对话只追加，前面的缓存才读得到 */
 const actionTurn = (action: string): Turn => ({ request: `（${action}）`, summary: "好的，以编辑器里现在的代码为准。" });
 const undoTurn = (request: string) => actionTurn(`我撤销了「${request}」这次修改，代码回到了改之前`);
-
-function errorText(err: unknown): string {
-  // Rust 侧的错误是字符串；其余是 Error
-  return err instanceof Error ? err.message : String(err);
-}
 
 const errorsOf = (diagnostics: ShaderDiagnostic[]) => diagnostics.filter((d) => d.severity === "error");
 
@@ -202,78 +186,34 @@ export class Assistant {
   }
 
   /**
-   * 一键翻译（第 6 级）：把编辑器里的代码翻译成 Unity URP 的 .shader 文件，可以复制或保存。
-   * 不改编辑器里的代码，也不记进对话历史。本地检查没过就回传原因重给，次数和调用上限沿用修改的设置；
-   * 用完了还没过，结果连同问题一起显示给用户（检查只看文本，可能误报）。
+   * 一键翻译（第 6 级）：把编辑器里的代码翻译成 Unity URP 的 .shader 文件，可以复制或保存；流程见 translate.ts。
    * upgrade：用户点了「用大模型再试」，这次用升级模型。
    */
   async translate(target: UnityTarget, upgrade = false): Promise<void> {
     if (this.busy || this.destroyed) return;
-    const settings = this.host.settings();
-    const model = upgrade ? settings.aiUpgradeModel : settings.aiModel;
     const source = this.host.getSource();
     const view = this.panel.begin(`翻译成 Unity 着色器（${UNITY_TARGET_LABELS[target]}）`);
-    if (upgrade) view.note(`用 ${model} 再试`);
-    const retry = () => void this.translate(target, true);
-    if (!source.trim()) return view.fail("编辑器是空的，没有可以翻译的代码");
-    // 编译不过的代码翻译出来也跑不了，先不花这次调用；显卡重置了编译不了，照常翻译
-    if (this.host.gpuLost()) {
-      view.note("显卡重置了，没法先确认代码能编译，照常翻译", "warn");
-    } else {
-      const errors = formatCompileErrors(this.host.compile(), source);
-      if (errors.length) return view.fail(`代码现在编译不过，先修好再翻译。第一个错误：${errors[0]}`);
-    }
-
-    const shaderPath = this.host.shaderPath();
-    const messages: MessageParam[] = [
-      buildTranslateMessage({ source, target, shaderPath, canvas: this.host.canvasSize() }),
-    ];
-    const usages: Usage[] = [];
-    this.busy = true;
-    this.panel.setBusy(true);
-    try {
-      let result: Translation | null = null;
-      for (let retry = 0; !result; retry++) {
-        if (this.destroyed) throw new Stop("AI 助手已关闭，后面的请求没有发");
-        view.status(`正在翻译成 Unity 着色器（第 ${usages.length + 1}/${settings.aiMaxCalls} 次调用）`);
-        const message = await createMessage({
-          model,
-          max_tokens: settings.aiMaxTokens,
-          system: translateSystemFor(settings.aiPromptCache),
-          tools: [WRITE_UNITY_SHADER_TOOL],
-          tool_choice: { type: "auto", disable_parallel_tool_use: true },
-          messages: settings.aiPromptCache ? withHistoryBreakpoint(messages) : messages,
-        });
-        usages.push(message.usage);
-        view.usage(usages, settings.aiMaxCalls);
-        const outcome = interpretTranslation(message, target);
-        if (outcome.kind === "fail") throw new Stop(outcome.reason);
-        if (outcome.kind === "done") {
-          result = outcome.translation;
-        } else if (retry >= settings.aiPatchRetries || usages.length >= settings.aiMaxCalls) {
-          if (!outcome.draft) throw new Stop(`${outcome.reason}，没有翻译结果`);
-          result = outcome.draft;
-        } else {
-          view.note(`${outcome.reason}，已把原因回传给模型重给（${retry + 1}/${settings.aiPatchRetries}）`, "warn");
-          messages.push({ role: "assistant", content: message.content as ContentBlockParam[] }, outcome.reply);
-        }
-      }
-      const code = withFileHeader(result.shader, shaderPath, target);
-      view.translated({
-        summary: result.summary,
-        problems: result.problems,
-        notes: [...unityChannelNotes(source, this.host.channels()), ...result.notes],
-        howTo: unityHowTo(target),
-        code,
-        save: () => this.host.saveUnityShader(unityFilePath(shaderPath, target), code),
-        retry,
-      });
-    } catch (err) {
-      view.fail(errorText(err), retry);
-    } finally {
-      this.busy = false;
-      this.panel.setBusy(false);
-    }
+    await translateToUnity(
+      {
+        source,
+        target,
+        shaderPath: this.host.shaderPath(),
+        canvas: this.host.canvasSize(),
+        channels: () => this.host.channels(),
+        settings: this.host.settings(),
+        upgrade,
+        gpuLost: () => this.host.gpuLost(),
+        compileErrors: () => formatCompileErrors(this.host.compile(), source),
+        stopped: () => (this.destroyed ? "AI 助手已关闭，后面的请求没有发" : null),
+        onBusy: (busy) => {
+          this.busy = busy;
+          this.panel.setBusy(busy);
+        },
+        save: (defaultPath, contents) => this.host.saveUnityShader(defaultPath, contents),
+        retry: () => void this.translate(target, true),
+      },
+      view,
+    );
   }
 
   /**

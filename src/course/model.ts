@@ -56,6 +56,11 @@ export interface LessonTexture {
    * 课页照样当普通的图用，翻译成 Unity 时换成 SpriteRenderer 或 cmd.Blit 给的 _MainTex（docs/course-plan.md「存进 shader 库和翻译成 Unity」）
    */
   role: TextureRole | null;
+  /**
+   * 这张图存的是数（比如法线），不是颜色：课页照样当普通的图用，翻译成 Unity 时读它的结果不换算色彩空间，
+   * 用法说明写明导入时把 sRGB 关掉（docs/course-plan.md「存进 shader 库和翻译成 Unity」）
+   */
+  data: boolean;
 }
 
 export type TextureRole = "sprite" | "screen";
@@ -178,9 +183,9 @@ function parseTextures(value: unknown, where: string, problems: string[]): Lesso
       continue;
     }
     for (const extra of Object.keys(entry)) {
-      if (!["file", "wrap", "filter", "source", "role"].includes(extra)) problems.push(`${at} 里没有 ${extra} 这一项`);
+      if (!["file", "wrap", "filter", "source", "role", "data"].includes(extra)) problems.push(`${at} 里没有 ${extra} 这一项`);
     }
-    const { file, wrap, filter, source, role } = entry;
+    const { file, wrap, filter, source, role, data } = entry;
     const before = problems.length;
     // 只认英文文件名：路径里不能有子文件夹，也省得在不同系统上碰到编码问题
     if (!isString(file) || !/^[\w.-]+\.(png|jpe?g|webp)$/i.test(file)) problems.push(`${at} 的 file 要是 assets/ 里的图片文件名（英文，png、jpg 或 webp）`);
@@ -189,9 +194,20 @@ function parseTextures(value: unknown, where: string, problems: string[]): Lesso
     if (!isString(source) || !source.trim()) problems.push(`${at} 没有 source（图从哪来、什么授权）`);
     if (role !== undefined && role !== "sprite" && role !== "screen") problems.push(`${at} 的 role 要是 "sprite" 或 "screen"`);
     else if (role !== undefined && channel !== 0) problems.push(`${at}：role 只能写在 iChannel0 上`);
+    if (data !== undefined && typeof data !== "boolean") problems.push(`${at} 的 data 要写 true 或 false`);
+    // 精灵和屏幕都是颜色图
+    else if (data === true && role !== undefined) problems.push(`${at}：写了 role 的图是颜色图，不写 data`);
     if (problems.length === before) {
       const parsedRole = (role as TextureRole | undefined) ?? null;
-      out.push({ channel, file: file as string, wrap: wrap as WrapMode, filter: filter as FilterMode, source: source as string, role: parsedRole });
+      out.push({
+        channel,
+        file: file as string,
+        wrap: wrap as WrapMode,
+        filter: filter as FilterMode,
+        source: source as string,
+        role: parsedRole,
+        data: data === true,
+      });
     }
   }
   return out.sort((a, b) => a.channel - b.channel);

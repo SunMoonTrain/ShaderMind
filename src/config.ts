@@ -162,6 +162,21 @@ export function writeTextFile(path: string, contents: string): Promise<void> {
   return invoke("write_text_file", { path, contents });
 }
 
+/** 文件或文件夹在不在（课程「存进 shader 库」挑不重名的名字用） */
+export function pathExists(path: string): Promise<boolean> {
+  return invoke<boolean>("path_exists", { path });
+}
+
+/** 建一个新文件夹；已经有了就失败 */
+export function createDir(path: string): Promise<void> {
+  return invoke("create_dir", { path });
+}
+
+/** 复制文件；目标已经在了就失败，不覆盖 */
+export function copyFile(from: string, to: string): Promise<void> {
+  return invoke("copy_file", { from, to });
+}
+
 /** 把路径压成用于标题栏 / 槽位说明的短名字。 */
 export function baseName(path: string): string {
   const parts = path.split(/[\\/]/);

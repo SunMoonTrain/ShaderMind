@@ -81,10 +81,20 @@ describe("meta.json", () => {
     });
     expect(problems).toEqual([]);
     expect(m!.textures).toEqual([
-      { channel: 0, file: "bricks.jpg", wrap: "clamp", filter: "linear", source: "Poly Haven（CC0）", role: null },
-      { channel: 1, file: "noise.png", wrap: "repeat", filter: "nearest", source: "自己画的", role: null },
+      { channel: 0, file: "bricks.jpg", wrap: "clamp", filter: "linear", source: "Poly Haven（CC0）", role: null, data: false },
+      { channel: 1, file: "noise.png", wrap: "repeat", filter: "nearest", source: "自己画的", role: null, data: false },
     ]);
     expect(meta({ id: "x", title: "t", summary: "s" }).meta!.textures).toEqual([]);
+  });
+
+  it("data：存数的图写 true；只能是布尔值，写了 role 的颜色图不写", () => {
+    const texture = (extra: object) => ({ file: "wall_normal.png", wrap: "repeat", filter: "linear", source: "s", ...extra });
+    expect(meta({ id: "x", title: "t", summary: "s", textures: { iChannel1: texture({ data: true }) } }).meta!.textures[0].data).toBe(true);
+    expect(meta({ id: "x", title: "t", summary: "s", textures: { iChannel1: texture({ data: false }) } }).meta!.textures[0].data).toBe(false);
+    expect(meta({ id: "x", title: "t", summary: "s", textures: { iChannel1: texture({ data: "yes" }) } }).problems.join("\n")).toMatch(/data 要写 true 或 false/);
+    const both = meta({ id: "x", title: "t", summary: "s", textures: { iChannel0: texture({ role: "sprite", data: true }) } });
+    expect(both.problems.join("\n")).toMatch(/写了 role 的图是颜色图，不写 data/);
+    expect(both.meta!.textures).toEqual([]);
   });
 
   it("role：iChannel0 可以写 sprite 或 screen，别的值、别的槽都不行", () => {

@@ -3,13 +3,19 @@ import "katex/dist/katex.min.css";
 import katex from "katex";
 import type { EditorView } from "@codemirror/view";
 
+import { errorText } from "../ai/api";
+import { formatCompileErrors } from "../ai/prompt";
+import { translateToUnity } from "../ai/translate";
+import type { UnityTarget } from "../ai/unity";
+import { copyFile, createDir, pathExists, writeTextFile } from "../config";
 import { createEditor, type CursorInfo, type EditorHandle } from "../editor";
 import { lockedEditing } from "../editor/locks";
 import type { AlphaMode, ShaderDiagnostic } from "../glsl";
-import { Clock, Renderer, type FrameStats } from "../renderer";
+import { CHANNEL_COUNT, Clock, Renderer, type FrameStats } from "../renderer";
 import type { EditorSettings } from "../settings";
 import { gpuLostHint } from "../ui/gpu-lost";
 import { icon } from "../ui/icons";
+import { courseTranslation, exportedCode, joinPath, libraryHeader, safeName, uniqueName, usedTextures } from "./export";
 import { devSource, inTauri, loadProgress, saveProgress, tauriSource, type CourseSource } from "./fs";
 import {
   CONTEXT_LOST,
@@ -23,7 +29,17 @@ import {
 } from "./judge";
 import { loadCourseMap, loadLesson, type CourseMap, type ExerciseFiles, type LessonContent, type LessonEntry } from "./loader";
 import { renderLessonMarkdown, type LessonFigure, type RenderedLesson } from "./markdown";
-import { EXERCISE_LABELS, TEXTURE_ROLE_LABELS, exerciseConfig, tagsLabel, toleranceFor, type ExerciseKey } from "./model";
+import {
+  EXERCISE_LABELS,
+  TARGET_LABELS,
+  TEXTURE_ROLE_LABELS,
+  USE_LABELS,
+  exerciseConfig,
+  tagsLabel,
+  toleranceFor,
+  type ExerciseKey,
+  type LessonTags,
+} from "./model";
 import {
   emptyProgress,
   exerciseProgress,
@@ -35,6 +51,7 @@ import {
   type CourseProgress,
 } from "./progress";
 import { editableSpans, fillRegions, regionContents } from "./regions";
+import { TranslateDialog } from "./translate-dialog";
 
 /** 课程模式需要从 ShaderMind 拿到 / 交还的东西 */
 export interface CourseHost {
@@ -43,6 +60,10 @@ export interface CourseHost {
   settings(): EditorSettings;
   /** 弹出选文件夹的对话框，选了就写进设置；返回选中的路径，取消时为 null */
   chooseDir(): Promise<string | null>;
+  /** 同上，选的是 shader 库文件夹（第一次「存进 shader 库」时） */
+  chooseLibraryDir(): Promise<string | null>;
+  /** 翻译成 Unity 的结果：弹出保存对话框写进去；返回保存到的路径，取消时为 null（和自由模式的助手共用） */
+  saveUnityShader(defaultPath: string, contents: string): Promise<string | null>;
   /** 回到自由模式 */
   exit(): void;
   /** 状态栏上的时间、分辨率、帧率和光标位置 */
@@ -141,6 +162,17 @@ export class CourseView {
   private toastTimer = 0;
   /** 正在加载课或题时不响应编辑器的改动（load 不触发 onChange，这里是保险） */
   private loading = false;
+  /** 课程地图上第 7、8 级的筛选，只在这次打开期间记着 */
+  private filterUse: "all" | LessonTags["use"][number] = "all";
+  private filterTarget: "all" | LessonTags["target"] = "all";
+  /** 「翻译成 Unity」的浮层：一节一个，换了节再打开时换新的 */
+  private translateDialog: TranslateDialog | null = null;
+  /** 有一次翻译正在进行（浮层关了、换了节也算）：同时只跑一次 */
+  private translateBusy = false;
+  /** 正在存进 shader 库：连点只存一份 */
+  private librarySaving = false;
+  /** 课程模式的开关关掉了：还在进行的翻译不再发后面的请求 */
+  private destroyed = false;
 
   constructor(private readonly host: CourseHost) {
     this.root = h("main", "course");
@@ -257,15 +289,19 @@ export class CourseView {
     this.visible = false;
     this.root.hidden = true;
     this.stopRenderers();
-    // 浮层挂在 body 上，离开课页时一起关掉；没选的「保留 / 重置」算没选，存档不动，下次打开再问
+    // 浮层挂在 body 上，离开课页时一起关掉；没选的「保留 / 重置」算没选，存档不动，下次打开再问。
+    // 翻译的浮层只是关上，进行中的翻译接着跑，回到同一节再打开时结果还在
     this.cancelDialog?.();
     this.resultOverlay?.remove();
     this.resultOverlay = null;
+    this.translateDialog?.close();
   }
 
   /** 课程模式的开关关掉：拆干净。编辑器挂在 window 上的监听不摘，整个课页连同三个 WebGL 上下文都回收不掉 */
   destroy(): void {
     this.hide();
+    this.destroyed = true;
+    this.translateDialog = null;
     this.observer.disconnect();
     clearTimeout(this.compileTimer);
     clearTimeout(this.toastTimer);
@@ -286,6 +322,12 @@ export class CourseView {
 
   applySettings(settings: EditorSettings): void {
     this.editor.applySettings(settings);
+    // AI 助手关掉了：翻译的浮层一起拆掉，进行中的翻译不再发后面的请求；「翻译成 Unity」按钮跟着开关显示
+    if (!settings.aiEnabled) {
+      this.translateDialog?.close();
+      this.translateDialog = null;
+    }
+    if (this.lesson && this.tab === "challenge") this.renderToolbar();
     if (this.visible && this.currentSourceKey() !== this.sourceKey) void this.reload();
   }
 
@@ -363,8 +405,10 @@ export class CourseView {
     this.renderMap();
   }
 
-  private renderMap(): void {
+  /** keepScroll：只是换了筛选，地图停在原来滚到的地方 */
+  private renderMap(keepScroll = false): void {
     const page = this.mapPage;
+    const scrollTop = keepScroll ? (page.querySelector(".course-map-scroll")?.scrollTop ?? 0) : 0;
     page.innerHTML = "";
 
     const head = h("div", "course-map-head");
@@ -413,15 +457,56 @@ export class CourseView {
       scroll.append(box);
     }
 
+    let filterShown = false;
     this.map.levels.forEach((level, li) => {
+      // 筛选只作用于有标签的节（第 7、8 级），放在第一个有标签的级前面
+      if (!filterShown && level.lessons.some((entry) => entry.meta.tags)) {
+        scroll.append(this.mapFilter());
+        filterShown = true;
+      }
+      const lessons = level.lessons.filter((entry) => this.matchesFilter(entry.meta.tags));
       const section = h("section", "course-level");
       section.append(h("h3", "course-level-title", `第 ${li + 1} 级 · ${level.title}`));
       const cards = h("div", "course-cards");
       if (!level.lessons.length) cards.append(h("div", "course-level-empty", "还没有内容"));
-      for (const entry of level.lessons) cards.append(this.lessonCard(entry));
+      else if (!lessons.length) cards.append(h("div", "course-level-empty", "这一级没有符合筛选的节"));
+      for (const entry of lessons) cards.append(this.lessonCard(entry));
       section.append(cards);
       scroll.append(section);
     });
+    scroll.scrollTop = scrollTop;
+  }
+
+  /** 没有标签的节（第 1 到 6 级）不受筛选影响 */
+  private matchesFilter(tags: LessonTags | null): boolean {
+    if (!tags) return true;
+    return (this.filterUse === "all" || tags.use.includes(this.filterUse)) && (this.filterTarget === "all" || tags.target === this.filterTarget);
+  }
+
+  /** 第 7、8 级的筛选：用途（游戏 / 界面）和类型（贴物体 / 全屏）各选一个，「全部」是不筛 */
+  private mapFilter(): HTMLElement {
+    const bar = h("div", "course-filter");
+    bar.append(h("span", "course-filter-label", "筛选第 7、8 级"));
+    const group = <T extends string>(name: string, options: [T, string][], current: T, choose: (value: T) => void) => {
+      const segmented = h("div", "segmented course-filter-options");
+      for (const [value, label] of options) {
+        const button = h("button", value === current ? "on" : "", label);
+        button.addEventListener("click", () => {
+          choose(value);
+          this.renderMap(true);
+        });
+        segmented.append(button);
+      }
+      bar.append(h("span", "course-filter-name", name), segmented);
+    };
+    group("用途", [["all", "全部"], ["game", USE_LABELS.game], ["ui", USE_LABELS.ui]], this.filterUse, (v) => (this.filterUse = v));
+    group(
+      "类型",
+      [["all", "全部"], ["object", TARGET_LABELS.object], ["fullscreen", TARGET_LABELS.fullscreen]],
+      this.filterTarget,
+      (v) => (this.filterTarget = v),
+    );
+    return bar;
   }
 
   private lessonCard(entry: LessonEntry): HTMLElement {
@@ -429,6 +514,8 @@ export class CourseView {
     const open = lessonUnlocked(this.progress, entry.meta);
     const card = h("button", `course-card ${done ? "done" : open ? "open" : "locked"}`);
     card.append(h("div", "course-card-index", `第 ${entry.index} 节`), h("div", "course-card-title", entry.meta.title));
+    const tags = tagsLabel(entry.meta.tags);
+    if (tags) card.append(h("div", "course-card-tags", tags));
     card.append(h("div", "course-card-summary", entry.meta.summary));
     let status = done ? "已完成" : "可学";
     if (!open) {
@@ -712,7 +799,9 @@ export class CourseView {
     // 课页不显示纹理槽，图是这一节定好的，在这里写明每个槽放了什么
     const { textures } = this.lesson.content;
     if (textures.length) {
-      const list = textures.map((t) => `iChannel${t.channel} 是 ${t.file}（${t.role ? `${TEXTURE_ROLE_LABELS[t.role]}，` : ""}${t.wrap}、${t.filter}）`).join("；");
+      const list = textures
+        .map((t) => `iChannel${t.channel} 是 ${t.file}（${t.role ? `${TEXTURE_ROLE_LABELS[t.role]}，` : ""}${t.data ? "存数据，" : ""}${t.wrap}、${t.filter}）`)
+        .join("；");
       this.task.append(h("p", "lesson-task-note", `纹理：${list}`));
     }
     if (this.lesson.entry.meta.alpha) {
@@ -760,6 +849,19 @@ export class CourseView {
       manual.title = "自动判定过不了、但你觉得和目标一样时点这里，进度里记成手动通过";
       manual.addEventListener("click", () => this.manualPass());
       this.toolbar.append(manual);
+      // 挑战过了（自动或手动）才有：浏览器预览里没有文件读写和密钥，不显示；翻译是 AI 功能，跟着 AI 助手的开关
+      if (inTauri() && exerciseProgress(this.progress, this.lesson.entry.id, "challenge").status === "passed") {
+        const save = h("button", "btn", "存进 shader 库");
+        save.title = "把编辑器里现在的代码存进设置里的 shader 库文件夹（第一次会让你选），用到的图复制到旁边；重名时加序号，不覆盖";
+        save.addEventListener("click", () => void this.saveToLibrary());
+        this.toolbar.append(save);
+        if (this.host.settings().aiEnabled) {
+          const translate = h("button", "btn", "翻译成 Unity");
+          translate.title = "用 AI 助手把编辑器里现在的代码翻译成 Unity URP 的 .shader，可以复制或保存";
+          translate.addEventListener("click", () => this.openTranslate());
+          this.toolbar.append(translate);
+        }
+      }
     }
     this.toolbar.append(this.result);
   }
@@ -796,9 +898,10 @@ export class CourseView {
     if (errors.length) this.flash(`参考答案编译不过（课程文件的问题）：${firstError(errors)}`, 6000);
   }
 
-  private compilePreview(): void {
+  /** 编译编辑器里的代码，更新预览和报错，返回诊断（翻译前的编译预检用） */
+  private compilePreview(): ShaderDiagnostic[] {
     // 显卡上下文丢了编译不了：报错先不动，恢复后再编
-    if (this.preview.isContextLost()) return;
+    if (this.preview.isContextLost()) return [];
     const diagnostics = this.preview.compile(this.editor.getSource());
     this.editor.setProblems(diagnostics);
     const errors = diagnostics.filter((d) => d.severity === "error");
@@ -806,6 +909,7 @@ export class CourseView {
     this.errors.textContent = errors.length
       ? `编译不过${errors.length > 1 ? `（${errors.length} 个错误）` : ""}：${firstError(errors)}；预览停在上一次能编译的画面`
       : "";
+    return diagnostics;
   }
 
   private scheduleSave(): void {
@@ -896,6 +1000,8 @@ export class CourseView {
       updateExercise(this.progress, entry.id, key, { status: "passed", passMode: "auto", passedAt: before.passedAt ?? now });
       this.flushSave();
       this.setResult(key === "challenge" ? "通过了！本节完成 ✓" : "通过了 ✓", "pass");
+      // 挑战过了：工具栏多出「存进 shader 库」和「翻译成 Unity」
+      if (key === "challenge") this.renderToolbar();
     } else {
       const failed = verdict.frames.filter((f) => !f.comparison.pass);
       const blocks = failed[0].comparison.blocks.filter((b) => !b.pass).length;
@@ -931,6 +1037,120 @@ export class CourseView {
     this.flushSave();
     this.setResult("已标记为手动通过，本节完成 ✓", "pass");
     this.renderTabs();
+    this.renderToolbar();
+  }
+
+  // ------------------------------------------------------------ 存进 shader 库、翻译成 Unity
+
+  private levelTitle(entry: LessonEntry): string {
+    return this.map?.levels[entry.level - 1]?.title ?? "";
+  }
+
+  /**
+   * 存进 shader 库：一键存到设置里的文件夹（第一次用时让你选），不弹保存对话框。存的是编辑器里现在的挑战代码，
+   * 去掉写给课页的说明、开头加出处注释；用到的图复制进旁边同名的文件夹。重名时加序号，不覆盖已有的文件
+   */
+  private async saveToLibrary(): Promise<void> {
+    const lesson = this.lesson;
+    const source = this.source;
+    if (!lesson || !source || this.tab !== "challenge" || this.librarySaving) return;
+    const { entry } = lesson;
+    const code = exportedCode(this.editor.getSource(), this.exercise("challenge")!.template);
+    const seq = this.navSeq;
+    // 存的时候换了题、回了地图：结果不写到别的页上
+    const report = (text: string, kind: "pass" | "fail") => {
+      if (seq === this.navSeq) this.setResult(text, kind);
+    };
+    this.librarySaving = true;
+    try {
+      const dir = this.host.settings().shaderLibraryDir || (await this.host.chooseLibraryDir());
+      if (!dir) return;
+      if (!(await pathExists(dir))) return report(`shader 库文件夹不在了：${dir}。到设置里重新选一个`, "fail");
+      const name = await uniqueName(
+        safeName(entry.meta.title),
+        async (n) => (await pathExists(joinPath(dir, `${n}.glsl`))) || (await pathExists(joinPath(dir, n))),
+      );
+      const textures = usedTextures(entry.meta.textures, code);
+      if (textures.length) {
+        const folder = joinPath(dir, name);
+        await createDir(folder);
+        for (const texture of textures) {
+          const from = source.filePath(`${entry.folder}/assets/${texture.file}`);
+          if (!from) throw new Error("开发服务器上的课程拿不到图片的路径");
+          await copyFile(from, joinPath(folder, texture.file));
+        }
+      }
+      const path = joinPath(dir, `${name}.glsl`);
+      await writeTextFile(path, `${[...libraryHeader(entry, this.levelTitle(entry), name, code), "", code].join("\n")}\n`);
+      report(`已存进 shader 库：${path}${textures.length ? `，图在旁边的「${name}」文件夹里` : ""}`, "pass");
+    } catch (err) {
+      report(`存进 shader 库失败：${errorText(err)}`, "fail");
+    } finally {
+      this.librarySaving = false;
+    }
+  }
+
+  /** 「翻译成 Unity」：打开这一节的翻译浮层；换了节就换一个新的（上一节的结果不留） */
+  private openTranslate(): void {
+    const lesson = this.lesson;
+    if (!lesson || this.tab !== "challenge") return;
+    if (this.translateDialog?.lessonId !== lesson.entry.id) {
+      this.translateDialog?.close();
+      this.translateDialog = new TranslateDialog({
+        lessonId: lesson.entry.id,
+        fixedTarget: lesson.entry.meta.tags?.target ?? null,
+        alpha: lesson.entry.meta.alpha,
+        onStart: (target) => this.translate(target),
+      });
+      this.translateDialog.setBusy(this.translateBusy);
+    }
+    this.translateDialog.open();
+  }
+
+  /**
+   * 把编辑器里现在的挑战代码翻译成 Unity：和自由模式同一套流程（ai/translate.ts），多给课程的约定。
+   * 贴物体的 _Resolution 默认值是这道挑战的判定尺寸。upgrade：点了「用大模型再试」
+   */
+  private translate(target: UnityTarget, upgrade = false): void {
+    const lesson = this.lesson;
+    const dialog = this.translateDialog;
+    if (!lesson || !dialog || dialog.lessonId !== lesson.entry.id || this.translateBusy) return;
+    const { entry, content } = lesson;
+    const editorCode = this.editor.getSource();
+    const source = exportedCode(editorCode, this.exercise("challenge")!.template);
+    const [width, height] = exerciseConfig(entry.meta, "challenge").size;
+    void translateToUnity(
+      {
+        source,
+        target,
+        shaderPath: null,
+        canvas: { width, height },
+        channels: () =>
+          Array.from({ length: CHANNEL_COUNT }, (_, i) => {
+            const texture = content.textures.find((t) => t.channel === i);
+            return texture ? { wrap: texture.wrap, filter: texture.filter } : null;
+          }),
+        course: courseTranslation(entry, this.levelTitle(entry), source),
+        settings: this.host.settings(),
+        upgrade,
+        gpuLost: () => this.preview.isContextLost(),
+        // 按编辑器里的代码编译，报错的行号和编辑器一致（去掉的只是整行的注释，能不能编译不受影响）
+        compileErrors: () => formatCompileErrors(this.compilePreview(), editorCode),
+        stopped: () =>
+          this.destroyed ? "课程模式已关闭，后面的请求没有发" : this.host.settings().aiEnabled ? null : "AI 助手已关闭，后面的请求没有发",
+        onBusy: (busy) => {
+          this.translateBusy = busy;
+          this.translateDialog?.setBusy(busy);
+        },
+        // 保存对话框默认打开 shader 库文件夹（设过的话）
+        save: (defaultPath, contents) => {
+          const dir = this.host.settings().shaderLibraryDir;
+          return this.host.saveUnityShader(dir ? joinPath(dir, defaultPath) : defaultPath, contents);
+        },
+        retry: () => this.translate(target, true),
+      },
+      dialog.begin(target),
+    );
   }
 
   /** 三联图：学员结果 · 目标 · 差异热力图；默认显示第一个没过的时间点，可以切 */

@@ -298,6 +298,14 @@ async function main(): Promise<void> {
 
   let assistant: Assistant | null = null;
 
+  /** 翻译成 Unity 的结果：弹出保存对话框写进去，返回保存到的路径，取消时为 null（自由模式的助手和课页共用） */
+  async function saveUnityShader(defaultPath: string, contents: string): Promise<string | null> {
+    const chosen = await save({ defaultPath, filters: [{ name: "Unity 着色器", extensions: ["shader"] }] });
+    if (typeof chosen !== "string") return null;
+    await writeTextFile(chosen, contents);
+    return chosen;
+  }
+
   /** 按开关挂上 / 拆掉助手。关闭时不留面板、不发请求，其余行为和没有这个功能时完全一样。 */
   function syncAssistant(): void {
     if (settings.aiEnabled && !assistant) {
@@ -328,12 +336,7 @@ async function main(): Promise<void> {
           },
           shaderPath: () => shaderPath,
           channels: () => channels.toConfig(),
-          saveUnityShader: async (defaultPath, contents) => {
-            const chosen = await save({ defaultPath, filters: [{ name: "Unity 着色器", extensions: ["shader"] }] });
-            if (typeof chosen !== "string") return null;
-            await writeTextFile(chosen, contents);
-            return chosen;
-          },
+          saveUnityShader,
         },
         el.paneEditor,
       );
@@ -467,17 +470,20 @@ async function main(): Promise<void> {
     syncCourseButton();
   }
 
-  async function chooseCourseDir(): Promise<string | null> {
+  /** 弹出选文件夹的对话框，选了就写进设置的这一项；返回选中的路径，取消时为 null */
+  async function chooseDirInto(key: "courseDir" | "shaderLibraryDir", what: string): Promise<string | null> {
     try {
-      const chosen = await open({ directory: true, multiple: false, defaultPath: settings.courseDir || undefined });
+      const chosen = await open({ directory: true, multiple: false, defaultPath: settings[key] || undefined });
       if (typeof chosen !== "string") return null;
-      updateSettings({ courseDir: chosen });
+      updateSettings({ [key]: chosen });
       return chosen;
     } catch (err) {
-      console.warn("选择课程文件夹失败", err);
+      console.warn(`选择${what}失败`, err);
       return null;
     }
   }
+
+  const chooseCourseDir = () => chooseDirInto("courseDir", "课程文件夹");
 
   /** 进入课程模式：藏起自由模式的界面、停掉它的渲染循环；自由模式的代码、纹理槽、画布比例和配置都不动 */
   async function enterCourse(): Promise<void> {
@@ -491,6 +497,8 @@ async function main(): Promise<void> {
           parent: el.app,
           settings: () => settings,
           chooseDir: chooseCourseDir,
+          chooseLibraryDir: () => chooseDirInto("shaderLibraryDir", "shader 库文件夹"),
+          saveUnityShader,
           exit: () => exitCourse(),
           onStats: showStats,
           onCursor: showCursor,

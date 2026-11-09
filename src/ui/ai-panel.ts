@@ -465,20 +465,6 @@ export class AiPanel {
     this.options.onSend(text, this.attach.checked);
   }
 
-  /**
-   * 进行中（result 为空）：滚到底，看得到最新的状态和用量。
-   * 结束后：整条放得下就让它对齐日志顶部（最后一条会停在底部，点旧条目上的按钮也不会跳走）；
-   * 放不下（带着截图和差异）就让结果对齐顶部，先看到说明和差异，上面的过程往回滚能看到。
-   */
-  private reveal(entry: HTMLElement, result: HTMLElement | null): void {
-    if (!result) {
-      this.log.scrollTop = this.log.scrollHeight;
-      return;
-    }
-    const target = entry.offsetHeight <= this.log.clientHeight ? entry : result;
-    this.log.scrollTop += target.getBoundingClientRect().top - this.log.getBoundingClientRect().top;
-  }
-
   setModel(model: string): void {
     this.modelEl.textContent = model;
   }
@@ -496,20 +482,42 @@ export class AiPanel {
 
   /** 日志里开一条新请求；之前各条的差异收起来，只展开最新的 */
   begin(request: string): RequestView {
-    this.log.querySelector(".ai-empty")?.remove();
-    this.log.querySelectorAll(".ai-entry:not(.diff-collapsed)").forEach((entry) => {
-      entry.classList.add("diff-collapsed");
-      entry.querySelectorAll<HTMLButtonElement>(".ai-diff-bar .ai-link").forEach((b) => {
-        if (b.textContent?.startsWith("收起")) b.textContent = b.textContent.replace("收起", "显示");
-      });
-    });
-    const entry = el("div", "ai-entry");
-    entry.append(el("div", "ai-line ai-request", request));
-    this.log.append(entry);
-    return new RequestView(entry, (result) => this.reveal(entry, result));
+    return beginRequest(this.log, request);
   }
 
   destroy(): void {
     this.root.remove();
   }
+}
+
+/**
+ * 进行中（result 为空）：滚到底，看得到最新的状态和用量。
+ * 结束后：整条放得下就让它对齐日志顶部（最后一条会停在底部，点旧条目上的按钮也不会跳走）；
+ * 放不下（带着截图和差异）就让结果对齐顶部，先看到说明和差异，上面的过程往回滚能看到。
+ */
+function reveal(log: HTMLElement, entry: HTMLElement, result: HTMLElement | null): void {
+  if (!result) {
+    log.scrollTop = log.scrollHeight;
+    return;
+  }
+  const target = entry.offsetHeight <= log.clientHeight ? entry : result;
+  log.scrollTop += target.getBoundingClientRect().top - log.getBoundingClientRect().top;
+}
+
+/**
+ * 在一个日志（.ai-log）里开一条新请求；之前各条的差异收起来，只展开最新的。
+ * AI 面板和课页的「翻译成 Unity」浮层都用它
+ */
+export function beginRequest(log: HTMLElement, request: string): RequestView {
+  log.querySelector(".ai-empty")?.remove();
+  log.querySelectorAll(".ai-entry:not(.diff-collapsed)").forEach((entry) => {
+    entry.classList.add("diff-collapsed");
+    entry.querySelectorAll<HTMLButtonElement>(".ai-diff-bar .ai-link").forEach((b) => {
+      if (b.textContent?.startsWith("收起")) b.textContent = b.textContent.replace("收起", "显示");
+    });
+  });
+  const entry = el("div", "ai-entry");
+  entry.append(el("div", "ai-line ai-request", request));
+  log.append(entry);
+  return new RequestView(entry, (result) => reveal(log, entry, result));
 }

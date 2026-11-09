@@ -62,6 +62,8 @@ export interface EditorSettings {
   courseMode: boolean;
   /** 课程文件夹（里面有 course.json）；空的时候进课程模式先让你选 */
   courseDir: string;
+  /** shader 库文件夹：课页的「存进 shader 库」存到这里；空的时候第一次存时让你选 */
+  shaderLibraryDir: string;
 }
 
 export interface FontPreset {
@@ -121,6 +123,7 @@ export const DEFAULT_SETTINGS: EditorSettings = {
   formulaView: false,
   courseMode: false,
   courseDir: "",
+  shaderLibraryDir: "",
 };
 
 export const FONT_SIZE_RANGE = { min: 9, max: 32 };
@@ -242,5 +245,6 @@ export function sanitizeSettings(value: unknown): EditorSettings {
     formulaView: bool(r.formulaView, d.formulaView),
     courseMode: bool(r.courseMode, d.courseMode),
     courseDir: typeof r.courseDir === "string" ? r.courseDir.trim() : d.courseDir,
+    shaderLibraryDir: typeof r.shaderLibraryDir === "string" ? r.shaderLibraryDir.trim() : d.shaderLibraryDir,
   };
 }

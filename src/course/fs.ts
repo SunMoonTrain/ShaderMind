@@ -18,6 +18,8 @@ export interface CourseSource {
   image(path: string): Promise<HTMLImageElement>;
   /** 课程文件夹里的子文件夹名 */
   folders(): Promise<string[]>;
+  /** 课程文件夹里文件的完整路径（存进 shader 库时复制图片用）；开发服务器上没有路径，为 null */
+  filePath(path: string): string | null;
 }
 
 const normalize = (text: string) => text.replace(/\r\n?/g, "\n");
@@ -38,6 +40,7 @@ export function tauriSource(dir: string): CourseSource {
     image: async (path) => decodeImage(await loadImageDataUrl(`${root}/${path}`)),
     folders: async () =>
       (await invoke<{ name: string; dir: boolean }[]>("list_dir", { path: root })).filter((e) => e.dir).map((e) => e.name),
+    filePath: (path) => `${root}/${path}`,
   };
 }
 
@@ -66,6 +69,7 @@ export function devSource(): CourseSource {
       const { index } = parseCourseIndex(await read("course.json"));
       return index ? index.levels.flatMap((level, li) => level.lessons.map((id, i) => folderName(li + 1, i + 1, id))) : [];
     },
+    filePath: () => null,
   };
 }
 
