@@ -1,0 +1,33 @@
+{
+  "id": "swirl-portal",
+  "title": "漩涡与传送门",
+  "prerequisites": ["polar-radar"],
+  "summary": "把点绕原点转 a 弧度：x' = cos·x − sin·y，y' = sin·x + cos·y；拿转过的坐标去读图，图就往反方向转。转的角度跟着到中心的距离变，越靠中心转得越多，就拧成漩涡；漩涡套在一个圆里，门边加一圈光，就是传送门。",
+  "tags": { "target": "object", "use": ["game"] },
+  "alpha": true,
+  "textures": {
+    "iChannel0": {
+      "file": "scene.png",
+      "wrap": "clamp",
+      "filter": "linear",
+      "source": "Bevouliin《Free Game Background》里的 full-background.png，取正中 1536×1536 缩到 512×512，OpenGameArt：https://opengameart.org/content/bevouliin-free-game-background-for-game-developers（CC0）"
+    }
+  },
+  "exercises": {
+    "fill-1": {
+      "hints": ["先算 cos(a) 和 sin(a)，再按题目里的两行拼出新的 x、y。", "`float c = cos(a); float s = sin(a); return vec2(c * p.x - s * p.y, s * p.x + c * p.y);`"]
+    },
+    "fill-2": {
+      "hints": ["rotate 的第二个数就是转多少：中心 r 是 0，转 2.5；r 到 1 就不转了。", "`vec2 q = rotate(p, 2.5 * (1.0 - r));`"]
+    },
+    "fill-3": {
+      "hints": ["门里门外和第 2 级的圆一样，距离是 r − 0.7；光是离门边越近越亮，用 exp。", "`float inside = smoothstep(px, -px, r - 0.7);` 和 `float glow = exp(-20.0 * abs(r - 0.7));`"]
+    },
+    "challenge": {
+      "hints": [
+        "门的半径先算出来，后面转的角度、inside、glow 都用它；越往中心越暗是颜色乘 `smoothstep(0.0, 0.7, r)`。",
+        "`float radius = 0.7 * smoothstep(0.0, 0.5, fract(iTime / 2.0));`，`vec2 q = rotate(p, 4.0 * (radius - r) + iTime * 1.5);`，inside、glow 和填空 3 一样，只是把 0.7 换成 radius。"
+      ]
+    }
+  }
+}

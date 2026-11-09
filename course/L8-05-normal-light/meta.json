@@ -1,0 +1,38 @@
+{
+  "id": "normal-light",
+  "title": "法线贴图打光",
+  "prerequisites": ["kaleidoscope"],
+  "summary": "法线是表面朝哪个方向；法线贴图把每个像素的法线存成颜色，读出来乘 2 减 1、normalize 就还原了。亮度是法线和指向灯的方向的点积（背对就是 0），灯会动、离得远就暗，平平的一张图就有了凹凸。",
+  "tags": { "target": "object", "use": ["game"] },
+  "textures": {
+    "iChannel0": {
+      "file": "wall.png",
+      "wrap": "repeat",
+      "filter": "linear",
+      "source": "GoldenThumbs《PBR Bricks (512x512)》里的 brick_pbr_albedo.png（原样），OpenGameArt：https://opengameart.org/content/pbr-bricks-512x512（CC0）"
+    },
+    "iChannel1": {
+      "file": "wall_normal.png",
+      "wrap": "repeat",
+      "filter": "linear",
+      "source": "GoldenThumbs《PBR Bricks (512x512)》里的 brick_pbr_norm.png，去掉了 alpha 里的高度、存成 RGB，OpenGameArt：https://opengameart.org/content/pbr-bricks-512x512（CC0）"
+    }
+  },
+  "exercises": {
+    "fill-1": {
+      "hints": ["iChannel1 读出来是 0 到 1，乘 2 减 1 变回 −1 到 1，再 normalize 成长度 1。", "`vec3 n = normalize(texture(iChannel1, uv).rgb * 2.0 - 1.0);`"]
+    },
+    "fill-2": {
+      "hints": ["从这一点指向灯：x、y 是灯减这一点，z 是灯比墙高多少。", "`vec3 l = normalize(vec3(light - uv, 0.3));`"]
+    },
+    "fill-3": {
+      "hints": ["到灯的距离平方用 dot(差, 差)：差是 light − uv。", "`vec2 toLight = light - uv;` 然后 `float fall = 1.0 / (1.0 + 10.0 * dot(toLight, toLight));`"]
+    },
+    "challenge": {
+      "hints": [
+        "和填空 3 一样的打光，只是灯的路线、高度、衰减、颜色换了，再乘一个闪烁；环境光是一个暗蓝的颜色，直接加。",
+        "`vec2 light = vec2(0.5 + 0.3 * cos(iTime * 0.8), 0.5 + 0.25 * sin(iTime * 1.6));`，颜色 `albedo * (vec3(0.06, 0.07, 0.12) + vec3(1.0, 0.75, 0.45) * diff * fall * flicker)`。"
+      ]
+    }
+  }
+}

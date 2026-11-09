@@ -70,3 +70,12 @@ float fbm(vec2 p) {
     }
     return value;
 }
+
+// ---------------------------------------------------------------- 第 8 级：换坐标系
+
+// 旋转：把 p 绕原点逆时针转 a 弧度（第 8 级第 2 节）
+vec2 rotate(vec2 p, float a) {
+    float c = cos(a);
+    float s = sin(a);
+    return vec2(c * p.x - s * p.y, s * p.x + c * p.y);
+}

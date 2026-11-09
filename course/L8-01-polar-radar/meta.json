@@ -1,0 +1,25 @@
+{
+  "id": "polar-radar",
+  "title": "极坐标与雷达",
+  "prerequisites": ["aberration-blur"],
+  "summary": "同一个点也可以说成「离中心多远、在哪个方向」：r = length(p)，角度 atan(p.y, p.x) 除以 2π 再取 fract 换成 0 到 1；按角度算出被扫过去多久，exp 衰减就是雷达的尾巴；按 r 每隔一段画一圈就是距离环。",
+  "tags": { "target": "object", "use": ["ui", "game"] },
+  "alpha": true,
+  "exercises": {
+    "fill-1": {
+      "hints": ["atan 两个参数的写法先 y 后 x，得到 −π 到 π；除以 6.28318 是 −0.5 到 0.5，fract 一下变成 0 到 1。", "`float a = fract(atan(p.y, p.x) / 6.28318);`"]
+    },
+    "fill-2": {
+      "hints": ["被扫过去多久是 `fract(beam - a)`：刚扫过是 0，越往后越大；再用 exp 衰减。", "`float trail = exp(-6.0 * fract(beam - a));`"]
+    },
+    "fill-3": {
+      "hints": ["`r / 0.3` 每过一圈加 1；`fract(… + 0.5) − 0.5` 是离最近的整数多远，乘回 0.3 就是离最近一圈多远。", "`float rings = smoothstep(px, 0.0, abs(fract(r / 0.3 + 0.5) - 0.5) * 0.3);`"]
+    },
+    "challenge": {
+      "hints": [
+        "把「求角度」写成小函数，扫描尾巴和两个光点都用它；光点亮不亮看扫描线扫过它多久，和尾巴同一个道理。",
+        "第一个光点：`smoothstep(0.05, 0.03, length(p - vec2(-0.15, 0.48))) * exp(-3.0 * fract(beam - angle01(vec2(-0.15, 0.48))))`，第二个同理；颜色是底色 + 绿 × (0.7 × 尾巴 + 0.3 × 环) + 亮绿 × 光点。"
+      ]
+    }
+  }
+}

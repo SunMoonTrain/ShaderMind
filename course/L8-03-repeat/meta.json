@@ -1,0 +1,24 @@
+{
+  "id": "repeat",
+  "title": "重复",
+  "prerequisites": ["swirl-portal"],
+  "summary": "坐标乘上 n 再取 fract，每一格都有一套自己的小坐标，画一个就铺满一屏；floor 出来的格子编号是整数，拿去 hash12 就是这一格自己的随机数，大小、颜色、节奏都能按它变，整屏就不呆板。",
+  "tags": { "target": "object", "use": ["ui"] },
+  "exercises": {
+    "fill-1": {
+      "hints": ["fract 把每一格都变成 0 到 1，减 0.5 就让格子中心变成 0。", "`vec2 q = fract(g) - 0.5;`"]
+    },
+    "fill-2": {
+      "hints": ["格子编号用 floor，随机数用文件开头的 hash12，种子是整数格点。", "`float h = hash12(floor(g));` 然后 `float radius = 0.1 + 0.3 * h;`"]
+    },
+    "fill-3": {
+      "hints": ["sin 里加上一个每格不同的数，节奏就错开了；h 在 0 到 1，乘 6.28318 正好错开一整圈以内。", "`float pulse = 0.5 + 0.5 * sin(iTime * 3.0 + h * 6.28318);`"]
+    },
+    "challenge": {
+      "hints": [
+        "先分格、算格子编号和随机数，再把每格的小坐标用 rotate 转一下，最后画圆角方块（第 2 级的 sdBox，圆角是先缩再扩）。",
+        "`vec2 turned = rotate(q, iTime * (1.0 + 2.0 * h));`，`float d = sdBox(turned, vec2(0.22) - 0.1) - 0.1;`，颜色 `mix(vec3(0.95, 0.45, 0.35), vec3(0.35, 0.75, 0.95), h)`。"
+      ]
+    }
+  }
+}

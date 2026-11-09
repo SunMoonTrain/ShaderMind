@@ -1,0 +1,33 @@
+{
+  "id": "kaleidoscope",
+  "title": "万花筒",
+  "prerequisites": ["repeat"],
+  "summary": "对称就是把坐标「折」回去：abs(p.x) 让左边照着右边；按角度折，先用 mod 把角度折进第一份，每一份都照着它，再在一份里对折去掉接缝，就是几面镜子围成一圈的万花筒；角度加上 iTime，整个就转起来。",
+  "tags": { "target": "fullscreen", "use": ["game"] },
+  "textures": {
+    "iChannel0": {
+      "file": "scene.png",
+      "wrap": "clamp",
+      "filter": "linear",
+      "role": "screen",
+      "source": "Bevouliin《Free Game Background》里的 full-background.png，取正中 1536×1536 缩到 512×512，OpenGameArt：https://opengameart.org/content/bevouliin-free-game-background-for-game-developers（CC0）"
+    }
+  },
+  "exercises": {
+    "fill-1": {
+      "hints": ["左半边 p.x 是负的，取绝对值以后和右半边一样，读到的就是右半边的颜色。", "`p.x = abs(p.x);`"]
+    },
+    "fill-2": {
+      "hints": ["一份是 6.28318 / 6.0 弧度；mod 把任何角度都变成 0 到一份之间。", "`a = mod(a, 6.28318 / 6.0);`"]
+    },
+    "fill-3": {
+      "hints": ["一份的正中是 3.14159 / 6.0；减掉它再取绝对值，两半就对称了。", "`a = abs(a - 3.14159 / 6.0);`"]
+    },
+    "challenge": {
+      "hints": [
+        "顺序是：极坐标、角度加上转动、折进一份、在一份里对折、换回 x 和 y、缩小一点再读屏幕、按 r 变暗。",
+        "`float seg = 6.28318 / 8.0;` `a = mod(a, seg);` `a = abs(a - seg / 2.0);` `vec2 q = r * vec2(cos(a), sin(a)) * 0.8;`，颜色乘 `1.0 - 0.3 * r`。"
+      ]
+    }
+  }
+}
