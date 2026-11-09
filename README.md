@@ -250,10 +250,12 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
 在 设置 → 课程模式 里打开开关（默认关闭；关闭时没有入口，也不加载课程的代码、不扫描课程文件夹，其余行为和没有这个功能时完全一样），
 工具栏多一个「课程」按钮。第一次进入时选课程文件夹，也就是仓库里的 `course/`（里面有 `course.json`）。方案见 [docs/course-plan.md](docs/course-plan.md)。
 
-- **课程地图**：8 级台阶，每级的节是一张卡片，标着已完成、可学、未解锁（前置节没完成）。现在只有第 1 级（坐标与颜色）的三节
+- **课程地图**：8 级台阶，每级的节是一张卡片，标着已完成、可学、未解锁（前置节没完成）。现在写到第 4 级：坐标与颜色、形状、时间、扭曲
 - **课页**：左边讲解（可以收起），右边是题目、编辑器、预览和「目标」窗口。课页有自己的一套编辑器和渲染器，进出课程模式不动自由模式的代码、
   文件路径、纹理槽、画布比例和配置；暂停、归零作用于课页（预览和目标窗口共用一个时钟）。课程模式里不能打开、保存文件，也不接收拖进来的文件，
   第一阶段不接 AI 助手和公式视图
+- **纹理**：用到图的节，图放在自己的 `assets/` 里，meta.json 的 `textures` 写清进哪个 iChannel、repeat 还是 clamp、linear 还是 nearest；
+  示例、填空、挑战、讲解的示意图和判定都用这一套。课页不显示纹理槽、不能换图，题目说明下面写着每个槽放的是哪张图。现在的图都是 OpenGameArt 上的 CC0 素材，来源写在 `textures` 的 `source` 里
 - **每节**：示例（随便改、不保存）、2 到 3 道填空、1 道从零挑战。填空过了解锁下一道，挑战随时可做，挑战过了（自动或手动）本节完成
 - **只能改 TODO 区**：填空和挑战里，能改的行用整行的 `// TODO 开始`、`// TODO 结束` 圈出，其余锁定；一次编辑只要碰到锁定区就整笔拒绝并提示，
   锁定区里的数字不弹滑条、取色板，Alt 拖动也改不了。挑战从 `challenge.start.glsl` 开始，只有库函数是锁定的。每道题有「重置本题」
@@ -262,7 +264,8 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
   挑战先缩小到 1/4 再做一次 3×3 模糊后比，另有「我觉得一样了」手动通过。不过关时弹出「学员结果 · 目标 · 差异热力图」三联图，没过的块框出来
 - **进度**：存在配置文件旁边的 `progress.json`，每次修改自动保存；题目文件改过时让你选「保留」（把 TODO 区里写的搬进新题目）或「重置」
 - **写课程内容**：格式见方案；改完运行 `npm run check-course` 校验（库函数抄本和 `course/common.glsl` 逐字一致、填空的答案和题目在 TODO 区外
-  逐字一致、文件结构对得上、每个 shader 和示意图都能解析）。直接用浏览器打开开发服务器（`npm run dev`）也能预览课程，进度存在浏览器里
+  逐字一致、文件结构对得上、`textures` 写的图都在 `assets/` 里且不超过 600 KB、用到的 iChannel 都写了、每个 shader 和示意图都能解析）。
+  直接用浏览器打开开发服务器（`npm run dev`）也能预览课程，进度存在浏览器里
 
 ### 快捷键
 
@@ -306,7 +309,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
 ShaderMind/
 ├─ index.html              页面骨架：工具栏 / 编辑区 / 预览区 / 纹理槽
 ├─ docs/course-plan.md     课程模式的方案（以它为准）
-├─ course/                 课程内容：course.json、公共函数库 common.glsl、每节一个文件夹（L级-序号-id）
+├─ course/                 课程内容：course.json、公共函数库 common.glsl、每节一个文件夹（L级-序号-id，用到的图在里面的 assets/）
 ├─ package.json
 ├─ vite.config.ts          Vite 配置（固定 1420 端口供 Tauri 连接）
 ├─ tsconfig.json
@@ -351,7 +354,7 @@ ShaderMind/
 │  │  ├─ check.ts          课程内容的校验（content.test.ts 用它检查 course/，npm run check-course）
 │  │  ├─ markdown.ts       lesson.md 的写法：标题、列表、公式、代码块、示意图
 │  │  ├─ progress.ts       进度的数据结构：状态、尝试次数、学员代码、题目哈希
-│  │  ├─ fs.ts             课程文件和 progress.json 的读写（浏览器预览时从开发服务器读）
+│  │  ├─ fs.ts             课程文件、图片和 progress.json 的读写（浏览器预览时从开发服务器读）
 │  │  ├─ loader.ts         扫描课程文件夹、读一节课
 │  │  ├─ view.ts           课程地图和课页
 │  │  └─ *.test.ts         TODO 区、判定指标、格式、校验、讲解写法、进度的单元测试

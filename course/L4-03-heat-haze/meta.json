@@ -1,0 +1,28 @@
+{
+  "id": "heat-haze",
+  "title": "热浪",
+  "prerequisites": ["ripple"],
+  "summary": "热浪是取色点左右摆：偏移 x = 幅度 × sin(y·k − 时间·s)，同一行挪得一样、相位往上走所以一层层往上飘；乘一个随高度变小的数，越靠近地面越强。",
+  "textures": {
+    "iChannel0": {
+      "file": "scene.png",
+      "wrap": "clamp",
+      "filter": "linear",
+      "source": "Bevouliin《Free Game Background》里的 full-background.png，取正中 1536×1536 缩到 512×512，OpenGameArt：https://opengameart.org/content/bevouliin-free-game-background-for-game-developers（CC0）"
+    }
+  },
+  "exercises": {
+    "fill-1": {
+      "hints": ["sin 里放 `uv.y`：同一行挪得一样；减去时间，波就往 y 变大的方向走。", "`float offset = 0.008 * sin(uv.y * 60.0 - iTime * 6.0);`"]
+    },
+    "fill-2": {
+      "hints": ["`smoothstep(0.0, 0.6, uv.y)` 从底部的 0 升到 0.6 处的 1，用 1 减它就反过来。", "`float strength = 1.0 - smoothstep(0.0, 0.6, uv.y);`"]
+    },
+    "challenge": {
+      "hints": [
+        "三个数相乘：柱子 `1.0 - smoothstep(0.0, 0.15, abs(uv.x - 0.83))`、高度 `1.0 - smoothstep(0.0, 0.8, uv.y)`、两层 sin 叠起来的晃动。",
+        "`float offset = 0.015 * column * height * wobble;` 再按 `uv + vec2(offset, 0.0)` 取色。"
+      ]
+    }
+  }
+}

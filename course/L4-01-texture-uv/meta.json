@@ -1,0 +1,34 @@
+{
+  "id": "texture-uv",
+  "title": "取色与 uv",
+  "prerequisites": ["uv-scroll"],
+  "summary": "texture(iChannel0, uv) 按坐标去图里取色；先改坐标再取色：加一个数是挪（图往反方向走），乘一个数是缩放，出了 0 到 1 按 repeat 或 clamp 处理。",
+  "textures": {
+    "iChannel0": {
+      "file": "bricks.png",
+      "wrap": "repeat",
+      "filter": "linear",
+      "source": "Screaming Brain Studios《Tiny Texture Pack 2》里的 brick_12（512×512，无损重新压缩），OpenGameArt：https://opengameart.org/content/tiny-texture-pack-2-brick12-512x512png（CC0）"
+    }
+  },
+  "exercises": {
+    "fill-1": {
+      "hints": ["texture 的两个参数：哪个槽、按什么坐标取；取回来是 vec4，用 .rgb 拿颜色。", "`vec3 col = texture(iChannel0, uv).rgb;`"]
+    },
+    "fill-2": {
+      "hints": ["坐标从 0 到 1 变成 0 到 3，图就铺 3 份；repeat 会接着铺。", "`vec2 st = uv * 3.0;`"]
+    },
+    "fill-3": {
+      "hints": [
+        "图往右走，取色点就往左挪：先在 uv 上减去走过的路，再乘 2 铺成 2×2。",
+        "`vec2 st = (uv - vec2(iTime * 0.25, 0.0)) * 2.0;`"
+      ]
+    },
+    "challenge": {
+      "hints": [
+        "先写不动的版本：以中心为准缩小成 1/3 是 `(uv - 0.5) * 3.0 + 0.5`。",
+        "墙往左下走，取色点就往右上挪：在乘 3 之前给 uv 加上 `vec2(0.1, 0.1) * iTime`。"
+      ]
+    }
+  }
+}

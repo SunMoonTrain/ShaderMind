@@ -1,0 +1,28 @@
+{
+  "id": "pixelate",
+  "title": "像素化",
+  "prerequisites": ["heat-haze"],
+  "summary": "像素化是让一格里的像素都去同一个点取色：(floor(uv × n) + 0.5) / n 取格子中心；格子按屏幕像素算，就写成 (floor(fragCoord / 大小) + 0.5) × 大小 / iResolution。",
+  "textures": {
+    "iChannel0": {
+      "file": "scene.png",
+      "wrap": "clamp",
+      "filter": "linear",
+      "source": "Bevouliin《Free Game Background》里的 full-background.png，取正中 1536×1536 缩到 512×512，OpenGameArt：https://opengameart.org/content/bevouliin-free-game-background-for-game-developers（CC0）"
+    }
+  },
+  "exercises": {
+    "fill-1": {
+      "hints": ["乘 32、取整，就知道在第几格；加 0.5 是格子中间，再除以 32 换回 0 到 1。", "`vec2 cell = (floor(uv * 32.0) + 0.5) / 32.0;`"]
+    },
+    "fill-2": {
+      "hints": ["按屏幕像素分格：fragCoord 除以 6 取整；中心是加 0.5 再乘回 6，最后除以 iResolution.xy 换成 0 到 1。", "`vec2 cell = (floor(fragCoord / 6.0) + 0.5) * 6.0 / iResolution.xy;`"]
+    },
+    "challenge": {
+      "hints": [
+        "第几段 = `floor(mod(iTime * 2.0, 4.0))`，依次是 0、1、2、3；大小 = 4 × 2 的这么多次方，`exp2(2.0 + 第几段)`。",
+        "`vec2 cell = (floor(fragCoord / size) + 0.5) * size / iResolution.xy;`"
+      ]
+    }
+  }
+}

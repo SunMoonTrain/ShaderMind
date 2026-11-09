@@ -1,0 +1,28 @@
+{
+  "id": "shake",
+  "title": "抖动",
+  "prerequisites": ["pixelate"],
+  "summary": "抖动是所有像素挪得一样、挪的量随时间乱变：x、y 各用一个快慢不同的 sin；用 1 − fract(iTime / T) 做「挨一下、慢慢停」；先以中心为准放大一点，晃的时候边上才不露馅。",
+  "textures": {
+    "iChannel0": {
+      "file": "scene.png",
+      "wrap": "clamp",
+      "filter": "linear",
+      "source": "Bevouliin《Free Game Background》里的 full-background.png，取正中 1536×1536 缩到 512×512，OpenGameArt：https://opengameart.org/content/bevouliin-free-game-background-for-game-developers（CC0）"
+    }
+  },
+  "exercises": {
+    "fill-1": {
+      "hints": ["x 用 `sin(iTime * 47.0)`，y 用 `sin(iTime * 61.0 + 1.3)`，拼成 vec2 再乘 0.02。", "`vec2 shake = vec2(sin(iTime * 47.0), sin(iTime * 61.0 + 1.3)) * 0.02;`"]
+    },
+    "fill-2": {
+      "hints": ["每 1.5 秒一轮的进度是 `fract(iTime / 1.5)`，刚挨的时候是 0。", "`float strength = 1.0 - fract(iTime / 1.5);`"]
+    },
+    "challenge": {
+      "hints": [
+        "先放大留边 `(uv - 0.5) * 0.85 + 0.5`；进度 `t = fract(iTime / 1.2)`，强度 `(1.0 - t) * (1.0 - t)`。",
+        "`vec2 shake = vec2(sin(iTime * 53.0), sin(iTime * 37.0 + 2.0)) * 0.04 * strength;` 再按 `st + shake` 取色。"
+      ]
+    }
+  }
+}

@@ -1,0 +1,31 @@
+{
+  "id": "ripple",
+  "title": "波纹",
+  "prerequisites": ["texture-uv"],
+  "summary": "每个像素挪得不一样，图就被扭弯：取色点沿离开中心的方向推，推多少 = 幅度 × sin(距离·k − 时间·s)，就是往外荡的水波；幅度再乘随距离变小的数，远处就平静。",
+  "textures": {
+    "iChannel0": {
+      "file": "scene.png",
+      "wrap": "clamp",
+      "filter": "linear",
+      "source": "Bevouliin《Free Game Background》里的 full-background.png，取正中 1536×1536 缩到 512×512，OpenGameArt：https://opengameart.org/content/bevouliin-free-game-background-for-game-developers（CC0）"
+    }
+  },
+  "exercises": {
+    "fill-1": {
+      "hints": ["方向就是 p 除以它的长度 d；d 太小时用 `max(d, 0.001)` 代替。", "`vec2 dir = p / max(d, 0.001);`"]
+    },
+    "fill-2": {
+      "hints": ["第 3 级往外走的波：sin 里减去时间。", "`float amount = 0.012 * sin(d * 40.0 - iTime * 4.0);`"]
+    },
+    "fill-3": {
+      "hints": ["幅度 0.02 再乘 `exp(-d * 3.0)`，离中心越远越小。", "`float amount = 0.02 * exp(-d * 3.0) * sin(d * 40.0 - iTime * 4.0);`"]
+    },
+    "challenge": {
+      "hints": [
+        "先算这一轮的进度 `t = fract(iTime / 2.0)` 和波环的半径 `r = 0.6 * t`；离波环多远是 `abs(d - r)`（第 2 级描边的距离）。",
+        "`float amount = 0.04 * (1.0 - t) * exp(-abs(d - r) * 30.0);` 再按 `uv + dir * amount` 取色。"
+      ]
+    }
+  }
+}
