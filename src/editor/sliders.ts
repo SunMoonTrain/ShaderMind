@@ -2,6 +2,7 @@ import { Prec, StateEffect, StateField, Transaction, type EditorState, type Exte
 import { EditorView, keymap, showTooltip, type Tooltip } from "@codemirror/view";
 
 import { formatFloat, numberAt } from "./decorations";
+import { isLocked } from "./locks";
 
 /**
  * 仿 The Book of Shaders 编辑器的数值调节器：
@@ -114,9 +115,9 @@ function inComment(state: EditorState, pos: number): boolean {
   return before.lastIndexOf("/*") > before.lastIndexOf("*/");
 }
 
-/** 单击后决定弹出哪种调节器；数字优先，其次 vec2、颜色。 */
+/** 单击后决定弹出哪种调节器；数字优先，其次 vec2、颜色。锁定区里的不弹（课程模式的填空题） */
 function sliderFor(state: EditorState, pos: number): Omit<SliderState, "create"> | null {
-  if (inComment(state, pos)) return null;
+  if (inComment(state, pos) || isLocked(state, pos)) return null;
   const num = numberAt(state, pos);
   if (num) return { kind: "number", from: num.from, to: num.to };
   const vec = vec2Around(state, pos);

@@ -29,6 +29,8 @@ const PATHS: Record<string, string> = {
   keyboard:
     '<rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M8 14h8"/>',
   formula: '<path d="M18 7V4.5H6.5L13 12l-6.5 7.5H18V17"/>',
+  // 课程模式：台阶
+  course: '<path d="M3.5 19.5h4.5v-4.5h4.5v-4.5H17V6h3.5"/>',
 };
 
 export function icon(name: keyof typeof PATHS | string, size = 16): string {

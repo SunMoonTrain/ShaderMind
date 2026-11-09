@@ -22,11 +22,12 @@ import {
   writeTextFile,
   type AppConfig,
 } from "./config";
-import { createEditor } from "./editor";
+import type { CourseView } from "./course/view";
+import { createEditor, cursorInfo, type CursorInfo } from "./editor";
 import { THEMES, applyThemeVariables, findTheme, type ThemeDef } from "./editor/themes";
 import type { FormulaView } from "./formula/view";
 import { DEFAULT_SHADER, type ShaderDiagnostic } from "./glsl";
-import { CHANNEL_COUNT, Renderer } from "./renderer";
+import { CHANNEL_COUNT, Renderer, type FrameStats } from "./renderer";
 import { FONT_SIZE_RANGE, sanitizeSettings, type EditorSettings } from "./settings";
 import { icon } from "./ui/icons";
 import { CommandPalette, type PaletteCommand } from "./ui/palette";
@@ -147,6 +148,17 @@ async function main(): Promise<void> {
   let firstErrorLine: number | null = null;
   /** 公式视图：第一次打开浮窗时才有。声明在编辑器前面，因为编辑器一创建就会回调 onCursor */
   let formula: FormulaView | null = null;
+  /** 课程模式：第一次进入时才加载。courseActive 表示现在显示的是课程（自由模式的界面藏起来了） */
+  let course: CourseView | null = null;
+  let courseActive = false;
+
+  /** 状态栏的光标位置：自由模式的编辑器和课页的编辑器都往这里写 */
+  function showCursor(info: CursorInfo): void {
+    el.sbCursor.textContent = `行 ${info.line}，列 ${info.col}`;
+    el.sbSelection.hidden = info.selectedChars === 0 && info.selections === 1;
+    el.sbSelection.textContent =
+      info.selections > 1 ? `${info.selections} 个光标（已选 ${info.selectedChars}）` : `已选 ${info.selectedChars}`;
+  }
 
   const editor = createEditor({
     parent: el.editor,
@@ -160,10 +172,7 @@ async function main(): Promise<void> {
       scheduleSave();
     },
     onCursor: (info) => {
-      el.sbCursor.textContent = `行 ${info.line}，列 ${info.col}`;
-      el.sbSelection.hidden = info.selectedChars === 0 && info.selections === 1;
-      el.sbSelection.textContent =
-        info.selections > 1 ? `${info.selections} 个光标（已选 ${info.selectedChars}）` : `已选 ${info.selectedChars}`;
+      showCursor(info);
       formula?.cursorMoved();
     },
   });
@@ -207,6 +216,7 @@ async function main(): Promise<void> {
     editor.applySettings(settings);
     syncAssistant();
     syncFormula();
+    syncCourse();
     renderSettingsStatus();
     if (syncPanel) settingsPanel.sync(settings);
     scheduleSave();
@@ -412,6 +422,107 @@ async function main(): Promise<void> {
       });
   }
 
+  // ------------------------------------------------------------ 课程模式
+
+  const inTauri = "__TAURI_INTERNALS__" in window;
+  let courseLoading = false;
+  let courseButton: HTMLButtonElement | null = null;
+  const fileButtons = [el.btnOpen, el.btnSave, el.btnSaveAs];
+
+  /** 工具栏上的「课程」按钮：开关打开时才有，开关关闭时界面上什么都不多 */
+  function syncCourseButton(): void {
+    if (!settings.courseMode) {
+      courseButton?.remove();
+      courseButton = null;
+      return;
+    }
+    if (!courseButton) {
+      courseButton = document.createElement("button");
+      courseButton.id = "btn-course";
+      courseButton.className = "tool";
+      courseButton.title = "进入 / 退出课程模式";
+      courseButton.innerHTML = `${icon("course")}<span>课程</span>`;
+      courseButton.addEventListener("mousedown", (event) => event.preventDefault());
+      courseButton.addEventListener("click", () => (courseActive ? exitCourse() : void enterCourse()));
+      el.btnSettings.before(courseButton);
+    }
+    courseButton.classList.toggle("active", courseActive);
+    courseButton.setAttribute("aria-pressed", String(courseActive));
+  }
+
+  /** 按开关挂上 / 拆掉课程模式。关闭时不加载课程的代码，也不扫描课程文件夹 */
+  function syncCourse(): void {
+    if (!settings.courseMode) {
+      exitCourse();
+      course?.destroy();
+      course = null;
+    } else {
+      course?.applySettings(settings);
+    }
+    syncCourseButton();
+  }
+
+  async function chooseCourseDir(): Promise<string | null> {
+    try {
+      const chosen = await open({ directory: true, multiple: false, defaultPath: settings.courseDir || undefined });
+      if (typeof chosen !== "string") return null;
+      updateSettings({ courseDir: chosen });
+      return chosen;
+    } catch (err) {
+      console.warn("选择课程文件夹失败", err);
+      return null;
+    }
+  }
+
+  /** 进入课程模式：藏起自由模式的界面、停掉它的渲染循环；自由模式的代码、纹理槽、画布比例和配置都不动 */
+  async function enterCourse(): Promise<void> {
+    if (courseActive || courseLoading || !settings.courseMode) return;
+    if (!course) {
+      courseLoading = true;
+      try {
+        const { CourseView } = await import("./course/view");
+        if (!settings.courseMode) return;
+        course = new CourseView({
+          parent: el.app,
+          settings: () => settings,
+          chooseDir: chooseCourseDir,
+          exit: () => exitCourse(),
+          onStats: showStats,
+          onCursor: showCursor,
+          onPauseChanged: updatePauseButton,
+        });
+      } catch (err) {
+        reportFileError("加载课程模式", err);
+        return;
+      } finally {
+        courseLoading = false;
+      }
+    }
+    courseActive = true;
+    el.app.classList.add("course-active");
+    renderer.stop();
+    formula?.setVisible(false);
+    for (const button of fileButtons) button.disabled = true;
+    course.show();
+    syncCourseButton();
+    updatePauseButton();
+    if (inTauri && !settings.courseDir) void chooseCourseDir();
+  }
+
+  function exitCourse(): void {
+    if (!courseActive) return;
+    courseActive = false;
+    course?.hide();
+    el.app.classList.remove("course-active");
+    for (const button of fileButtons) button.disabled = false;
+    renderer.start();
+    syncFormula();
+    syncCourseButton();
+    updatePauseButton();
+    showCursor(cursorInfo(editor.view.state));
+    editor.focus();
+  }
+
   // ------------------------------------------------------------ 文件
 
   function updateFileLabel(): void {
@@ -489,34 +600,62 @@ async function main(): Promise<void> {
   // ------------------------------------------------------------ 播放控制
 
   function updatePauseButton(): void {
-    const paused = renderer.isPaused();
+    const paused = courseActive && course ? course.isPaused() : renderer.isPaused();
     el.btnPause.dataset.icon = paused ? "play" : "pause";
     el.btnPause.querySelector("span")!.textContent = paused ? "继续" : "暂停";
     el.btnPause.classList.toggle("active", paused);
     hydrateIcons(el.btnPause.parentElement!);
   }
 
+  /** 暂停、归零：课程模式里作用于课页的时钟（预览和目标窗口一起），不动自由模式的 */
   function togglePause(): void {
+    if (courseActive && course) return course.togglePause();
     renderer.setPaused(!renderer.isPaused());
     updatePauseButton();
     scheduleSave();
   }
 
+  function resetTime(): void {
+    if (courseActive && course) course.resetTime();
+    else renderer.resetTime();
+  }
+
   // ------------------------------------------------------------ 命令
+
+  /** 现在用的编辑器：课程模式里是课页的 */
+  const activeView = () => (courseActive && course ? course.editorView : editor.view);
 
   /** 在编辑器上执行一个 CodeMirror 命令（先把焦点给编辑器） */
   const inEditor = (cmd: Command) => () => {
-    editor.focus();
-    cmd(editor.view);
+    const view = activeView();
+    view.focus();
+    cmd(view);
   };
 
-  const commands = (): PaletteCommand[] => [
+  /** 课程模式里没有文件、纹理槽和 AI 助手，也不编译自由模式的代码 */
+  const commands = (): PaletteCommand[] => {
+    const all = allCommands();
+    const courseCommand: PaletteCommand[] = settings.courseMode
+      ? [
+          {
+            id: "course.toggle",
+            category: "课程",
+            title: courseActive ? "回到自由模式" : "进入课程模式",
+            aliases: "course lesson",
+            run: () => (courseActive ? exitCourse() : void enterCourse()),
+          },
+        ]
+      : [];
+    return [...courseCommand, ...(courseActive ? all.filter((c) => !/^(file|channel|ai|build)\./.test(c.id)) : all)];
+  };
+
+  const allCommands = (): PaletteCommand[] => [
     { id: "file.new", category: "文件", title: "新建（示例着色器）", aliases: "new", run: newShader },
     { id: "file.open", category: "文件", title: "打开…", keys: "Ctrl+O", aliases: "open", run: () => void openShader() },
     { id: "file.save", category: "文件", title: "保存", keys: "Ctrl+S", aliases: "save", run: () => void saveShader(false) },
     { id: "file.saveAs", category: "文件", title: "另存为…", keys: "Ctrl+Shift+S", aliases: "save as", run: () => void saveShader(true) },
     { id: "time.toggle", category: "播放", title: renderer.isPaused() ? "继续时间" : "暂停时间", keys: "空格", aliases: "pause play", run: togglePause },
-    { id: "time.reset", category: "播放", title: "时间归零", keys: "Ctrl+R", aliases: "reset time", run: () => renderer.resetTime() },
+    { id: "time.reset", category: "播放", title: "时间归零", keys: "Ctrl+R", aliases: "reset time", run: resetTime },
     { id: "build.compile", category: "编译", title: "立即编译", aliases: "compile", run: compileNow },
     { id: "edit.find", category: "编辑", title: "查找", keys: "Ctrl+F", aliases: "find search", run: inEditor(openSearchPanel) },
     { id: "edit.replace", category: "编辑", title: "替换", keys: "Ctrl+H", aliases: "replace", run: inEditor(openSearchPanel) },
@@ -565,7 +704,7 @@ async function main(): Promise<void> {
       : []),
   ];
 
-  const palette = new CommandPalette(commands, (line) => editor.goToLine(line));
+  const palette = new CommandPalette(commands, (line) => (courseActive && course ? course.goToLine(line) : editor.goToLine(line)));
 
   // ------------------------------------------------------------ 界面事件
 
@@ -573,7 +712,7 @@ async function main(): Promise<void> {
   el.btnSave.addEventListener("click", () => void saveShader(false));
   el.btnSaveAs.addEventListener("click", () => void saveShader(true));
   el.btnPause.addEventListener("click", togglePause);
-  el.btnReset.addEventListener("click", () => renderer.resetTime());
+  el.btnReset.addEventListener("click", resetTime);
   el.btnPalette.addEventListener("click", () => palette.open());
   el.btnSettings.addEventListener("click", () => settingsPanel.open(settings));
 
@@ -631,17 +770,18 @@ async function main(): Promise<void> {
     }
     if (mod && key === "r") {
       event.preventDefault();
-      renderer.resetTime();
+      resetTime();
       return;
     }
+    // 课程模式里不打开、不保存文件：代码自动存进进度
     if (mod && key === "s") {
       event.preventDefault();
-      void saveShader(event.shiftKey);
+      if (!courseActive) void saveShader(event.shiftKey);
       return;
     }
     if (mod && key === "o") {
       event.preventDefault();
-      void openShader();
+      if (!courseActive) void openShader();
     }
   });
 
@@ -800,7 +940,8 @@ async function main(): Promise<void> {
     return getCurrentWebview().onDragDropEvent((event) => {
       const payload = event.payload;
 
-      if (payload.type === "leave") {
+      // 课程模式里不接收拖进来的文件
+      if (courseActive || payload.type === "leave") {
         channels.setDragTarget(null);
         return;
       }
@@ -841,11 +982,13 @@ async function main(): Promise<void> {
 
   // ------------------------------------------------------------ 启动
 
-  renderer.onStats = (stats) => {
+  /** 状态栏的时间、分辨率、帧率：课程模式里换成课页预览的 */
+  function showStats(stats: FrameStats): void {
     el.statTime.textContent = `iTime ${stats.time.toFixed(2)}s`;
     el.statRes.textContent = `${stats.width}×${stats.height}`;
     el.statFps.textContent = `${Math.round(stats.fps)} fps`;
-  };
+  }
+  renderer.onStats = showStats;
 
   renderer.setPaused(config.paused);
   updatePauseButton();
@@ -853,6 +996,7 @@ async function main(): Promise<void> {
   renderSettingsStatus();
   syncAssistant();
   syncFormula();
+  syncCourseButton();
   compileNow();
   renderer.start();
   editor.focus();
@@ -864,7 +1008,10 @@ async function main(): Promise<void> {
   } catch (err) {
     console.warn("拖放事件注册失败", err);
   }
-  window.addEventListener("beforeunload", () => void saveConfig(snapshot()));
+  window.addEventListener("beforeunload", () => {
+    void saveConfig(snapshot());
+    void course?.flush();
+  });
 
   // 关窗时先拦下来把状态写完再真正销毁，否则 IPC 可能来不及跑完
   try {
@@ -873,7 +1020,7 @@ async function main(): Promise<void> {
     appWindow
       .onCloseRequested(async (event) => {
         event.preventDefault();
-        await saveConfig(snapshot());
+        await Promise.all([saveConfig(snapshot()), course?.flush()]);
         await appWindow.destroy();
       })
       .catch((err) => console.warn("关窗回调注册失败", err));

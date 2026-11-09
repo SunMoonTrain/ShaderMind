@@ -10,6 +10,7 @@ import {
   type ViewUpdate,
 } from "@codemirror/view";
 
+import { isLocked, notifyLocked } from "./locks";
 import { openColorEditor } from "./sliders";
 
 // ================================================================== 括号配对着色
@@ -189,6 +190,8 @@ class SwatchWidget extends WidgetType {
     el.addEventListener("mousedown", (e) => {
       e.preventDefault();
       e.stopPropagation();
+      // 课程模式锁定区里的颜色不能改
+      if (isLocked(view.state, this.literal.from, this.literal.to)) return notifyLocked(view.state);
       // 优先用编辑器内的取色板（带透明度、拖动实时生效）；没开数值滑条时退回系统取色器
       if (!openColorEditor(view, this.literal.from)) openPicker(view, this.literal, el);
     });
@@ -273,7 +276,8 @@ export const numberScrub: Extension = [
       const pos = view.posAtCoords({ x: event.clientX, y: event.clientY });
       if (pos === null) return false;
       const hit = numberAt(view.state, pos);
-      if (!hit) return false;
+      // 课程模式锁定区里的数不能拖；退回默认行为（Alt+单击添加光标）
+      if (!hit || isLocked(view.state, hit.from, hit.to)) return false;
 
       event.preventDefault();
       const isFloat = hit.text.includes(".");

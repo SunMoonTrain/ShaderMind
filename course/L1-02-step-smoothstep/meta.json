@@ -1,0 +1,26 @@
+{
+  "id": "step-smoothstep",
+  "title": "step 与 smoothstep",
+  "prerequisites": ["uv-gradient"],
+  "summary": "step 一刀切成 0 和 1，smoothstep 在两条边之间平滑地从 0 升到 1；两个 smoothstep 相减就是一条带子。",
+  "exercises": {
+    "fill-1": {
+      "hints": ["`step(edge, x)`：x 小于 edge 是 0，否则是 1。", "左黑右白、分界在正中间：`step(0.5, uv.x)`。"]
+    },
+    "fill-2": {
+      "hints": ["竖着变亮要看 uv.y；过渡从 0.4 开始、到 0.6 结束。", "`smoothstep(0.4, 0.6, uv.y)`"]
+    },
+    "fill-3": {
+      "hints": [
+        "先写一个在 0.4 之前升到 1 的 smoothstep，再减掉一个在 0.6 之后升到 1 的。",
+        "`smoothstep(0.35, 0.40, uv.x) - smoothstep(0.60, 0.65, uv.x)`"
+      ]
+    },
+    "challenge": {
+      "hints": [
+        "光带就是两个 smoothstep 相减，这次看的是 uv.y；亮度乘上光带的颜色就是最后的颜色。",
+        "下边从 0.40 升到 0.45，上边从 0.55 降到 0.60：`smoothstep(0.40, 0.45, uv.y) - smoothstep(0.55, 0.60, uv.y)`。"
+      ]
+    }
+  }
+}

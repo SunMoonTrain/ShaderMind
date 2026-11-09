@@ -1,0 +1,120 @@
+/**
+ * 判定和示意图：在一张不显示的画布上用 Renderer 把代码按固定时间画成 8 位像素，再按 metric.ts 比。
+ * 用的是和预览同一套拼接头部、uniform 和纹理，所以和屏幕上看到的一致。
+ */
+import type { ShaderDiagnostic } from "../glsl";
+import { Renderer } from "../renderer";
+import { compareFrames, prepare, type Comparison, type Tolerance } from "./metric";
+
+/** 判定的四个时间点（秒）：避开整秒和半秒，周期效果常在这些时刻回到起点 */
+export const JUDGE_TIMES = [0.37, 1.23, 2.71, 4.19];
+
+export type RenderOutcome = { ok: true; frames: Uint8Array[] } | { ok: false; errors: ShaderDiagnostic[] };
+
+export class OffscreenShader {
+  private readonly renderer: Renderer;
+
+  constructor() {
+    const canvas = document.createElement("canvas");
+    canvas.width = canvas.height = 1;
+    this.renderer = new Renderer(canvas);
+  }
+
+  /** 按 times 里的每个时间点各画一帧；编译不过时返回报错（编译失败不会换掉上一份代码，所以一定要看报错） */
+  render(source: string, width: number, height: number, times: readonly number[]): RenderOutcome {
+    const errors = this.renderer.compile(source).filter((d) => d.severity === "error");
+    if (errors.length) return { ok: false, errors };
+    const frames: Uint8Array[] = [];
+    for (const time of times) {
+      const pixels = this.renderer.renderToPixels(width, height, time);
+      if (!pixels) return { ok: false, errors: [{ severity: "error", line: null, message: "没有能画的着色器", raw: "" }] };
+      frames.push(pixels);
+    }
+    return { ok: true, frames };
+  }
+
+  /** 讲解里的示意图：画一帧，转成 PNG 的 data URL */
+  figure(source: string, width: number, height: number, time: number): { ok: true; url: string } | { ok: false; errors: ShaderDiagnostic[] } {
+    const outcome = this.render(source, width, height, [time]);
+    if (!outcome.ok) return outcome;
+    return { ok: true, url: pixelsToCanvas(outcome.frames[0], width, height).toDataURL("image/png") };
+  }
+}
+
+/** 读回的像素第一行是画面最下面一行；2D 画布从上往下，翻过来画 */
+export function pixelsToCanvas(pixels: ArrayLike<number>, width: number, height: number): HTMLCanvasElement {
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d")!;
+  const image = ctx.createImageData(width, height);
+  for (let y = 0; y < height; y++) {
+    const src = (height - 1 - y) * width * 4;
+    for (let i = 0; i < width * 4; i++) image.data[y * width * 4 + i] = pixels[src + i];
+  }
+  ctx.putImageData(image, 0, 0);
+  return canvas;
+}
+
+export interface FrameVerdict {
+  time: number;
+  comparison: Comparison;
+  student: Uint8Array;
+  target: Uint8Array;
+}
+
+export interface Verdict {
+  pass: boolean;
+  width: number;
+  height: number;
+  frames: FrameVerdict[];
+}
+
+/** 四个时间点每帧都要过 */
+export function judgeFrames(
+  student: Uint8Array[],
+  target: Uint8Array[],
+  width: number,
+  height: number,
+  tolerance: Tolerance,
+): Verdict {
+  const frames = JUDGE_TIMES.map((time, i) => ({
+    time,
+    comparison: compareFrames(prepare(student[i], width, height, tolerance), prepare(target[i], width, height, tolerance), tolerance),
+    student: student[i],
+    target: target[i],
+  }));
+  return { pass: frames.every((f) => f.comparison.pass), width, height, frames };
+}
+
+/**
+ * 差异热力图：差越大越红，差得超过单像素阈值的满红；没过的块框出来。
+ * 尺寸是比较时的尺寸（挑战是缩小后的），显示时放大。
+ */
+export function heatmapCanvas(comparison: Comparison, tolerance: Tolerance): HTMLCanvasElement {
+  const { width, height, diff, blocks } = comparison;
+  const canvas = document.createElement("canvas");
+  canvas.width = width;
+  canvas.height = height;
+  const ctx = canvas.getContext("2d")!;
+  const image = ctx.createImageData(width, height);
+  for (let y = 0; y < height; y++) {
+    for (let x = 0; x < width; x++) {
+      const d = diff[(height - 1 - y) * width + x];
+      const k = d > tolerance.threshold ? 1 : Math.min(d / Math.max(tolerance.threshold, 1), 1) * 0.6;
+      const o = (y * width + x) * 4;
+      image.data[o] = Math.round(30 + 225 * k);
+      image.data[o + 1] = Math.round(30 + 40 * (1 - k));
+      image.data[o + 2] = Math.round(40 + 30 * (1 - k));
+      image.data[o + 3] = 255;
+    }
+  }
+  ctx.putImageData(image, 0, 0);
+  ctx.strokeStyle = "#ffd84a";
+  ctx.lineWidth = Math.max(1, Math.round(width / 256));
+  for (const b of blocks) {
+    if (b.pass) continue;
+    ctx.strokeRect(b.x + 0.5, height - b.y - b.height + 0.5, b.width - 1, b.height - 1);
+  }
+  return canvas;
+}

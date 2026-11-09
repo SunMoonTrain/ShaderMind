@@ -321,6 +321,11 @@ export interface EditorHandle {
   replaceAll(source: string): void;
   /** AI 助手的修改块：位置相对于当前内容，按顺序排好、互不重叠；同样是单独的一步撤销 */
   applyChanges(changes: { from: number; to: number; insert: string }[]): void;
+  /**
+   * 换成一份新文档（课程模式切题、重置本题）：撤销历史清空，extensions 换成给的这几个（比如 TODO 区的锁定）。
+   * 不触发 onChange，调用方自己编译。
+   */
+  load(source: string, extensions?: Extension[]): void;
   setProblems(diagnostics: ShaderDiagnostic[]): void;
   applySettings(settings: EditorSettings): void;
   goToLine(line: number): void;
@@ -331,6 +336,8 @@ export interface EditorOptions {
   parent: HTMLElement;
   doc: string;
   settings: EditorSettings;
+  /** 额外的扩展，加在最后（课程模式的锁定区）；load 时可以换 */
+  extensions?: Extension[];
   /**
    * 每次文档变化时调用（未做防抖，防抖在调用方）。
    * live 为 true 表示改动来自拖动调值 / 滑条 / 取色，调用方应立即重编译。
@@ -339,7 +346,7 @@ export interface EditorOptions {
   onCursor(info: CursorInfo): void;
 }
 
-function cursorInfo(state: EditorState): CursorInfo {
+export function cursorInfo(state: EditorState): CursorInfo {
   const main = state.selection.main;
   const line = state.doc.lineAt(main.head);
   return {
@@ -377,17 +384,23 @@ function toLintDiagnostics(state: EditorState, list: ShaderDiagnostic[]): Diagno
 const LIVE_EVENTS = ["input.scrub", "input.slider", "input.color"];
 
 export function createEditor(options: EditorOptions): EditorHandle {
-  const initial = reconfigure(options.settings);
-  const dynamic = (Object.keys(compartments) as (keyof typeof compartments)[]).map((k) =>
-    compartments[k].of(initial[k]),
-  );
+  /** 当前的设置：load 新建状态时按它配置可切换的部分 */
+  let current = options.settings;
 
-  const view = new EditorView({
-    parent: options.parent,
-    state: EditorState.create({
-      doc: options.doc,
+  const listener = EditorView.updateListener.of((update) => {
+    if (update.docChanged) {
+      const live = update.transactions.some((tr) => LIVE_EVENTS.some((event) => tr.isUserEvent(event)));
+      options.onChange(update.state.doc.toString(), live);
+    }
+    if (update.docChanged || update.selectionSet) options.onCursor(cursorInfo(update.state));
+  });
+
+  const stateFor = (doc: string, extra: Extension[]) => {
+    const initial = reconfigure(current);
+    return EditorState.create({
+      doc,
       extensions: [
-        ...dynamic,
+        ...(Object.keys(compartments) as (keyof typeof compartments)[]).map((k) => compartments[k].of(initial[k])),
         EditorState.allowMultipleSelections.of(true),
         // Alt+单击 添加光标、Shift+Alt+拖动 列选择 —— 与 VS Code 一致
         EditorView.clickAddsSelectionRange.of((e) => e.altKey && !e.shiftKey),
@@ -410,18 +423,13 @@ export function createEditor(options: EditorOptions): EditorHandle {
         keymap.of(vscodeKeymap()),
         baseTheme,
         chinesePhrases,
-        EditorView.updateListener.of((update) => {
-          if (update.docChanged) {
-            const live = update.transactions.some((tr) =>
-              LIVE_EVENTS.some((event) => tr.isUserEvent(event)),
-            );
-            options.onChange(update.state.doc.toString(), live);
-          }
-          if (update.docChanged || update.selectionSet) options.onCursor(cursorInfo(update.state));
-        }),
+        listener,
+        extra,
       ],
-    }),
-  });
+    });
+  };
+
+  const view = new EditorView({ parent: options.parent, state: stateFor(options.doc, options.extensions ?? []) });
   options.onCursor(cursorInfo(view.state));
 
   const applyChanges = (changes: { from: number; to: number; insert: string }[]) => {
@@ -460,6 +468,10 @@ export function createEditor(options: EditorOptions): EditorHandle {
       applyChanges([{ from: head, to: current.length - tail, insert: source.slice(head, source.length - tail) }]);
     },
     applyChanges,
+    load(source, extensions = []) {
+      view.setState(stateFor(source, extensions));
+      options.onCursor(cursorInfo(view.state));
+    },
     setProblems(list) {
       view.dispatch(setDiagnostics(view.state, toLintDiagnostics(view.state, list)));
       view.dispatch({
@@ -469,6 +481,7 @@ export function createEditor(options: EditorOptions): EditorHandle {
       });
     },
     applySettings(settings) {
+      current = settings;
       const next = reconfigure(settings);
       view.dispatch({
         effects: (Object.keys(compartments) as (keyof typeof compartments)[]).map((k) =>

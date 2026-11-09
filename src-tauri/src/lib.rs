@@ -8,36 +8,77 @@ use tauri::Manager;
 use tauri_plugin_window_state::StateFlags;
 
 const CONFIG_FILE: &str = "config.json";
+/// 课程模式的进度，放在 config.json 旁边
+const PROGRESS_FILE: &str = "progress.json";
 const WINDOW_SHOW_FALLBACK: Duration = Duration::from_secs(5);
 
-fn config_path(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+fn app_file(app: &tauri::AppHandle, name: &str) -> Result<PathBuf, String> {
     let dir = app
         .path()
         .app_config_dir()
         .map_err(|e| format!("找不到配置目录：{e}"))?;
-    Ok(dir.join(CONFIG_FILE))
+    Ok(dir.join(name))
+}
+
+/// 读应用配置目录里的 JSON。文件不存在或内容损坏都返回 null，由前端回落到默认值。
+fn load_json(app: &tauri::AppHandle, name: &str) -> Result<Option<serde_json::Value>, String> {
+    let path = app_file(app, name)?;
+    if !path.exists() {
+        return Ok(None);
+    }
+    let text = fs::read_to_string(&path).map_err(|e| format!("读取 {name} 失败：{e}"))?;
+    Ok(serde_json::from_str(&text).ok())
+}
+
+fn save_json(app: &tauri::AppHandle, name: &str, value: &serde_json::Value) -> Result<(), String> {
+    let path = app_file(app, name)?;
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent).map_err(|e| format!("创建配置目录失败：{e}"))?;
+    }
+    let text = serde_json::to_string_pretty(value).map_err(|e| format!("序列化 {name} 失败：{e}"))?;
+    fs::write(&path, text).map_err(|e| format!("写入 {name} 失败：{e}"))
 }
 
 /// 读取本地配置。文件不存在或内容损坏都返回 null，由前端回落到默认值。
 #[tauri::command]
 fn load_config(app: tauri::AppHandle) -> Result<Option<serde_json::Value>, String> {
-    let path = config_path(&app)?;
-    if !path.exists() {
-        return Ok(None);
-    }
-    let text = fs::read_to_string(&path).map_err(|e| format!("读取配置失败：{e}"))?;
-    Ok(serde_json::from_str(&text).ok())
+    load_json(&app, CONFIG_FILE)
 }
 
 #[tauri::command]
 fn save_config(app: tauri::AppHandle, config: serde_json::Value) -> Result<(), String> {
-    let path = config_path(&app)?;
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent).map_err(|e| format!("创建配置目录失败：{e}"))?;
+    save_json(&app, CONFIG_FILE, &config)
+}
+
+#[tauri::command]
+fn load_progress(app: tauri::AppHandle) -> Result<Option<serde_json::Value>, String> {
+    load_json(&app, PROGRESS_FILE)
+}
+
+#[tauri::command]
+fn save_progress(app: tauri::AppHandle, progress: serde_json::Value) -> Result<(), String> {
+    save_json(&app, PROGRESS_FILE, &progress)
+}
+
+#[derive(serde::Serialize)]
+struct DirEntry {
+    name: String,
+    dir: bool,
+}
+
+/// 列出文件夹里的条目，按名字排序（课程模式扫描课程文件夹用）。
+#[tauri::command]
+fn list_dir(path: String) -> Result<Vec<DirEntry>, String> {
+    let mut entries = Vec::new();
+    for entry in fs::read_dir(&path).map_err(|e| format!("{e}"))? {
+        let entry = entry.map_err(|e| format!("{e}"))?;
+        entries.push(DirEntry {
+            name: entry.file_name().to_string_lossy().into_owned(),
+            dir: entry.file_type().map(|t| t.is_dir()).unwrap_or(false),
+        });
     }
-    let text =
-        serde_json::to_string_pretty(&config).map_err(|e| format!("序列化配置失败：{e}"))?;
-    fs::write(&path, text).map_err(|e| format!("写入配置失败：{e}"))
+    entries.sort_by(|a, b| a.name.cmp(&b.name));
+    Ok(entries)
 }
 
 fn mime_for(path: &Path) -> &'static str {
@@ -289,6 +330,9 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             load_config,
             save_config,
+            load_progress,
+            save_progress,
+            list_dir,
             load_image,
             read_text_file,
             write_text_file,

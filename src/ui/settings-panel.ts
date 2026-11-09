@@ -1,3 +1,4 @@
+import { open } from "@tauri-apps/plugin-dialog";
 import { deleteKey, keyStatus, saveKey } from "../ai/api";
 import { THEMES } from "../editor/themes";
 import {
@@ -167,6 +168,7 @@ export class SettingsPanel {
       this.compileSection(s),
       this.aiSection(s),
       this.formulaSection(s),
+      this.courseSection(s),
       this.shortcutSection(),
     );
 
@@ -600,6 +602,38 @@ export class SettingsPanel {
         this.toggle(s.formulaView, (v) => this.change({ formulaView: v })),
       ),
     );
+    return sec;
+  }
+
+  private courseSection(s: EditorSettings): HTMLElement {
+    const sec = this.section("课程模式");
+    sec.append(
+      this.row(
+        "启用课程模式",
+        "工具栏多一个「课程」按钮：一套台阶式的 shader 课程，每节有讲解、填空和从零挑战，判定在本地完成，不调用 AI。关闭时没有入口，也不扫描课程文件夹",
+        this.toggle(s.courseMode, (v) => this.change({ courseMode: v })),
+      ),
+    );
+    if (!s.courseMode) return sec;
+
+    const box = el("div", "key-box");
+    const row = el("div", "key-row");
+    const path = el("input", "text-input") as HTMLInputElement;
+    path.readOnly = true;
+    path.value = s.courseDir;
+    path.placeholder = "还没有选，进课程模式时也会问";
+    path.title = s.courseDir;
+    const pick = el("button", "btn", "选择…");
+    pick.addEventListener("click", () => {
+      open({ directory: true, multiple: false, defaultPath: s.courseDir || undefined })
+        .then((chosen) => {
+          if (typeof chosen === "string") this.change({ courseDir: chosen });
+        })
+        .catch((err) => console.warn("选择课程文件夹失败", err));
+    });
+    row.append(path, pick);
+    box.append(row);
+    sec.append(this.row("课程文件夹", "里面有 course.json 的文件夹（仓库里的 course/）。进度存在配置文件旁边的 progress.json，换文件夹不会丢", box));
     return sec;
   }
 

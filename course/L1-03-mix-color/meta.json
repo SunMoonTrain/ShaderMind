@@ -1,0 +1,26 @@
+{
+  "id": "mix-color",
+  "title": "mix 混色",
+  "prerequisites": ["step-smoothstep"],
+  "summary": "mix(a, b, t) 按 t 在两种颜色之间取一点；t 用 uv、step 或 smoothstep 算出来，就决定了颜色在哪里、怎么过渡。",
+  "exercises": {
+    "fill-1": {
+      "hints": ["`mix(a, b, t)`：t = 0 是 a，t = 1 是 b。横向渐变的 t 就是 uv.x。", "`vec3 col = mix(warm, cool, uv.x);`"]
+    },
+    "fill-2": {
+      "hints": ["从下到上：t 是 uv.y，底部的颜色放在第一个参数。", "`vec3 col = mix(bottom, top, uv.y);`"]
+    },
+    "fill-3": {
+      "hints": [
+        "左右两种颜色、中间柔和的分界：t 不再是 uv.x 本身，而是 uv.x 过一遍 smoothstep。",
+        "`vec3 col = mix(left, right, smoothstep(0.45, 0.55, uv.x));`"
+      ]
+    },
+    "challenge": {
+      "hints": [
+        "分两段混：下半段的 t 是 `clamp(uv.y * 2.0, 0.0, 1.0)`，上半段的 t 是 `clamp(uv.y * 2.0 - 1.0, 0.0, 1.0)`。",
+        "先 `col = mix(orange, pink, t1);`，再 `col = mix(col, blue, t2);`"
+      ]
+    }
+  }
+}

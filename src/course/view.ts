@@ -1,0 +1,815 @@
+import "katex/dist/katex.min.css";
+
+import katex from "katex";
+import type { EditorView } from "@codemirror/view";
+
+import { createEditor, type CursorInfo, type EditorHandle } from "../editor";
+import { lockedEditing } from "../editor/locks";
+import type { ShaderDiagnostic } from "../glsl";
+import { Clock, Renderer, type FrameStats } from "../renderer";
+import type { EditorSettings } from "../settings";
+import { icon } from "../ui/icons";
+import { devSource, inTauri, loadProgress, saveProgress, tauriSource, type CourseSource } from "./fs";
+import { JUDGE_TIMES, OffscreenShader, heatmapCanvas, judgeFrames, pixelsToCanvas, type Verdict } from "./judge";
+import { loadCourseMap, loadLesson, type CourseMap, type ExerciseFiles, type LessonContent, type LessonEntry } from "./loader";
+import { renderLessonMarkdown, type RenderedLesson } from "./markdown";
+import { EXERCISE_LABELS, exerciseConfig, toleranceFor, type ExerciseKey } from "./model";
+import {
+  emptyProgress,
+  exerciseProgress,
+  fillUnlocked,
+  hashText,
+  lessonCompleted,
+  lessonUnlocked,
+  updateExercise,
+  type CourseProgress,
+} from "./progress";
+import { editableSpans, fillRegions, regionContents } from "./regions";
+
+/** 课程模式需要从 ShaderMind 拿到 / 交还的东西 */
+export interface CourseHost {
+  /** 课程的界面挂在这里（#app，占工作区和纹理栏那两行） */
+  parent: HTMLElement;
+  settings(): EditorSettings;
+  /** 弹出选文件夹的对话框，选了就写进设置；返回选中的路径，取消时为 null */
+  chooseDir(): Promise<string | null>;
+  /** 回到自由模式 */
+  exit(): void;
+  /** 状态栏上的时间、分辨率、帧率和光标位置 */
+  onStats(stats: FrameStats): void;
+  onCursor(info: CursorInfo): void;
+  /** 课程的时钟暂停、继续了：刷新工具栏上的按钮 */
+  onPauseChanged(): void;
+}
+
+type Tab = "example" | ExerciseKey;
+
+const SAVE_DEBOUNCE_MS = 600;
+const LOCKED_HINT = "这里是锁定区：只能改 TODO 区里的行";
+
+function h<K extends keyof HTMLElementTagNameMap>(tag: K, cls = "", text?: string): HTMLElementTagNameMap[K] {
+  const node = document.createElement(tag);
+  if (cls) node.className = cls;
+  if (text !== undefined) node.textContent = text;
+  return node;
+}
+
+const math = (tex: string, display: boolean) =>
+  katex.renderToString(tex, { displayMode: display, throwOnError: false, output: "html", strict: "ignore" });
+
+const firstError = (errors: ShaderDiagnostic[]) => {
+  const e = errors[0];
+  return e ? `${e.line === null ? "" : `第 ${e.line} 行：`}${e.message}` : "";
+};
+
+/**
+ * 课程模式：课程地图 + 课页。课页自己建一套编辑器和渲染器（用 ShaderMind 现有的编辑器组件和渲染器），
+ * 不碰自由模式的代码、纹理槽、画布比例和配置。方案见 docs/course-plan.md。
+ */
+export class CourseView {
+  private readonly root: HTMLElement;
+  private readonly mapPage: HTMLElement;
+  private readonly lessonPage: HTMLElement;
+
+  // 课页里固定的几块
+  private readonly side: HTMLElement;
+  private readonly where: HTMLElement;
+  private readonly title: HTMLElement;
+  private readonly body: HTMLElement;
+  private readonly summary: HTMLElement;
+  private readonly tabs: HTMLElement;
+  private readonly task: HTMLElement;
+  private readonly toolbar: HTMLElement;
+  private readonly result: HTMLElement;
+  private readonly hints: HTMLElement;
+  private readonly errors: HTMLElement;
+  private readonly toast: HTMLElement;
+  private readonly targetView: HTMLElement;
+  private readonly canvasBoxes: HTMLElement[];
+  private readonly canvasWraps: HTMLElement[];
+  /** 这道题判定尺寸的宽高比：预览和目标窗口按它显示 */
+  private aspect: [number, number] = [1, 1];
+
+  private readonly editor: EditorHandle;
+  private readonly clock = new Clock();
+  private readonly preview: Renderer;
+  private readonly target: Renderer;
+  private offscreen: OffscreenShader | null = null;
+
+  private source: CourseSource | null = null;
+  private sourceKey = "";
+  private map: CourseMap | null = null;
+  private progress: CourseProgress = emptyProgress();
+  private progressLoaded = false;
+  private lesson: { entry: LessonEntry; content: LessonContent; rendered: RenderedLesson } | null = null;
+  private tab: Tab = "example";
+  private hintsShown = 0;
+  private verdict: Verdict | null = null;
+  /** 参考答案的四帧，按「节 id、题名、尺寸、答案内容」缓存 */
+  private readonly targetFrames = new Map<string, Uint8Array[]>();
+  private visible = false;
+  private onLessonPage = false;
+  private compileTimer = 0;
+  private compileFrame = 0;
+  private saveTimer = 0;
+  private toastTimer = 0;
+  /** 正在加载课或题时不响应编辑器的改动（load 不触发 onChange，这里是保险） */
+  private loading = false;
+
+  constructor(private readonly host: CourseHost) {
+    this.root = h("main", "course");
+    this.root.hidden = true;
+    this.mapPage = h("div", "course-map");
+    this.lessonPage = h("div", "lesson");
+    this.lessonPage.hidden = true;
+    this.root.append(this.mapPage, this.lessonPage);
+    host.parent.append(this.root);
+
+    // ---------------------------------------------------------------- 左边：讲解
+    this.side = h("aside", "lesson-side");
+    const sideHead = h("div", "lesson-side-head");
+    const back = h("button", "lesson-back", "‹ 课程地图");
+    back.addEventListener("click", () => this.showMap());
+    this.where = h("span", "lesson-where");
+    const collapse = h("button", "icon-btn lesson-collapse");
+    collapse.title = "收起 / 展开讲解";
+    collapse.innerHTML = icon("chevronDown", 15);
+    collapse.addEventListener("click", () => this.lessonPage.classList.toggle("side-collapsed"));
+    sideHead.append(back, this.where, collapse);
+    this.title = h("h2", "lesson-title");
+    this.body = h("div", "lesson-body");
+    this.summary = h("div", "lesson-summary");
+    const sideScroll = h("div", "lesson-side-scroll");
+    sideScroll.append(this.title, this.body, this.summary);
+    this.side.append(sideHead, sideScroll);
+
+    // ---------------------------------------------------------------- 右边：题目、编辑器、预览和目标
+    const work = h("section", "lesson-work");
+    this.tabs = h("div", "lesson-tabs");
+    this.task = h("div", "lesson-task");
+    this.toolbar = h("div", "lesson-toolbar");
+    this.result = h("div", "lesson-result");
+    this.hints = h("div", "lesson-hints");
+    const main = h("div", "lesson-main");
+    const editorBox = h("div", "lesson-editor");
+    const editorHost = h("div", "lesson-editor-host");
+    this.errors = h("div", "lesson-errors");
+    this.errors.hidden = true;
+    this.toast = h("div", "lesson-toast");
+    this.toast.hidden = true;
+    editorBox.append(editorHost, this.errors, this.toast);
+
+    const views = h("div", "lesson-views");
+    const makeView = (label: string) => {
+      const fig = h("figure", "lesson-view");
+      const caption = h("figcaption", "", label);
+      const box = h("div", "lesson-canvas-box");
+      const wrap = h("div", "lesson-canvas-wrap");
+      const canvas = h("canvas");
+      wrap.append(canvas);
+      box.append(wrap);
+      fig.append(caption, box);
+      views.append(fig);
+      return { fig, box, wrap, canvas };
+    };
+    const previewView = makeView("预览");
+    const targetView = makeView("目标");
+    this.targetView = targetView.fig;
+    this.canvasBoxes = [previewView.box, targetView.box];
+    this.canvasWraps = [previewView.wrap, targetView.wrap];
+    const observer = new ResizeObserver(() => this.fitViews());
+    for (const box of this.canvasBoxes) observer.observe(box);
+    main.append(editorBox, views);
+    work.append(this.tabs, this.task, this.toolbar, this.hints, main);
+    this.lessonPage.append(this.side, work);
+
+    // 预览和目标窗口共用一个时钟：暂停、归零一起动
+    this.preview = new Renderer(previewView.canvas, this.clock);
+    this.target = new Renderer(targetView.canvas, this.clock);
+    this.preview.onStats = (stats) => host.onStats(stats);
+
+    this.editor = createEditor({
+      parent: editorHost,
+      doc: "",
+      settings: host.settings(),
+      onChange: (source, live) => this.onEdit(source, live),
+      onCursor: (info) => host.onCursor(info),
+    });
+  }
+
+  /** 命令面板里的编辑命令（查找、跳转到行）要作用在课页的编辑器上 */
+  get editorView(): EditorView {
+    return this.editor.view;
+  }
+
+  goToLine(line: number): void {
+    this.editor.goToLine(line);
+  }
+
+  // ------------------------------------------------------------ 显示 / 隐藏
+
+  show(): void {
+    this.visible = true;
+    this.root.hidden = false;
+    if (this.onLessonPage) this.startRenderers();
+    void this.reload();
+  }
+
+  hide(): void {
+    this.flushSave();
+    this.visible = false;
+    this.root.hidden = true;
+    this.stopRenderers();
+  }
+
+  destroy(): void {
+    this.hide();
+    this.root.remove();
+  }
+
+  /** 关窗前把还没写盘的进度写掉 */
+  async flush(): Promise<void> {
+    if (!this.saveTimer) return;
+    clearTimeout(this.saveTimer);
+    this.saveTimer = 0;
+    await saveProgress(this.progress);
+  }
+
+  applySettings(settings: EditorSettings): void {
+    this.editor.applySettings(settings);
+    if (this.visible && this.currentSourceKey() !== this.sourceKey) void this.reload();
+  }
+
+  // ------------------------------------------------------------ 时间
+
+  isPaused(): boolean {
+    return this.clock.paused;
+  }
+
+  togglePause(): void {
+    this.clock.paused = !this.clock.paused;
+    this.host.onPauseChanged();
+  }
+
+  resetTime(): void {
+    this.clock.reset();
+  }
+
+  private startRenderers(): void {
+    this.preview.start();
+    this.target.start();
+  }
+
+  private stopRenderers(): void {
+    this.preview.stop();
+    this.target.stop();
+  }
+
+  // ------------------------------------------------------------ 课程地图
+
+  private currentSourceKey(): string {
+    return inTauri() ? this.host.settings().courseDir : "dev";
+  }
+
+  /** 换了课程文件夹或第一次打开：重新扫描，回到地图 */
+  private async reload(): Promise<void> {
+    const key = this.currentSourceKey();
+    if (!this.progressLoaded) {
+      this.progress = await loadProgress();
+      this.progressLoaded = true;
+    }
+    if (key === this.sourceKey && this.map) {
+      if (!this.onLessonPage) this.renderMap();
+      return;
+    }
+    this.sourceKey = key;
+    this.source = inTauri() ? (key ? tauriSource(key) : null) : devSource();
+    this.lesson = null;
+    this.map = null;
+    this.targetFrames.clear();
+    this.showMap();
+    if (!this.source) return;
+    this.map = await loadCourseMap(this.source);
+    if (this.sourceKey === key) this.renderMap();
+  }
+
+  private showMap(): void {
+    this.flushSave();
+    this.onLessonPage = false;
+    this.stopRenderers();
+    this.lessonPage.hidden = true;
+    this.mapPage.hidden = false;
+    this.renderMap();
+  }
+
+  private renderMap(): void {
+    const page = this.mapPage;
+    page.innerHTML = "";
+
+    const head = h("div", "course-map-head");
+    head.append(h("h2", "course-map-title", "课程"));
+    const place = h("span", "course-map-source", this.source?.label ?? "还没有选课程文件夹");
+    place.title = this.source?.label ?? "";
+    head.append(place);
+    if (inTauri()) {
+      const choose = h("button", "btn", this.source ? "换文件夹…" : "选择课程文件夹…");
+      choose.addEventListener("click", () => void this.host.chooseDir());
+      head.append(choose);
+    }
+    if (this.source) {
+      const rescan = h("button", "btn", "重新扫描");
+      rescan.title = "agent 改了课程文件之后点这里";
+      rescan.addEventListener("click", () => {
+        this.sourceKey = "";
+        void this.reload();
+      });
+      head.append(rescan);
+    }
+    const exit = h("button", "btn", "回到自由模式");
+    exit.addEventListener("click", () => this.host.exit());
+    head.append(exit);
+    page.append(head);
+
+    const scroll = h("div", "course-map-scroll");
+    page.append(scroll);
+    if (!this.source) {
+      scroll.append(h("p", "course-empty", "课程文件夹是里面有 course.json 的那个文件夹（仓库里的 course/）。点上面的按钮选一个。"));
+      return;
+    }
+    if (!this.map) {
+      scroll.append(h("p", "course-empty", "正在读课程文件夹…"));
+      return;
+    }
+    if (this.map.problems.length) {
+      const box = h("div", "course-problems");
+      box.append(h("div", "course-problems-title", `课程文件里有 ${this.map.problems.length} 处问题（跑一下 npm run check-course 看全部）：`));
+      for (const p of this.map.problems.slice(0, 12)) box.append(h("div", "course-problem", p));
+      scroll.append(box);
+    }
+
+    this.map.levels.forEach((level, li) => {
+      const section = h("section", "course-level");
+      section.append(h("h3", "course-level-title", `第 ${li + 1} 级 · ${level.title}`));
+      const cards = h("div", "course-cards");
+      if (!level.lessons.length) cards.append(h("div", "course-level-empty", "还没有内容"));
+      for (const entry of level.lessons) cards.append(this.lessonCard(entry));
+      section.append(cards);
+      scroll.append(section);
+    });
+  }
+
+  private lessonCard(entry: LessonEntry): HTMLElement {
+    const done = lessonCompleted(this.progress, entry.id);
+    const open = lessonUnlocked(this.progress, entry.meta);
+    const card = h("button", `course-card ${done ? "done" : open ? "open" : "locked"}`);
+    card.append(h("div", "course-card-index", `第 ${entry.index} 节`), h("div", "course-card-title", entry.meta.title));
+    card.append(h("div", "course-card-summary", entry.meta.summary));
+    let status = done ? "已完成" : "可学";
+    if (!open) {
+      const missing = entry.meta.prerequisites.filter((id) => !lessonCompleted(this.progress, id)).map((id) => this.titleOf(id));
+      status = `未解锁：先完成「${missing.join("」「")}」`;
+      card.disabled = true;
+    }
+    card.append(h("div", "course-card-status", status));
+    card.addEventListener("click", () => void this.openLesson(entry));
+    return card;
+  }
+
+  private titleOf(id: string): string {
+    for (const level of this.map?.levels ?? []) for (const l of level.lessons) if (l.id === id) return l.meta.title;
+    return id;
+  }
+
+  // ------------------------------------------------------------ 课页
+
+  private async openLesson(entry: LessonEntry): Promise<void> {
+    if (!this.source) return;
+    let content: LessonContent;
+    try {
+      content = await loadLesson(this.source, entry);
+    } catch (err) {
+      this.map?.problems.unshift(`打不开 ${entry.folder}/：${String(err)}`);
+      this.renderMap();
+      return;
+    }
+    const rendered = renderLessonMarkdown(content.lesson, math);
+    this.lesson = { entry, content, rendered };
+    this.onLessonPage = true;
+    this.mapPage.hidden = true;
+    this.lessonPage.hidden = false;
+    this.where.textContent = `第 ${entry.level} 级 · 第 ${entry.index} 节`;
+    this.title.textContent = entry.meta.title;
+    this.body.innerHTML = rendered.html;
+    this.body.scrollTop = 0;
+    this.summary.innerHTML = "";
+    this.summary.append(h("span", "lesson-summary-label", "一句话总结"), h("span", "", entry.meta.summary));
+    if (this.visible) this.startRenderers();
+    this.renderFigures(rendered);
+    await this.selectTab("example");
+  }
+
+  /** 讲解里的示意图：在离屏画布上画成静态图 */
+  private renderFigures(rendered: RenderedLesson): void {
+    for (const figure of rendered.figures) {
+      const holder = this.body.querySelector<HTMLElement>(`[data-figure="${figure.index}"]`);
+      const img = holder?.querySelector("img");
+      if (!holder || !img) continue;
+      const outcome = this.shader().figure(figure.source, figure.width, figure.height, figure.time);
+      if (outcome.ok) img.src = outcome.url;
+      else holder.append(h("figcaption", "lesson-figure-error", `示意图 ${figure.index + 1} 编译不过：${firstError(outcome.errors)}`));
+    }
+  }
+
+  private shader(): OffscreenShader {
+    return (this.offscreen ??= new OffscreenShader());
+  }
+
+  private exercise(key: ExerciseKey): ExerciseFiles | undefined {
+    return this.lesson?.content.exercises.find((e) => e.key === key);
+  }
+
+  private tabUnlocked(tab: Tab): boolean {
+    if (!this.lesson || tab === "example" || tab === "challenge") return true;
+    return fillUnlocked(this.progress, this.lesson.entry.id, tab);
+  }
+
+  private async selectTab(tab: Tab): Promise<void> {
+    if (!this.lesson || !this.tabUnlocked(tab)) return;
+    this.flushSave();
+    const { content } = this.lesson;
+    this.tab = tab;
+    this.hintsShown = 0;
+    this.verdict = null;
+    this.result.textContent = "";
+    this.result.className = "lesson-result";
+
+    this.loading = true;
+    if (tab === "example") {
+      this.editor.load(content.example);
+      this.targetView.hidden = true;
+    } else {
+      const files = this.exercise(tab)!;
+      const code = await this.savedCode(tab, files);
+      this.editor.load(code, [lockedEditing(editableSpans, () => this.flash(LOCKED_HINT))]);
+      this.targetView.hidden = false;
+      const errors = this.target.compile(files.answer).filter((d) => d.severity === "error");
+      if (errors.length) this.flash(`参考答案编译不过（课程文件的问题）：${firstError(errors)}`, 6000);
+    }
+    this.loading = false;
+
+    this.layoutViews();
+    this.renderTabs();
+    this.renderTask();
+    this.renderToolbar();
+    this.compilePreview();
+    this.editor.focus();
+  }
+
+  /** 这道题要放进编辑器的代码：没存过就是题目；存过且题目没改就接着写；题目改过了让你选保留还是重置 */
+  private async savedCode(key: ExerciseKey, files: ExerciseFiles): Promise<string> {
+    const id = this.lesson!.entry.id;
+    const record = exerciseProgress(this.progress, id, key);
+    const hash = hashText(files.template);
+    if (record.code === null) return files.template;
+    if (record.hash === hash) return record.code;
+
+    const old = regionContents(record.code);
+    const merged = old && fillRegions(files.template, old);
+    const keep = await this.askKeepOrReset(merged !== null);
+    const code = keep && merged !== null ? merged : files.template;
+    updateExercise(this.progress, id, key, { code: keep ? code : null, hash });
+    this.scheduleSave();
+    return code;
+  }
+
+  private askKeepOrReset(canKeep: boolean): Promise<boolean> {
+    return new Promise((resolve) => {
+      const overlay = h("div", "overlay course-dialog-overlay");
+      const dialog = h("div", "course-dialog");
+      dialog.append(h("h3", "", "这道题改过了"));
+      dialog.append(
+        h(
+          "p",
+          "",
+          canKeep
+            ? "课程文件更新了这道题。「保留」把你在 TODO 区里写的内容搬进新题目，锁定的部分换成新的；「重置」从新题目重新开始。两种都不改通过状态。"
+            : "课程文件更新了这道题，TODO 区的个数变了，你写的内容搬不过去，只能从新题目重新开始。通过状态不变。",
+        ),
+      );
+      const buttons = h("div", "course-dialog-buttons");
+      const done = (keep: boolean) => {
+        overlay.remove();
+        resolve(keep);
+      };
+      if (canKeep) {
+        const keep = h("button", "btn primary", "保留");
+        keep.addEventListener("click", () => done(true));
+        buttons.append(keep);
+      }
+      const reset = h("button", `btn${canKeep ? "" : " primary"}`, "重置");
+      reset.addEventListener("click", () => done(false));
+      buttons.append(reset);
+      dialog.append(buttons);
+      overlay.append(dialog);
+      document.body.append(overlay);
+      buttons.querySelector<HTMLButtonElement>("button")?.focus();
+    });
+  }
+
+  /** 预览和目标窗口按这道题判定尺寸的比例显示 */
+  private layoutViews(): void {
+    this.aspect = this.tab === "example" || !this.lesson ? [1, 1] : exerciseConfig(this.lesson.entry.meta, this.tab).size;
+    this.fitViews();
+  }
+
+  /** 在各自的格子里按比例放下最大的画布；渲染器每帧按画布的显示尺寸调分辨率 */
+  private fitViews(): void {
+    const ratio = this.aspect[0] / this.aspect[1];
+    this.canvasBoxes.forEach((box, i) => {
+      const width = Math.max(0, Math.min(box.clientWidth, box.clientHeight * ratio));
+      this.canvasWraps[i].style.width = `${Math.floor(width)}px`;
+      this.canvasWraps[i].style.height = `${Math.floor(width / ratio)}px`;
+    });
+  }
+
+  private renderTabs(): void {
+    this.tabs.innerHTML = "";
+    if (!this.lesson) return;
+    const { entry, content } = this.lesson;
+    const make = (tab: Tab, label: string) => {
+      const button = h("button", `lesson-tab${tab === this.tab ? " on" : ""}`);
+      button.append(h("span", "", label));
+      if (tab !== "example") {
+        const record = exerciseProgress(this.progress, entry.id, tab);
+        if (!this.tabUnlocked(tab)) {
+          button.disabled = true;
+          button.title = "先过了上一道填空";
+          button.append(h("span", "lesson-tab-mark locked", "锁"));
+        } else if (record.status === "passed") {
+          button.append(h("span", "lesson-tab-mark passed", record.passMode === "manual" ? "✓ 手动" : "✓"));
+        } else if (record.status === "doing") {
+          button.append(h("span", "lesson-tab-mark doing", "●"));
+        }
+      }
+      button.addEventListener("click", () => void this.selectTab(tab));
+      this.tabs.append(button);
+    };
+    make("example", "示例");
+    for (const e of content.exercises) make(e.key, EXERCISE_LABELS[e.key]);
+  }
+
+  private renderTask(): void {
+    this.task.innerHTML = "";
+    if (!this.lesson) return;
+    if (this.tab === "example") {
+      this.task.append(h("p", "", "示例：随便改、随便拧滑条，不会保存，下次打开还是原样。"));
+    } else if (this.tab === "challenge") {
+      const statement = h("div", "lesson-statement");
+      statement.innerHTML = renderLessonMarkdown(this.lesson.content.challengeText, math).html;
+      this.task.append(statement);
+      this.task.append(h("p", "lesson-task-note", "从零写：库函数以外的代码都可以改。写好了点「检查」；自己觉得和目标一样了，也可以点「我觉得一样了」。"));
+    } else {
+      this.task.append(h("p", "", "改 TODO 区里的代码（其余是锁定的），让左边的预览和右边的目标一样，然后点「检查」。"));
+    }
+  }
+
+  private renderToolbar(): void {
+    this.toolbar.innerHTML = "";
+    this.hints.innerHTML = "";
+    if (!this.lesson) return;
+    const tab = this.tab;
+    if (tab === "example") {
+      const restore = h("button", "btn", "还原示例");
+      restore.addEventListener("click", () => void this.selectTab("example"));
+      this.toolbar.append(restore, this.result);
+      return;
+    }
+    const check = h("button", "btn primary", "检查");
+    check.addEventListener("click", () => this.check());
+    this.toolbar.append(check);
+
+    const hints = exerciseConfig(this.lesson.entry.meta, tab).hints;
+    if (hints.length) {
+      const hint = h("button", "btn", this.hintsShown ? `再给一条提示（${this.hintsShown}/${hints.length}）` : `提示（${hints.length} 条）`);
+      hint.disabled = this.hintsShown >= hints.length;
+      hint.addEventListener("click", () => {
+        this.hintsShown++;
+        this.renderToolbar();
+      });
+      this.toolbar.append(hint);
+      for (const text of hints.slice(0, this.hintsShown)) {
+        const item = h("div", "lesson-hint");
+        item.innerHTML = renderLessonMarkdown(text, math).html;
+        this.hints.append(item);
+      }
+    }
+    const reset = h("button", "btn", "重置本题");
+    reset.addEventListener("click", () => this.resetExercise());
+    this.toolbar.append(reset);
+    if (tab === "challenge") {
+      const manual = h("button", "btn", "我觉得一样了");
+      manual.title = "自动判定过不了、但你觉得和目标一样时点这里，进度里记成手动通过";
+      manual.addEventListener("click", () => this.manualPass());
+      this.toolbar.append(manual);
+    }
+    this.toolbar.append(this.result);
+  }
+
+  // ------------------------------------------------------------ 编辑、编译、保存
+
+  private onEdit(source: string, live: boolean): void {
+    if (this.loading || !this.lesson) return;
+    if (live) {
+      if (!this.compileFrame) {
+        this.compileFrame = requestAnimationFrame(() => {
+          this.compileFrame = 0;
+          this.compilePreview();
+        });
+      }
+    } else {
+      clearTimeout(this.compileTimer);
+      this.compileTimer = window.setTimeout(() => this.compilePreview(), this.host.settings().compileDelay);
+    }
+    if (this.tab === "example") return;
+    const files = this.exercise(this.tab)!;
+    const record = exerciseProgress(this.progress, this.lesson.entry.id, this.tab);
+    const status = record.status === "passed" || source === files.template ? record.status : "doing";
+    updateExercise(this.progress, this.lesson.entry.id, this.tab, { code: source, hash: hashText(files.template), status });
+    if (status !== record.status) this.renderTabs();
+    this.scheduleSave();
+  }
+
+  private compilePreview(): void {
+    const diagnostics = this.preview.compile(this.editor.getSource());
+    this.editor.setProblems(diagnostics);
+    const errors = diagnostics.filter((d) => d.severity === "error");
+    this.errors.hidden = !errors.length;
+    this.errors.textContent = errors.length
+      ? `编译不过${errors.length > 1 ? `（${errors.length} 个错误）` : ""}：${firstError(errors)}；预览停在上一次能编译的画面`
+      : "";
+  }
+
+  private scheduleSave(): void {
+    clearTimeout(this.saveTimer);
+    this.saveTimer = window.setTimeout(() => {
+      this.saveTimer = 0;
+      void saveProgress(this.progress);
+    }, SAVE_DEBOUNCE_MS);
+  }
+
+  private flushSave(): void {
+    if (!this.saveTimer) return;
+    clearTimeout(this.saveTimer);
+    this.saveTimer = 0;
+    void saveProgress(this.progress);
+  }
+
+  /** 编辑器角上的轻提示，过一会儿自己消失 */
+  private flash(text: string, ms = 1800): void {
+    this.toast.textContent = text;
+    this.toast.hidden = false;
+    clearTimeout(this.toastTimer);
+    this.toastTimer = window.setTimeout(() => (this.toast.hidden = true), ms);
+  }
+
+  private setResult(text: string, kind: "pass" | "fail" | "info"): void {
+    this.result.className = `lesson-result ${kind}`;
+    this.result.textContent = text;
+  }
+
+  // ------------------------------------------------------------ 检查、重置、手动通过
+
+  private check(): void {
+    if (!this.lesson || this.tab === "example") return;
+    const key = this.tab;
+    const { entry } = this.lesson;
+    const files = this.exercise(key)!;
+    const [width, height] = exerciseConfig(entry.meta, key).size;
+    const tolerance = toleranceFor(entry.meta, key);
+    const record = updateExercise(this.progress, entry.id, key, {
+      attempts: exerciseProgress(this.progress, entry.id, key).attempts + 1,
+    });
+    if (record.status === "todo") updateExercise(this.progress, entry.id, key, { status: "doing" });
+    this.scheduleSave();
+
+    const cacheKey = `${entry.id}/${key}/${width}x${height}/${hashText(files.answer)}`;
+    let target = this.targetFrames.get(cacheKey);
+    if (!target) {
+      const outcome = this.shader().render(files.answer, width, height, JUDGE_TIMES);
+      if (!outcome.ok) return this.setResult(`参考答案编译不过（课程文件的问题）：${firstError(outcome.errors)}`, "fail");
+      target = outcome.frames;
+      this.targetFrames.set(cacheKey, target);
+    }
+    const student = this.shader().render(this.editor.getSource(), width, height, JUDGE_TIMES);
+    if (!student.ok) {
+      this.renderTabs();
+      return this.setResult(`编译不过，先修好再检查。${firstError(student.errors)}`, "fail");
+    }
+
+    const verdict = judgeFrames(student.frames, target, width, height, tolerance);
+    this.verdict = verdict;
+    if (verdict.pass) {
+      const now = new Date().toISOString();
+      const before = exerciseProgress(this.progress, entry.id, key);
+      updateExercise(this.progress, entry.id, key, { status: "passed", passMode: "auto", passedAt: before.passedAt ?? now });
+      this.flushSave();
+      this.setResult(key === "challenge" ? "通过了！本节完成 ✓" : "通过了 ✓", "pass");
+    } else {
+      const failed = verdict.frames.filter((f) => !f.comparison.pass);
+      const blocks = failed[0].comparison.blocks.filter((b) => !b.pass).length;
+      this.setResult(`还不一样：${failed.length} 个时间点没过，第 ${failed[0].time} 秒有 ${blocks} 块差得多`, "fail");
+      const look = h("button", "lesson-link", "看对比");
+      look.addEventListener("click", () => this.showVerdict());
+      this.result.append(look);
+      this.showVerdict();
+    }
+    this.renderTabs();
+  }
+
+  private resetExercise(): void {
+    if (!this.lesson || this.tab === "example") return;
+    if (!window.confirm("把这道题换回题目文件的原样？TODO 区里写的会丢掉，通过状态不变。")) return;
+    const key = this.tab;
+    const files = this.exercise(key)!;
+    updateExercise(this.progress, this.lesson.entry.id, key, { code: null, hash: hashText(files.template) });
+    this.flushSave();
+    void this.selectTab(key);
+  }
+
+  private manualPass(): void {
+    if (!this.lesson || this.tab !== "challenge") return;
+    const record = exerciseProgress(this.progress, this.lesson.entry.id, "challenge");
+    if (record.status === "passed") return this.setResult(record.passMode === "manual" ? "已经手动通过了" : "已经自动通过了", "info");
+    if (!window.confirm("标记成手动通过？本节算完成，进度里记成「手动通过」，和自动判定通过的分开记。")) return;
+    updateExercise(this.progress, this.lesson.entry.id, "challenge", {
+      status: "passed",
+      passMode: "manual",
+      passedAt: record.passedAt ?? new Date().toISOString(),
+    });
+    this.flushSave();
+    this.setResult("已标记为手动通过，本节完成 ✓", "pass");
+    this.renderTabs();
+  }
+
+  /** 三联图：学员结果 · 目标 · 差异热力图；默认显示第一个没过的时间点，可以切 */
+  private showVerdict(): void {
+    const verdict = this.verdict;
+    if (!verdict || !this.lesson || this.tab === "example") return;
+    const tolerance = toleranceFor(this.lesson.entry.meta, this.tab);
+    const overlay = h("div", "overlay course-dialog-overlay");
+    const dialog = h("div", "course-result");
+    const head = h("div", "course-result-head");
+    head.append(h("h3", "", "学员结果 · 目标 · 差异热力图"));
+    const times = h("div", "segmented course-result-times");
+    const close = h("button", "icon-btn");
+    close.title = "关闭 (Esc)";
+    close.innerHTML = icon("close");
+    head.append(times, close);
+    const images = h("div", "course-result-images");
+    const note = h("div", "course-result-note");
+    dialog.append(head, images, note);
+    overlay.append(dialog);
+
+    const show = (i: number) => {
+      const frame = verdict.frames[i];
+      times.querySelectorAll("button").forEach((b, j) => b.classList.toggle("on", j === i));
+      images.innerHTML = "";
+      const figure = (label: string, canvas: HTMLCanvasElement, pixelated = false) => {
+        const fig = h("figure", "course-result-image");
+        canvas.style.aspectRatio = `${verdict.width} / ${verdict.height}`;
+        if (pixelated) canvas.classList.add("pixelated");
+        fig.append(canvas, h("figcaption", "", label));
+        images.append(fig);
+      };
+      figure("学员结果", pixelsToCanvas(frame.student, verdict.width, verdict.height));
+      figure("目标", pixelsToCanvas(frame.target, verdict.width, verdict.height));
+      figure("差异热力图", heatmapCanvas(frame.comparison, tolerance), true);
+      const bad = frame.comparison.blocks.filter((b) => !b.pass);
+      const scale = this.tab === "challenge" ? `（挑战先缩小到 1/${tolerance.downscale} 再模糊后比，热力图是缩小后的）` : "";
+      note.textContent = bad.length
+        ? `第 ${frame.time} 秒：${bad.length} 块没过（黄框，每块 16×16 像素）${scale}。越红差得越多，满红是差超过 ${tolerance.threshold}/255 的像素；一块里这样的像素超过 ${tolerance.maxOver} 个，或者平均差超过 ${tolerance.mean}，这块就不过。`
+        : `第 ${frame.time} 秒这一帧过了${scale}。`;
+    };
+    verdict.frames.forEach((frame, i) => {
+      const b = h("button", "", `${frame.time} 秒 ${frame.comparison.pass ? "✓" : "✗"}`);
+      b.addEventListener("click", () => show(i));
+      times.append(b);
+    });
+    const done = () => overlay.remove();
+    close.addEventListener("click", done);
+    overlay.addEventListener("mousedown", (e) => {
+      if (e.target === overlay) done();
+    });
+    overlay.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        done();
+      }
+    });
+    document.body.append(overlay);
+    show(Math.max(0, verdict.frames.findIndex((f) => !f.comparison.pass)));
+    dialog.tabIndex = -1;
+    dialog.focus();
+  }
+}

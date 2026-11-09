@@ -8,7 +8,8 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "tauri": "tauri",
-    "test": "vitest run"
+    "test": "vitest run",
+    "check-course": "vitest run src/course/content.test.ts"
   },
   "dependencies": {
     "@codemirror/autocomplete": "^6.18.6",

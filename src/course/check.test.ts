@@ -1,0 +1,102 @@
+import { describe, expect, it } from "vitest";
+import { checkCourse, topLevelFunctions, type CourseFiles } from "./check";
+
+const LIB = `// 公共函数库
+float sdCircle(vec2 p, float r) {
+    return length(p) - r;
+}
+`;
+
+const SD = LIB.split("\n").slice(1, 4).join("\n");
+
+const fillTemplate = (todo: string) => `${SD}
+
+void mainImage(out vec4 fragColor, in vec2 fragCoord) {
+    vec2 p = (2.0 * fragCoord - iResolution.xy) / iResolution.y;
+    // TODO 开始
+${todo}
+    // TODO 结束
+    fragColor = vec4(vec3(v), 1.0);
+}
+`;
+
+/** 一套能通过校验的最小课程，测试里在它上面改出各种问题 */
+function course(): CourseFiles {
+  const folder = "L1-01-circle";
+  return {
+    "course.json": JSON.stringify({ levels: [{ title: "坐标与颜色", lessons: ["circle", "second"] }] }),
+    "common.glsl": LIB,
+    [`${folder}/meta.json`]: JSON.stringify({ id: "circle", title: "圆", summary: "离圆心多远。", prerequisites: [] }),
+    [`${folder}/lesson.md`]: "# 圆",
+    [`${folder}/example.glsl`]: `${SD}\nvoid mainImage(out vec4 fragColor, in vec2 fragCoord) { fragColor = vec4(1.0); }`,
+    [`${folder}/fill-1.glsl`]: fillTemplate("    float v = 0.5;"),
+    [`${folder}/fill-1.answer.glsl`]: fillTemplate("    float v = step(sdCircle(p, 0.5), 0.0);"),
+    [`${folder}/fill-2.glsl`]: fillTemplate("    float v = 0.5;"),
+    [`${folder}/fill-2.answer.glsl`]: fillTemplate("    float v = smoothstep(0.01, -0.01, sdCircle(p, 0.5));"),
+    [`${folder}/challenge.start.glsl`]: `${SD}\n\n// TODO 开始\nvoid mainImage(out vec4 fragColor, in vec2 fragCoord) {\n}\n// TODO 结束\n`,
+    [`${folder}/challenge.glsl`]: `${SD}\n\nvoid mainImage(out vec4 fragColor, in vec2 fragCoord) {\n    fragColor = vec4(1.0);\n}\n`,
+    [`${folder}/challenge.md`]: "画一个圆",
+    "L1-02-second/meta.json": JSON.stringify({ id: "second", title: "第二节", summary: "……", prerequisites: ["circle"] }),
+    "L1-02-second/lesson.md": "# 第二节",
+    "L1-02-second/example.glsl": "void mainImage(out vec4 fragColor, in vec2 fragCoord) {}",
+    "L1-02-second/fill-1.glsl": "// TODO 开始\nx\n// TODO 结束",
+    "L1-02-second/fill-1.answer.glsl": "// TODO 开始\ny\n// TODO 结束",
+    "L1-02-second/fill-2.glsl": "// TODO 开始\nx\n// TODO 结束",
+    "L1-02-second/fill-2.answer.glsl": "// TODO 开始\nz\n// TODO 结束",
+    "L1-02-second/challenge.start.glsl": "// TODO 开始\nvoid mainImage(out vec4 fragColor, in vec2 fragCoord) {}\n// TODO 结束",
+    "L1-02-second/challenge.glsl": "void mainImage(out vec4 fragColor, in vec2 fragCoord) {}",
+    "L1-02-second/challenge.md": "……",
+  };
+}
+
+const problemsAfter = (change: (files: CourseFiles) => void) => {
+  const files = course();
+  change(files);
+  return checkCourse(files).join("\n");
+};
+
+describe("课程内容的校验", () => {
+  it("一套正确的课程没有问题", () => {
+    expect(checkCourse(course())).toEqual([]);
+  });
+
+  it("顶层函数：从返回类型到结尾的花括号，注释、结构体、全局变量不算", () => {
+    const fns = topLevelFunctions(`// float fake(float x) { }\nstruct S { float a; };\nconst vec3 C = vec3(1.0);\nhighp float f(float x) { if (x > 0.0) { return x; } return 0.0; }\nvoid mainImage(out vec4 c, in vec2 p) {}`);
+    expect(fns.map((f) => f.name)).toEqual(["f", "mainImage"]);
+    expect(fns[0].text).toBe("highp float f(float x) { if (x > 0.0) { return x; } return 0.0; }");
+  });
+
+  it("库函数抄得和正本不一样、或者抄进了 TODO 区，都报出来", () => {
+    expect(problemsAfter((f) => (f["L1-01-circle/example.glsl"] = f["L1-01-circle/example.glsl"].replace("- r", "-r")))).toMatch(/example\.glsl 的 sdCircle 和 common\.glsl 里的不一样/);
+    expect(
+      problemsAfter((f) => {
+        f["L1-02-second/challenge.start.glsl"] = `// TODO 开始\n${SD}\nvoid mainImage(out vec4 fragColor, in vec2 fragCoord) {}\n// TODO 结束`;
+      }),
+    ).toMatch(/sdCircle 在 TODO 区里/);
+  });
+
+  it("答案和题目在 TODO 区外不一样、TODO 区个数不一样，都报出来", () => {
+    expect(problemsAfter((f) => (f["L1-01-circle/fill-1.answer.glsl"] = f["L1-01-circle/fill-1.answer.glsl"].replace("1.0);", "0.5);")))).toMatch(/TODO 区以外不一样/);
+    expect(problemsAfter((f) => (f["L1-02-second/fill-1.answer.glsl"] = "// TODO 开始\ny\n// TODO 结束\n// TODO 开始\ny\n// TODO 结束"))).toMatch(/有 2 个 TODO 区/);
+  });
+
+  it("挑战骨架：TODO 区只能有一个，库函数要和参考答案用的是同一组", () => {
+    expect(problemsAfter((f) => (f["L1-01-circle/challenge.start.glsl"] = "// TODO 开始\nvoid mainImage(out vec4 fragColor, in vec2 fragCoord) {}\n// TODO 结束"))).toMatch(/不是同一组/);
+    expect(problemsAfter((f) => (f["L1-02-second/challenge.start.glsl"] = "void mainImage(out vec4 fragColor, in vec2 fragCoord) {}"))).toMatch(/正好有一个 TODO 区/);
+  });
+
+  it("结构：文件夹名和 course.json 对不上、前置节排在后面、缺文件、填空不成对", () => {
+    expect(
+      problemsAfter((f) => {
+        for (const key of Object.keys(f).filter((k) => k.startsWith("L1-02-second/"))) {
+          f[key.replace("L1-02-second", "L1-05-second")] = f[key];
+          delete f[key];
+        }
+      }),
+    ).toMatch(/文件夹名应该是 L1-02-second/);
+    expect(problemsAfter((f) => (f["course.json"] = JSON.stringify({ levels: [{ title: "x", lessons: ["second", "circle"] }] })))).toMatch(/前置节 circle 要排在这一节前面/);
+    expect(problemsAfter((f) => delete f["L1-01-circle/challenge.md"])).toMatch(/没有 challenge\.md/);
+    expect(problemsAfter((f) => delete f["L1-01-circle/fill-2.answer.glsl"])).toMatch(/有 fill-2\.glsl 但没有 fill-2\.answer\.glsl/);
+    expect(problemsAfter((f) => (f["L9-01-lost/meta.json"] = JSON.stringify({ id: "lost", title: "x", summary: "y" })))).toMatch(/L9-01-lost\/ 不在 course\.json 里/);
+  });
+});

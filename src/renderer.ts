@@ -50,6 +50,46 @@ interface LinkedProgram {
 export const CHANNEL_COUNT = 4;
 
 /**
+ * 时间和帧序号。默认每个渲染器自己一个；课程模式的预览和目标窗口共用一个，暂停、归零一起动。
+ * 共用时两个渲染器各跑各的 rAF，同一帧拿到的时间戳相同：按时间戳去重，一帧只推进一次。
+ */
+export class Clock {
+  elapsed = 0;
+  frameIndex = 0;
+  paused = false;
+  private lastTick = 0;
+  private lastDt = 0;
+  private counted = -1;
+
+  /** 渲染循环开始时调用：下一帧的耗时从现在算起 */
+  restart(now: number): void {
+    this.lastTick = now;
+  }
+
+  /** 推进到这一帧，返回上一帧耗时（秒）；同一个时间戳只推进一次 */
+  advance(now: number): number {
+    if (now !== this.lastTick) {
+      this.lastDt = Math.min((now - this.lastTick) / 1000, 0.25);
+      this.lastTick = now;
+      if (!this.paused) this.elapsed += this.lastDt;
+    }
+    return this.lastDt;
+  }
+
+  /** 这一帧画成功了：帧序号加一（暂停时不加）；同一个时间戳只加一次 */
+  countFrame(now: number): void {
+    if (now === this.counted) return;
+    this.counted = now;
+    if (!this.paused) this.frameIndex++;
+  }
+
+  reset(): void {
+    this.elapsed = 0;
+    this.frameIndex = 0;
+  }
+}
+
+/**
  * 只负责画面：编译片段着色器、维护 4 个纹理槽、驱动 rAF 循环。
  *
  * 编译失败时不会替换 program，因此画面停留在上一次成功的着色器上，不会黑屏。
@@ -73,10 +113,7 @@ export class Renderer {
   /** 刚按下的那一帧 iMouse.w 为正，之后变负。 */
   private mouseClicked = false;
 
-  private elapsed = 0;
-  private frameIndex = 0;
-  private lastTick = 0;
-  private paused = false;
+  private readonly clock: Clock;
   private rafId = 0;
 
   private frameCount = 0;
@@ -86,7 +123,12 @@ export class Renderer {
   /** 每帧结束后回调，用于刷新工具栏上的读数。 */
   onStats: ((stats: FrameStats) => void) | null = null;
 
-  constructor(private readonly canvas: HTMLCanvasElement) {
+  /** clock：和别的渲染器共用的时钟（课程模式的预览和目标窗口）；不给就自己建一个 */
+  constructor(
+    private readonly canvas: HTMLCanvasElement,
+    clock?: Clock,
+  ) {
+    this.clock = clock ?? new Clock();
     const gl = canvas.getContext("webgl2", {
       alpha: false,
       antialias: false,
@@ -303,28 +345,27 @@ export class Renderer {
   }
 
   setPaused(paused: boolean): void {
-    this.paused = paused;
+    this.clock.paused = paused;
   }
 
   isPaused(): boolean {
-    return this.paused;
+    return this.clock.paused;
   }
 
   resetTime(): void {
-    this.elapsed = 0;
-    this.frameIndex = 0;
+    this.clock.reset();
   }
 
   getTime(): number {
-    return this.elapsed;
+    return this.clock.elapsed;
   }
 
   // ---------------------------------------------------------------- 循环
 
   start(): void {
     if (this.rafId) return;
-    this.lastTick = performance.now();
-    this.fpsWindowStart = this.lastTick;
+    this.fpsWindowStart = performance.now();
+    this.clock.restart(this.fpsWindowStart);
     const loop = (now: number) => {
       this.rafId = requestAnimationFrame(loop);
       this.frame(now);
@@ -370,14 +411,14 @@ export class Renderer {
     const daySeconds =
       date.getHours() * 3600 + date.getMinutes() * 60 + date.getSeconds() + date.getMilliseconds() / 1000;
     const fixed = fixedTime !== undefined;
-    const time = fixed ? fixedTime : this.elapsed;
+    const time = fixed ? fixedTime : this.clock.elapsed;
     this.channelTime.fill(time);
 
     if (u.iResolution) gl.uniform3f(u.iResolution, width, height, 1);
     if (u.iTime) gl.uniform1f(u.iTime, time);
-    if (u.iTimeDelta) gl.uniform1f(u.iTimeDelta, fixed ? 1 / 60 : this.paused ? 0 : dt);
+    if (u.iTimeDelta) gl.uniform1f(u.iTimeDelta, fixed ? 1 / 60 : this.clock.paused ? 0 : dt);
     if (u.iFrameRate) gl.uniform1f(u.iFrameRate, fixed ? 60 : this.fps);
-    if (u.iFrame) gl.uniform1i(u.iFrame, fixed ? Math.round(time * 60) : this.frameIndex);
+    if (u.iFrame) gl.uniform1i(u.iFrame, fixed ? Math.round(time * 60) : this.clock.frameIndex);
     if (u.iChannelTime) gl.uniform1fv(u.iChannelTime, this.channelTime);
     if (u.iChannelResolution) gl.uniform3fv(u.iChannelResolution, this.channelResolution);
     if (u.iMouse) {
@@ -431,23 +472,51 @@ export class Renderer {
       dataUrl: out.toDataURL("image/jpeg", quality),
       width: out.width,
       height: out.height,
-      time: fixedTime ?? this.elapsed,
+      time: fixedTime ?? this.clock.elapsed,
       pixels: ctx.getImageData(0, 0, out.width, out.height).data,
     };
+  }
+
+  /**
+   * 课程模式的判定和示意图用：按固定时间（uniform 的约定和截帧自检一样，见 render）把用户代码画进一张
+   * width×height 的 8 位纹理，读回 RGBA 像素。和屏幕上看到的一样，超出 0..1 的部分被截断。
+   * 第一行是画面最下面一行（和 gl_FragCoord 一样）。没有能画的着色器时返回 null；不碰画布和探针。
+   */
+  renderToPixels(width: number, height: number, time: number): Uint8Array | null {
+    const gl = this.gl;
+    if (!this.program) return null;
+    const texture = gl.createTexture()!;
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    const framebuffer = gl.createFramebuffer()!;
+    gl.bindFramebuffer(gl.FRAMEBUFFER, framebuffer);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, texture, 0);
+    gl.viewport(0, 0, width, height);
+
+    let pixels: Uint8Array | null = null;
+    if (this.render(width, height, 0, time, false)) {
+      pixels = new Uint8Array(width * height * 4);
+      gl.readPixels(0, 0, width, height, gl.RGBA, gl.UNSIGNED_BYTE, pixels);
+    }
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.deleteFramebuffer(framebuffer);
+    gl.deleteTexture(texture);
+    return pixels;
   }
 
   private frame(now: number): void {
     const gl = this.gl;
 
-    const dt = Math.min((now - this.lastTick) / 1000, 0.25);
-    this.lastTick = now;
-    if (!this.paused) this.elapsed += dt;
+    const dt = this.clock.advance(now);
 
     const [width, height] = this.resize();
 
     if (this.render(width, height, dt)) {
       this.mouseClicked = false;
-      if (!this.paused) this.frameIndex++;
+      this.clock.countFrame(now);
     } else {
       gl.clearColor(0, 0, 0, 1);
       gl.clear(gl.COLOR_BUFFER_BIT);
@@ -459,6 +528,6 @@ export class Renderer {
       this.frameCount = 0;
       this.fpsWindowStart = now;
     }
-    this.onStats?.({ time: this.elapsed, fps: this.fps, width, height });
+    this.onStats?.({ time: this.clock.elapsed, fps: this.fps, width, height });
   }
 }

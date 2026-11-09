@@ -1,0 +1,12 @@
+{
+  "levels": [
+    { "title": "坐标与颜色", "lessons": ["uv-gradient", "step-smoothstep", "mix-color"] },
+    { "title": "形状", "lessons": [] },
+    { "title": "时间", "lessons": [] },
+    { "title": "扭曲", "lessons": [] },
+    { "title": "噪声", "lessons": [] },
+    { "title": "合成", "lessons": [] },
+    { "title": "2D 游戏常用招式", "lessons": [] },
+    { "title": "进阶花样", "lessons": [] }
+  ]
+}

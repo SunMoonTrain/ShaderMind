@@ -57,6 +57,11 @@ export interface EditorSettings {
 
   /** 公式视图：工具栏多一个按钮，点它打开公式浮窗。关闭时没有这个按钮，也不加载解析器和 KaTeX，其余行为和没有这个功能时一样 */
   formulaView: boolean;
+
+  /** 课程模式：工具栏多一个「课程」按钮。关闭时没有入口，也不扫描课程文件夹，其余行为和没有这个功能时一样 */
+  courseMode: boolean;
+  /** 课程文件夹（里面有 course.json）；空的时候进课程模式先让你选 */
+  courseDir: string;
 }
 
 export interface FontPreset {
@@ -114,6 +119,8 @@ export const DEFAULT_SETTINGS: EditorSettings = {
   aiCaptureWidth: 512,
   aiCaptureQuality: 0.85,
   formulaView: false,
+  courseMode: false,
+  courseDir: "",
 };
 
 export const FONT_SIZE_RANGE = { min: 9, max: 32 };
@@ -233,5 +240,7 @@ export function sanitizeSettings(value: unknown): EditorSettings {
     aiCaptureQuality:
       Math.round(clampNum(r.aiCaptureQuality, AI_CAPTURE_QUALITY_RANGE.min, AI_CAPTURE_QUALITY_RANGE.max, d.aiCaptureQuality) * 100) / 100,
     formulaView: bool(r.formulaView, d.formulaView),
+    courseMode: bool(r.courseMode, d.courseMode),
+    courseDir: typeof r.courseDir === "string" ? r.courseDir.trim() : d.courseDir,
   };
 }

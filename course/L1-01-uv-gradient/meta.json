@@ -1,0 +1,23 @@
+{
+  "id": "uv-gradient",
+  "title": "uv 与渐变",
+  "prerequisites": [],
+  "summary": "每个像素只问一句「我在哪」：fragCoord 除以画布尺寸得到 0 到 1 的 uv，拿 uv 算出颜色就是渐变。",
+  "exercises": {
+    "fill-1": {
+      "hints": ["fragCoord 是像素坐标，除以 iResolution.xy 就落到 0 到 1。", "只有一行：`vec2 uv = fragCoord / iResolution.xy;`"]
+    },
+    "fill-2": {
+      "hints": ["左边白、右边黑：亮度要随 uv.x 变大而变小。", "uv.x 从 0 到 1，那 `1.0 - uv.x` 呢？"]
+    },
+    "fill-3": {
+      "hints": ["沿对角线变亮：左下最暗、右上最亮，要同时看 uv.x 和 uv.y。", "两者的平均：`(uv.x + uv.y) * 0.5`。"]
+    },
+    "challenge": {
+      "hints": [
+        "底部颜色加上「两种颜色之差乘 uv.y」，就是从底到顶的线性过渡。",
+        "`vec3 col = bottom + (top - bottom) * uv.y;` 底部和顶部的颜色照题面写。"
+      ]
+    }
+  }
+}
