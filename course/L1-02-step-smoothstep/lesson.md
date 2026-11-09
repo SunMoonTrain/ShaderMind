@@ -34,13 +34,15 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     col = mix(col, vec3(0.35), smoothstep(1.5 * px, 0.0, grid));
     float s1 = step(0.5, p.x);
     float s2 = smoothstep(0.3, 0.7, p.x);
-    col = mix(col, vec3(1.0, 0.6, 0.2), smoothstep(3.0 * px, 0.0, abs(p.y - s1)));
     col = mix(col, vec3(0.3, 0.75, 1.0), smoothstep(3.0 * px, 0.0, abs(p.y - s2)));
+    // step 画在上面、细一点，在 0.5 处补上竖着的一段：一刀跳上去
+    float jump = length(vec2(p.x - 0.5, max(max(-p.y, p.y - 1.0), 0.0)));
+    col = mix(col, vec3(1.0, 0.6, 0.2), smoothstep(1.5 * px, 0.0, min(abs(p.y - s1), jump)));
     fragColor = vec4(col, 1.0);
 }
 ```
 
-把 e0 和 e1 反过来写（e0 大于 e1），曲线就从 1 降到 0。画「离边界越远越暗」时常这么用，到第 2 级画形状时会天天见到。
+把 e0 和 e1 反过来写（e0 大于 e1），照上面的公式算，曲线就从 1 降到 0：x 越小，值越大。到第 2 级画形状时会天天见到：离边界的距离越小（越往里），值越大。GLSL 规范其实没规定 e0 大于 e1 时的结果，但常见的实现都照这个公式算，课程里统一这么写。
 
 ## 两个 smoothstep 相减：一条带子
 

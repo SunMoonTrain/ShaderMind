@@ -42,7 +42,7 @@ sin 本来就一遍遍重复，所以条纹会没完没了地流过去。传送�
 2. **亮带的样子**：一条斜线，线上的点满足 $x - 0.5y = \text{pos}$（像「/」那样往右上倒）；离线越近越亮：`smoothstep(0.15, 0.0, abs(p.x - 0.5 * p.y - pos))`
 3. **只亮在卡片上**：亮带乘上卡片的形状，再**加**到颜色上（光是加上去的，第 2 级讲过）
 
-下图横轴是时间（0 到 4 秒），纵轴是亮带的位置 pos（T = 2，范围 3），灰色横带是卡片占的范围。亮带走在灰带里时才看得见，走在外面就是停顿：
+下图横轴是时间（0 到 4 秒），纵轴是亮带的位置 pos（T = 2，范围 3），灰色横带是亮带照得到卡片的范围（pos 在 −0.9 到 0.9 左右）。亮带走在灰带里时才看得见，走在外面就是停顿：
 
 ```figure 320x150
 void mainImage(out vec4 fragColor, in vec2 fragCoord) {
@@ -51,7 +51,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     vec2 p = vec2(uv.x * 4.4 - 0.2, uv.y * 3.6 - 1.8);
     vec2 px = vec2(4.4, 3.6) / iResolution.xy;
     vec3 col = vec3(0.09, 0.10, 0.12);
-    // 灰带：卡片占的范围
+    // 灰带：亮带照得到卡片的范围
     col = mix(col, vec3(0.17, 0.19, 0.24), step(abs(p.y), 0.9));
     // pos = 0 那条横线，每隔 2 秒一条竖线
     float lines = min(abs(p.y) / px.y, abs(p.x - 2.0 * floor(p.x / 2.0 + 0.5)) / px.x);

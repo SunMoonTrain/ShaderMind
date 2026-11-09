@@ -20,7 +20,7 @@
     },
     "challenge": {
       "hints": [
-        "第几段 = `floor(mod(iTime * 2.0, 4.0))`，依次是 0、1、2、3；大小 = 4 × 2 的这么多次方，`exp2(2.0 + 第几段)`。",
+        "一轮 4.4 秒、每段 1.1 秒：第几段 = `floor(fract(iTime / 4.4) * 4.0)`，依次是 0、1、2、3；大小 = 4 × 2 的这么多次方，`exp2(2.0 + 第几段)`（exp2(x) 是 2 的 x 次方），也可以用 if 依次给 4、8、16、32。",
         "`vec2 cell = (floor(fragCoord / size) + 0.5) * size / iResolution.xy;`"
       ]
     }

@@ -30,7 +30,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     vec2 uv = fragCoord / iResolution.xy;
     vec3 a = texture(iChannel0, uv).rgb;
     vec3 b = texture(iChannel1, uv * 2.0).rgb;
-    float progress = fract(iTime / 3.0);
+    float progress = fract(iTime / 2.0);
     float n = fbm(uv * 5.0);
     float mask = smoothstep(-0.02, 0.02, progress - n);
     vec3 col = mix(a, b, mask);

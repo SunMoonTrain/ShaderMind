@@ -34,7 +34,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
     vec2 uv = fragCoord / iResolution.xy;
     vec3 col;
     if (uv.x < 0.5) {
-        // 云：分形噪声往右漂，只留浓的地方，叠到天空上
+        // 云：分形噪声往左漂，只留浓的地方，叠到天空上
         float n = fbm(vec2(uv.x * 2.0, uv.y) * 3.0 + vec2(iTime * 0.1, 0.0));
         float cloud = smoothstep(0.48, 0.75, n);
         vec3 sky = mix(vec3(0.45, 0.70, 0.95), vec3(0.15, 0.40, 0.85), uv.y);

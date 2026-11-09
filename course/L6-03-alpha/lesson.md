@@ -4,7 +4,7 @@
 
 ## alpha：这一点有多不透明
 
-`fragColor = vec4(颜色, a)`：a 是 0 全透明，1 不透明，中间是半透明。放进游戏里，引擎按下面的式子把它叠到背后的画面上（Unity 默认的 `Blend SrcAlpha OneMinusSrcAlpha` 就是这个）：
+`fragColor = vec4(颜色, a)`：a 是 0 全透明，1 不透明，中间是半透明。放进游戏里，引擎按下面的式子把它叠到背后的画面上（Unity 里最常见的透明写法 `Blend SrcAlpha OneMinusSrcAlpha` 算的就是这个）：
 
 $$
 \text{结果} = \text{颜色} \cdot a + \text{背后} \cdot (1 - a)
