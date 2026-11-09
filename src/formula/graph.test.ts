@@ -260,10 +260,18 @@ describe("探针", () => {
     expect(keys(get(graph, "glass").texProbes)).toEqual([null, "glass#1", "glass#2", "glass#3", "glass#4", "glass#5"]);
   });
 
-  it("探不了的：vec4、vec2、函数、内建输入", () => {
-    for (const label of ["fragColor", "p", "center", "sdGlass", "bg", "iTime", "uv"]) expect(get(graph, label).probe).toBeNull();
+  it("探不了的：vec4、函数、内建输入", () => {
+    for (const label of ["fragColor", "sdGlass", "bg", "iTime"]) expect(get(graph, label).probe).toBeNull();
     expect(keys(get(graph, "fragColor").texProbes)).toEqual([null]);
     expect(keys(get(graph, "sdGlass").texProbes)).toEqual([null]);
+  });
+
+  it("vec2 也能探：坐标、法线，if 汇合之后的 center 也一样", () => {
+    expect(get(graph, "p").probe?.key).toBe("p#1");
+    expect(get(graph, "uv").probe?.key).toBe("uv#1");
+    expect(keys(get(graph, "n").texProbes)).toEqual(["n#1", "n#2"]);
+    expect(get(graph, "center").probe?.key).toBe("center#2'");
+    expect(get(graph, "center").probe?.site).not.toBeNull();
   });
 
   it("循环：看循环结束之后流出的变量，插在循环的花括号后面；块内的行照逐行页签置灰", () => {
@@ -350,7 +358,7 @@ describe("探针", () => {
     const skeleton = outcome.ok ? outcome.skeleton! : null;
     expect(findProbe(skeleton!, "k#1")?.name).toBe("k");
     expect(findProbe(skeleton!, "refr#flow1")?.name).toBe("refr");
-    expect(findProbe(skeleton!, "center#2'")).toBeUndefined();
+    expect(findProbe(skeleton!, "center#2'")?.name).toBe("center");
     expect(findProbe(skeleton!, "nothing#1")).toBeUndefined();
   });
 

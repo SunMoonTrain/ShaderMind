@@ -33,6 +33,14 @@ describe("探针版代码", () => {
     }
   });
 
+  it("vec2 也能探：插入点一样，_viz 有 vec2 的重载，长度为 0 时先画黑色", () => {
+    const code = glass.probe("n⁽²⁾");
+    expect(code).toContain("n = n / (length(n) + 1e-5); fragColor = _viz(n); return;");
+    expect(code).toContain("vec4 _viz(vec2 v) {");
+    expect(code).toContain("if (l < 1e-8) return vec4(0.0, 0.0, 0.0, 1.0);");
+    expect(code.split("\n").length).toBe(liquidGlass.split("\n").length);
+  });
+
   it("_viz 定义在 mainImage 前面，用户代码其余部分一个字不动", () => {
     const code = glass.probe("d");
     const viz = code.indexOf("vec4 _viz(float v)");

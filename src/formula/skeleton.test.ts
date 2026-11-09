@@ -139,10 +139,10 @@ describe("液态玻璃的骨架", () => {
     }
   });
 
-  it("探针：float 和 vec3 有按钮，vec2、vec4 和 int 没有；循环里的置灰", () => {
+  it("探针：float、vec2、vec3 有按钮，vec4 和 int 没有；循环里的置灰", () => {
     const probeable = (label: string) => byLabel.get(label)!.probeable;
-    expect(["d", "k", "depth", "col⁽¹⁾", "col⁽⁴⁾", "glass⁽²⁾"].every(probeable)).toBe(true);
-    expect(["uv", "p", "n⁽¹⁾", "fragColor", "c⁽¹⁾"].some(probeable)).toBe(false);
+    expect(["d", "k", "depth", "col⁽¹⁾", "col⁽⁴⁾", "glass⁽²⁾", "uv", "p", "n⁽¹⁾", "n⁽²⁾"].every(probeable)).toBe(true);
+    expect(["fragColor", "c⁽¹⁾"].some(probeable)).toBe(false);
     const disp = byLabel.get("disp")!;
     expect(disp.probeable).toBe(true);
     expect(disp.site).toBeNull();
