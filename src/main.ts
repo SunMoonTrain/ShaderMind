@@ -308,6 +308,7 @@ async function main(): Promise<void> {
           applyChanges: (changes) => editor.applyChanges(changes),
           compile: compileNow,
           captureFrame: (fixedTime) => renderer.capture(settings.aiCaptureWidth, settings.aiCaptureQuality, fixedTime),
+          gpuLost: () => renderer.isContextLost(),
           canvasSize: () => ({ width: el.canvas.width, height: el.canvas.height }),
           settings: () => settings,
           panelRatio: () => aiPanelRatio,

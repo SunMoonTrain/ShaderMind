@@ -45,15 +45,20 @@ export interface AssistantHost {
   replaceSource(code: string): void;
   /** 按修改块改编辑器内容，位置相对于当前内容（单独一步撤销） */
   applyChanges(changes: Change[]): void;
-  /** 立即编译编辑器里的代码（预览和问题面板照常更新），返回诊断；编译失败时预览停在上一次成功的画面 */
+  /**
+   * 立即编译编辑器里的代码（预览和问题面板照常更新），返回诊断；编译失败时预览停在上一次成功的画面。
+   * 显卡上下文丢了时编译不了，返回空数组（见 gpuLost）
+   */
   compile(): ShaderDiagnostic[];
   /**
    * 按设置的宽度和质量截一帧（JPEG data URL + 缩小后的像素）：fixedTime 为空时是当前画面，
-   * 给了就按这个时间画（截帧自检用）。还没有能画的着色器时返回 null
+   * 给了就按这个时间画（截帧自检用）。还没有能画的着色器、显卡上下文丢了时返回 null
    */
   captureFrame(
     fixedTime?: number,
   ): { dataUrl: string; width: number; height: number; time: number; pixels: Uint8ClampedArray } | null;
+  /** 预览的显卡上下文丢了（显卡重置）：编译检查和截帧都做不了，等它恢复 */
+  gpuLost(): boolean;
   /** 预览画布的像素尺寸 */
   canvasSize(): { width: number; height: number };
   settings(): EditorSettings;
@@ -107,6 +112,13 @@ function errorText(err: unknown): string {
 }
 
 const errorsOf = (diagnostics: ShaderDiagnostic[]) => diagnostics.filter((d) => d.severity === "error");
+
+/** 显卡重置了：编译和截帧都做不了，改动照样应用，只是不检查（等回复的时候恢复了就照常检查） */
+const GPU_LOST_NOTE = "显卡重置了，这次截不到画面；回复回来时还没恢复的话，改完也没法编译检查，改动照样应用";
+const GPU_LOST_FINISH = {
+  message: "显卡重置了，这次没法检查：改完的代码没编译，也没截帧自检。等预览恢复以后看看能不能编译、画面对不对",
+  note: "（显卡重置了，改完没有编译检查和截帧自检）",
+};
 
 /** 流程中途停下的原因（给用户看的一句话） */
 class Stop extends Error {}
@@ -204,9 +216,13 @@ export class Assistant {
     if (upgrade) view.note(`用 ${model} 再试`);
     const retry = () => void this.translate(target, true);
     if (!source.trim()) return view.fail("编辑器是空的，没有可以翻译的代码");
-    // 编译不过的代码翻译出来也跑不了，先不花这次调用
-    const errors = formatCompileErrors(this.host.compile(), source);
-    if (errors.length) return view.fail(`代码现在编译不过，先修好再翻译。第一个错误：${errors[0]}`);
+    // 编译不过的代码翻译出来也跑不了，先不花这次调用；显卡重置了编译不了，照常翻译
+    if (this.host.gpuLost()) {
+      view.note("显卡重置了，没法先确认代码能编译，照常翻译", "warn");
+    } else {
+      const errors = formatCompileErrors(this.host.compile(), source);
+      if (errors.length) return view.fail(`代码现在编译不过，先修好再翻译。第一个错误：${errors[0]}`);
+    }
 
     const shaderPath = this.host.shaderPath();
     const messages: MessageParam[] = [
@@ -281,7 +297,10 @@ export class Assistant {
     // 先编译再截图：能编译时截到的就是这份代码的画面，不能编译时是上一次成功的画面（消息里会说明）
     const errors = from ? from.errors : snapshot.trim() ? formatCompileErrors(this.host.compile(), snapshot) : [];
     let frame = from?.frame;
-    if (attach && !from) {
+    // 显卡重置了：照样发（比如让模型把卡住显卡的循环改轻），只是编译、截帧都做不了
+    const gpuLost = this.host.gpuLost();
+    if (gpuLost) view.note(GPU_LOST_NOTE, "warn");
+    if (attach && !from && !gpuLost) {
       const shot = this.host.captureFrame();
       if (shot) {
         frame = { data: shot.dataUrl.slice(shot.dataUrl.indexOf(",") + 1), width: shot.width, height: shot.height, time: shot.time };
@@ -474,6 +493,8 @@ export class Assistant {
         };
       };
 
+      // 显卡重置了（发请求前就丢了，或者等回复的时候丢的）：编译返回空、截不到帧，不能当成编译通过、自检过了
+      if (this.host.gpuLost()) return finish(GPU_LOST_FINISH);
       let lastErrors = await compileAndFix();
       if (lastErrors.length) return finish(compileFailure(lastErrors));
 
@@ -486,7 +507,11 @@ export class Assistant {
       let rejected = 0;
       for (let round = 0; settings.aiSelfCheckRounds > 0 && !sameCode(snapshot, expected); ) {
         const checked = firstVisibleFrame(checkTimes, (time) => this.host.captureFrame(time), settings.aiFlatThreshold);
-        if (!checked) break;
+        if (!checked) {
+          // 截不到帧是因为显卡重置了（比如这次改出来的循环太重）：自检没做成，照实说
+          if (this.host.gpuLost()) return finish(GPU_LOST_FINISH);
+          break;
+        }
         const { shot } = checked;
         view.attachment(shot.dataUrl, `自检截图：第 ${shot.time.toFixed(2)} 秒，${shot.width}×${shot.height}，${describeStats(checked.stats)}`);
         if (!checked.passed) {
