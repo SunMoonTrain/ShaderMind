@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { LessonMeta } from "./model";
 import { emptyProgress, fillUnlocked, hashText, lessonCompleted, lessonUnlocked, sanitizeProgress, updateExercise } from "./progress";
 
-const meta = (id: string, prerequisites: string[] = []): LessonMeta => ({ id, title: id, prerequisites, summary: "", tags: null, exercises: {} });
+const meta = (id: string, prerequisites: string[] = []): LessonMeta => ({ id, title: id, prerequisites, summary: "", tags: null, textures: [], exercises: {} });
 
 describe("进度", () => {
   it("挑战通过才算本节完成；前置节都完成了才解锁", () => {

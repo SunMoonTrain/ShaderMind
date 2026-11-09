@@ -1,8 +1,9 @@
 /**
  * 课程内容的校验（docs/course-plan.md「校验脚本」）：公共函数库的抄本和正本逐字一致、填空的答案和题目在 TODO 区外
- * 逐字一致，以及文件结构。输入是课程文件夹里的全部文本文件（路径相对课程文件夹，用 / 分隔，换行统一成 \n），
- * 输出是问题列表，没有问题就是空数组。src/course/content.test.ts 用它检查仓库里的 course/。
+ * 逐字一致，以及文件结构和纹理。输入是课程文件夹里的全部文本文件（路径相对课程文件夹，用 / 分隔，换行统一成 \n）
+ * 和各节 assets/ 里的图（路径和字节数），输出是问题列表，没有问题就是空数组。src/course/content.test.ts 用它检查仓库里的 course/。
  */
+import { renderLessonMarkdown } from "./markdown";
 import {
   EXERCISE_KEYS,
   FILL_KEYS,
@@ -17,6 +18,12 @@ import {
 import { outsideRegions, parseRegions } from "./regions";
 
 export type CourseFiles = Record<string, string>;
+
+/** 各节 assets/ 里的图：路径（相对课程文件夹）→ 字节数 */
+export type CourseAssets = Record<string, number>;
+
+/** 一张图最大多少字节 */
+export const MAX_ASSET_BYTES = 600 * 1024;
 
 export interface GlslFunction {
   name: string;
@@ -78,7 +85,7 @@ export function exercisesIn(files: CourseFiles, folder: string): ExerciseKey[] {
   return [...keys, "challenge"];
 }
 
-export function checkCourse(files: CourseFiles): string[] {
+export function checkCourse(files: CourseFiles, assets: CourseAssets = {}): string[] {
   const problems: string[] = [];
 
   // ---------------------------------------------------------------- course.json 和各节的 meta.json
@@ -195,6 +202,31 @@ export function checkCourse(files: CourseFiles): string[] {
         const a = [...new Set(inSkeleton.map((f) => f.name))].sort().join("、");
         const b = [...new Set(reference.filter((f) => libraryNames.has(f.name)).map((f) => f.name))].sort().join("、");
         if (a !== b) problems.push(`${startPath} 里的库函数（${a || "无"}）和 challenge.glsl 用的（${b || "无"}）不是同一组`);
+      }
+    }
+
+    // 纹理：写了的图都在 assets/ 里，assets/ 里没有用不上的图、也不太大；代码和示意图用到的槽都写了
+    const declared = new Set(meta.textures.map((t) => `${folder}/assets/${t.file}`));
+    for (const t of meta.textures) {
+      if (!(`${folder}/assets/${t.file}` in assets)) problems.push(`${folder}/meta.json 的 textures 写了 ${t.file}，但 assets/ 里没有这张图`);
+    }
+    for (const [path, size] of Object.entries(assets)) {
+      if (!path.startsWith(`${folder}/assets/`)) continue;
+      if (!declared.has(path)) problems.push(`${path} 没有写进 meta.json 的 textures`);
+      if (size > MAX_ASSET_BYTES) problems.push(`${path} 有 ${Math.ceil(size / 1024)} KB，每张图不超过 ${MAX_ASSET_BYTES / 1024} KB`);
+    }
+    const channels = new Set(meta.textures.map((t) => t.channel));
+    const shaders = Object.entries(files).filter(([path]) => path.startsWith(`${folder}/`) && path.endsWith(".glsl"));
+    const lessonPath = `${folder}/lesson.md`;
+    if (lessonPath in files) {
+      for (const figure of renderLessonMarkdown(files[lessonPath], () => "").figures) {
+        shaders.push([`${lessonPath} 的示意图 ${figure.index + 1}`, figure.source]);
+      }
+    }
+    for (const [where, source] of shaders) {
+      const used = new Set([...mask(source).matchAll(/\biChannel([0-3])\b/g)].map((m) => Number(m[1])));
+      for (const channel of [...used].sort()) {
+        if (!channels.has(channel)) problems.push(`${where} 用了 iChannel${channel}，但 meta.json 的 textures 里没写这个槽`);
       }
     }
   }

@@ -2,7 +2,16 @@
  * 扫描课程文件夹：course.json 定级别和顺序，每个子文件夹读 meta.json 按 id 对上；一节课的文件打开时才读。
  */
 import type { CourseSource } from "./fs";
-import { FILL_KEYS, answerFile, parseCourseIndex, parseLessonMeta, templateFile, type ExerciseKey, type LessonMeta } from "./model";
+import {
+  FILL_KEYS,
+  answerFile,
+  parseCourseIndex,
+  parseLessonMeta,
+  templateFile,
+  type ExerciseKey,
+  type LessonMeta,
+  type LessonTexture,
+} from "./model";
 
 export interface LessonEntry {
   id: string;
@@ -74,15 +83,30 @@ export interface ExerciseFiles {
   answer: string;
 }
 
+/** meta.json 写的一张图，已经读好、解码好 */
+export interface LoadedTexture extends LessonTexture {
+  image: HTMLImageElement;
+}
+
 export interface LessonContent {
   lesson: string;
   example: string;
   challengeText: string;
   exercises: ExerciseFiles[];
+  textures: LoadedTexture[];
 }
 
 export async function loadLesson(source: CourseSource, entry: LessonEntry): Promise<LessonContent> {
   const read = (name: string) => source.read(`${entry.folder}/${name}`);
+  const textures = await Promise.all(
+    entry.meta.textures.map(async (texture) => {
+      try {
+        return { ...texture, image: await source.image(`${entry.folder}/assets/${texture.file}`) };
+      } catch (err) {
+        throw new Error(`读不了 assets/${texture.file}：${String(err)}`);
+      }
+    }),
+  );
   const exercises: ExerciseFiles[] = [];
   for (const key of FILL_KEYS) {
     let template: string;
@@ -95,5 +119,5 @@ export async function loadLesson(source: CourseSource, entry: LessonEntry): Prom
   }
   exercises.push({ key: "challenge", template: await read(templateFile("challenge")), answer: await read(answerFile("challenge")) });
   const [lesson, example, challengeText] = await Promise.all([read("lesson.md"), read("example.glsl"), read("challenge.md")]);
-  return { lesson, example, challengeText, exercises };
+  return { lesson, example, challengeText, exercises, textures };
 }

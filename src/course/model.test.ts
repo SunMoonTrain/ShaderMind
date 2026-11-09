@@ -59,6 +59,48 @@ describe("meta.json", () => {
     expect(meta({ id: "x", title: "t", summary: "s", tags: { target: "sprite", use: ["game"] } }).problems[0]).toContain("tags");
   });
 
+  it("纹理按槽写：收下文件名、采样方式、来源，按槽排好", () => {
+    const { meta: m, problems } = meta({
+      id: "x",
+      title: "t",
+      summary: "s",
+      textures: {
+        iChannel1: { file: "noise.png", wrap: "repeat", filter: "nearest", source: "自己画的" },
+        iChannel0: { file: "bricks.jpg", wrap: "clamp", filter: "linear", source: "Poly Haven（CC0）" },
+      },
+    });
+    expect(problems).toEqual([]);
+    expect(m!.textures).toEqual([
+      { channel: 0, file: "bricks.jpg", wrap: "clamp", filter: "linear", source: "Poly Haven（CC0）" },
+      { channel: 1, file: "noise.png", wrap: "repeat", filter: "nearest", source: "自己画的" },
+    ]);
+    expect(meta({ id: "x", title: "t", summary: "s" }).meta!.textures).toEqual([]);
+  });
+
+  it("纹理写错的地方逐条记下来，写错的那张不收", () => {
+    const { meta: m, problems } = meta({
+      id: "x",
+      title: "t",
+      summary: "s",
+      textures: {
+        iChannel4: { file: "a.png", wrap: "repeat", filter: "linear", source: "s" },
+        iChannel0: { file: "../a.png", wrap: "mirror", filter: "linear", size: 2 },
+        iChannel1: { file: "砖墙.png", wrap: "repeat", filter: "linear", source: "s" },
+        iChannel2: { file: "a.gif", wrap: "repeat", filter: "bilinear", source: "s" },
+      },
+    });
+    const text = problems.join("\n");
+    expect(text).toMatch(/iChannel4：键只能是/);
+    expect(text).toMatch(/textures\.iChannel0 的 file/);
+    expect(text).toMatch(/textures\.iChannel0 的 wrap/);
+    expect(text).toMatch(/textures\.iChannel0 没有 source/);
+    expect(text).toMatch(/textures\.iChannel0 里没有 size/);
+    expect(text).toMatch(/textures\.iChannel1 的 file/);
+    expect(text).toMatch(/textures\.iChannel2 的 file/);
+    expect(text).toMatch(/textures\.iChannel2 的 filter/);
+    expect(m!.textures).toEqual([]);
+  });
+
   it("文件夹名是 L级-两位序号-id", () => {
     expect(folderName(2, 3, "outline")).toBe("L2-03-outline");
   });

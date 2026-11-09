@@ -3,6 +3,7 @@
  * 格式见 docs/course-plan.md「course.json 和 meta.json」。解析时把能用的部分收下来，不对的地方记成问题，
  * 课程地图和校验脚本都显示这些问题。
  */
+import type { FilterMode, WrapMode } from "../renderer";
 import { CHALLENGE_TOLERANCE, FILL_TOLERANCE, type Tolerance } from "./metric";
 
 export const EXERCISE_KEYS = ["fill-1", "fill-2", "fill-3", "challenge"] as const;
@@ -31,6 +32,20 @@ export interface ExerciseConfig {
   tolerance: Partial<Tolerance>;
 }
 
+/** meta.json 的 textures 里的一张图：整节（示例、填空、挑战、示意图、判定）都用它 */
+export interface LessonTexture {
+  /** 纹理槽，0 到 3 */
+  channel: number;
+  /** assets/ 里的文件名 */
+  file: string;
+  wrap: WrapMode;
+  filter: FilterMode;
+  /** 从哪来、什么授权 */
+  source: string;
+}
+
+export const CHANNEL_KEYS = ["iChannel0", "iChannel1", "iChannel2", "iChannel3"] as const;
+
 export interface LessonMeta {
   id: string;
   title: string;
@@ -38,6 +53,8 @@ export interface LessonMeta {
   summary: string;
   /** 只有第 7、8 级有 */
   tags: LessonTags | null;
+  /** 按纹理槽排好；没有图就是空数组 */
+  textures: LessonTexture[];
   exercises: Partial<Record<ExerciseKey, ExerciseConfig>>;
 }
 
@@ -123,6 +140,41 @@ function parseTolerance(value: unknown, where: string, challenge: boolean, probl
   return out;
 }
 
+function parseTextures(value: unknown, where: string, problems: string[]): LessonTexture[] {
+  if (value === undefined) return [];
+  if (!isObject(value)) {
+    problems.push(`${where} 的 textures 要是对象，键是 ${CHANNEL_KEYS.join("、")}`);
+    return [];
+  }
+  const out: LessonTexture[] = [];
+  for (const [key, entry] of Object.entries(value)) {
+    const at = `${where} 的 textures.${key}`;
+    const channel = (CHANNEL_KEYS as readonly string[]).indexOf(key);
+    if (channel < 0) {
+      problems.push(`${at}：键只能是 ${CHANNEL_KEYS.join("、")}`);
+      continue;
+    }
+    if (!isObject(entry)) {
+      problems.push(`${at} 要是对象`);
+      continue;
+    }
+    for (const extra of Object.keys(entry)) {
+      if (!["file", "wrap", "filter", "source"].includes(extra)) problems.push(`${at} 里没有 ${extra} 这一项`);
+    }
+    const { file, wrap, filter, source } = entry;
+    const before = problems.length;
+    // 只认英文文件名：路径里不能有子文件夹，也省得在不同系统上碰到编码问题
+    if (!isString(file) || !/^[\w.-]+\.(png|jpe?g|webp)$/i.test(file)) problems.push(`${at} 的 file 要是 assets/ 里的图片文件名（英文，png、jpg 或 webp）`);
+    if (wrap !== "repeat" && wrap !== "clamp") problems.push(`${at} 的 wrap 要是 "repeat" 或 "clamp"`);
+    if (filter !== "linear" && filter !== "nearest") problems.push(`${at} 的 filter 要是 "linear" 或 "nearest"`);
+    if (!isString(source) || !source.trim()) problems.push(`${at} 没有 source（图从哪来、什么授权）`);
+    if (problems.length === before) {
+      out.push({ channel, file: file as string, wrap: wrap as WrapMode, filter: filter as FilterMode, source: source as string });
+    }
+  }
+  return out.sort((a, b) => a.channel - b.channel);
+}
+
 export function parseLessonMeta(text: string, where: string): { meta: LessonMeta | null; problems: string[] } {
   const problems: string[] = [];
   const raw = parseJson(text, where, problems);
@@ -194,6 +246,7 @@ export function parseLessonMeta(text: string, where: string): { meta: LessonMeta
       prerequisites,
       summary: isString(raw.summary) ? raw.summary : "",
       tags,
+      textures: parseTextures(raw.textures, where, problems),
       exercises,
     },
     problems,

@@ -10,7 +10,7 @@ import { Clock, Renderer, type FrameStats } from "../renderer";
 import type { EditorSettings } from "../settings";
 import { icon } from "../ui/icons";
 import { devSource, inTauri, loadProgress, saveProgress, tauriSource, type CourseSource } from "./fs";
-import { JUDGE_TIMES, OffscreenShader, heatmapCanvas, judgeFrames, pixelsToCanvas, type Verdict } from "./judge";
+import { JUDGE_TIMES, OffscreenShader, bindTextures, heatmapCanvas, judgeFrames, pixelsToCanvas, type Verdict } from "./judge";
 import { loadCourseMap, loadLesson, type CourseMap, type ExerciseFiles, type LessonContent, type LessonEntry } from "./loader";
 import { renderLessonMarkdown, type RenderedLesson } from "./markdown";
 import { EXERCISE_LABELS, exerciseConfig, toleranceFor, type ExerciseKey } from "./model";
@@ -404,6 +404,11 @@ export class CourseView {
     this.summary.innerHTML = "";
     this.summary.append(h("span", "lesson-summary-label", "一句话总结"), h("span", "", entry.meta.summary));
     if (this.visible) this.startRenderers();
+    // 这一节的图进纹理槽：预览、目标、判定和示意图用同一套。目标帧的缓存跟着清掉，图改过了重新打开这一节就按新图判
+    bindTextures(this.preview, content.textures);
+    bindTextures(this.target, content.textures);
+    this.shader().setTextures(content.textures);
+    this.targetFrames.clear();
     this.renderFigures(rendered);
     await this.selectTab("example");
   }
@@ -570,6 +575,12 @@ export class CourseView {
       this.task.append(h("p", "lesson-task-note", "从零写：库函数以外的代码都可以改。写好了点「检查」；自己觉得和目标一样了，也可以点「我觉得一样了」。"));
     } else {
       this.task.append(h("p", "", "改 TODO 区里的代码（其余是锁定的），让左边的预览和右边的目标一样，然后点「检查」。"));
+    }
+    // 课页不显示纹理槽，图是这一节定好的，在这里写明每个槽放了什么
+    const { textures } = this.lesson.content;
+    if (textures.length) {
+      const list = textures.map((t) => `iChannel${t.channel} 是 ${t.file}（${t.wrap}、${t.filter}）`).join("；");
+      this.task.append(h("p", "lesson-task-note", `纹理：${list}`));
     }
   }
 

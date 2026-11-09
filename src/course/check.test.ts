@@ -85,6 +85,35 @@ describe("课程内容的校验", () => {
     expect(problemsAfter((f) => (f["L1-02-second/challenge.start.glsl"] = "void mainImage(out vec4 fragColor, in vec2 fragCoord) {}"))).toMatch(/正好有一个 TODO 区/);
   });
 
+  it("纹理：写了的图要在 assets/ 里，assets/ 里不能有没写的、太大的图，用到的槽都要写", () => {
+    const withTexture = (files: CourseFiles) => {
+      const meta = JSON.parse(files["L1-01-circle/meta.json"]);
+      meta.textures = { iChannel0: { file: "bricks.jpg", wrap: "repeat", filter: "linear", source: "Poly Haven（CC0）" } };
+      files["L1-01-circle/meta.json"] = JSON.stringify(meta);
+      files["L1-01-circle/example.glsl"] = files["L1-01-circle/example.glsl"].replace("vec4(1.0)", "texture(iChannel0, fragCoord / iResolution.xy)");
+    };
+    const ok = course();
+    withTexture(ok);
+    expect(checkCourse(ok, { "L1-01-circle/assets/bricks.jpg": 120 * 1024 })).toEqual([]);
+
+    const missing = course();
+    withTexture(missing);
+    expect(checkCourse(missing).join("\n")).toMatch(/textures 写了 bricks\.jpg，但 assets\/ 里没有这张图/);
+
+    const extra = checkCourse(ok, { "L1-01-circle/assets/bricks.jpg": 700 * 1024, "L1-01-circle/assets/old.png": 10 }).join("\n");
+    expect(extra).toMatch(/bricks\.jpg 有 700 KB，每张图不超过 600 KB/);
+    expect(extra).toMatch(/old\.png 没有写进 meta\.json 的 textures/);
+
+    const undeclared = problemsAfter((f) => {
+      f["L1-01-circle/fill-1.answer.glsl"] = f["L1-01-circle/fill-1.answer.glsl"].replace("vec3(v)", "texture(iChannel1, p).rgb * v");
+      f["L1-01-circle/fill-1.glsl"] = f["L1-01-circle/fill-1.glsl"].replace("vec3(v)", "texture(iChannel1, p).rgb * v");
+      f["L1-01-circle/lesson.md"] = "# 圆\n\n```figure\n// iChannel3 在注释里不算\nvoid mainImage(out vec4 c, in vec2 p) { c = texture(iChannel2, p); }\n```\n";
+    });
+    expect(undeclared).toMatch(/fill-1\.glsl 用了 iChannel1，但 meta\.json 的 textures 里没写这个槽/);
+    expect(undeclared).toMatch(/lesson\.md 的示意图 1 用了 iChannel2/);
+    expect(undeclared).not.toMatch(/iChannel3/);
+  });
+
   it("结构：文件夹名和 course.json 对不上、前置节排在后面、缺文件、填空不成对", () => {
     expect(
       problemsAfter((f) => {

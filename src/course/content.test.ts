@@ -5,7 +5,7 @@
  */
 import { describe, expect, it } from "vitest";
 import { parseShader } from "../formula/skeleton";
-import { checkCourse, type CourseFiles } from "./check";
+import { checkCourse, type CourseAssets, type CourseFiles } from "./check";
 import { renderLessonMarkdown } from "./markdown";
 
 const raw = import.meta.glob("/course/**/*.{json,glsl,md}", { query: "?raw", import: "default", eager: true }) as Record<string, string>;
@@ -14,13 +14,21 @@ const files: CourseFiles = Object.fromEntries(
   Object.entries(raw).map(([path, text]) => [path.replace(/^\/course\//, ""), text.replace(/\r\n?/g, "\n")]),
 );
 
+// 图读成 data: 地址，按 base64 的长度算出字节数（不用 node 的 fs，测试也照样过类型检查）
+const inlined = import.meta.glob("/course/**/assets/*", { query: "?inline", import: "default", eager: true }) as Record<string, string>;
+const base64Bytes = (url: string) => {
+  const payload = url.slice(url.indexOf(",") + 1);
+  return (payload.length * 3) / 4 - (payload.endsWith("==") ? 2 : payload.endsWith("=") ? 1 : 0);
+};
+const assets: CourseAssets = Object.fromEntries(Object.entries(inlined).map(([path, url]) => [path.replace(/^\/course\//, ""), base64Bytes(url)]));
+
 describe("仓库里的课程内容", () => {
   it("course/ 存在", () => {
     expect(Object.keys(files)).toContain("course.json");
   });
 
-  it("通过校验：库函数和正本逐字一致、填空的答案和题目在 TODO 区外逐字一致、文件结构对得上", () => {
-    expect(checkCourse(files)).toEqual([]);
+  it("通过校验：库函数和正本逐字一致、填空的答案和题目在 TODO 区外逐字一致、文件结构和纹理对得上", () => {
+    expect(checkCourse(files, assets)).toEqual([]);
   });
 
   it("每个 .glsl 和讲解里的示意图都能被解析", () => {

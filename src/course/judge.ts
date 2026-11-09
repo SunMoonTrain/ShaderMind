@@ -3,8 +3,22 @@
  * 用的是和预览同一套拼接头部、uniform 和纹理，所以和屏幕上看到的一致。
  */
 import type { ShaderDiagnostic } from "../glsl";
-import { Renderer } from "../renderer";
+import { CHANNEL_COUNT, Renderer } from "../renderer";
+import type { LoadedTexture } from "./loader";
 import { compareFrames, prepare, type Comparison, type Tolerance } from "./metric";
+
+/** 把这一节的图放进四个纹理槽；没写的槽清成 1×1 黑色，采样方式回到默认 */
+export function bindTextures(renderer: Renderer, textures: readonly LoadedTexture[]): void {
+  for (let i = 0; i < CHANNEL_COUNT; i++) {
+    const texture = textures.find((t) => t.channel === i);
+    if (texture) {
+      renderer.setChannelImage(i, texture.image, { wrap: texture.wrap, filter: texture.filter });
+    } else {
+      renderer.setChannelParams(i, { wrap: "repeat", filter: "linear" });
+      renderer.clearChannel(i);
+    }
+  }
+}
 
 /** 判定的四个时间点（秒）：避开整秒和半秒，周期效果常在这些时刻回到起点 */
 export const JUDGE_TIMES = [0.37, 1.23, 2.71, 4.19];
@@ -18,6 +32,11 @@ export class OffscreenShader {
     const canvas = document.createElement("canvas");
     canvas.width = canvas.height = 1;
     this.renderer = new Renderer(canvas);
+  }
+
+  /** 换成这一节的图：判定和示意图都用它 */
+  setTextures(textures: readonly LoadedTexture[]): void {
+    bindTextures(this.renderer, textures);
   }
 
   /** 按 times 里的每个时间点各画一帧；编译不过时返回报错（编译失败不会换掉上一份代码，所以一定要看报错） */
