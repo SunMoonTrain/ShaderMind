@@ -5,7 +5,7 @@
     { "title": "时间", "lessons": ["pulse", "loop", "uv-scroll"] },
     { "title": "扭曲", "lessons": ["texture-uv", "ripple", "heat-haze", "pixelate", "shake"] },
     { "title": "噪声", "lessons": ["hash", "value-noise", "gradient-noise", "fbm", "clouds-fire"] },
-    { "title": "合成", "lessons": [] },
+    { "title": "合成", "lessons": ["mask", "blend-modes", "alpha", "layers"] },
     { "title": "2D 游戏常用招式", "lessons": [] },
     { "title": "进阶花样", "lessons": [] }
   ]

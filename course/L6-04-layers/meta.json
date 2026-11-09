@@ -1,0 +1,20 @@
+{
+  "id": "layers",
+  "title": "多层组合",
+  "prerequisites": ["alpha"],
+  "summary": "好看的特效是几层简单的东西按顺序叠起来：从最底下一层开始，每层算出自己的颜色和遮罩，盖上去（mix）、压暗（乘）或者加上去（光）；顺序不同结果就不同，要露在最上面的最后画。",
+  "exercises": {
+    "fill-1": {
+      "hints": ["两个遮罩相乘就是「都要」：槽的形状 × 进度线左边。", "`float fillMask = shape * smoothstep(edge + px, edge - px, p.x);`"]
+    },
+    "fill-2": {
+      "hints": ["盖上去的层会把下面的盖住：流光要在填充之后，描边要放在最后。", "顺序是：槽、填充、条纹、流光、描边。选中一行按 Alt + 上下方向键可以整行挪动。"]
+    },
+    "challenge": {
+      "hints": [
+        "卡面的距离 `d = sdBox(p, vec2(0.55, 0.75) - 0.08) - 0.08`，形状 `shape = smoothstep(px, -px, d)`；流光只乘 shape，外发光只乘 `1.0 - shape`。",
+        "顺序：背景 → 卡面（mix）→ 流光（加）→ 外发光（加）→ 描边（mix）。"
+      ]
+    }
+  }
+}

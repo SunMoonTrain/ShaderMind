@@ -1,0 +1,37 @@
+{
+  "id": "mask",
+  "title": "遮罩",
+  "prerequisites": ["clouds-fire"],
+  "summary": "遮罩是每个像素一个 0 到 1 的数，决定上面那层露出多少：mix(底层, 上层, 遮罩)；形状、渐变、噪声都能当遮罩，相乘是「都要」、取大是「有一个就行」、1 减是反过来。转场就是让遮罩随时间推进。",
+  "textures": {
+    "iChannel0": {
+      "file": "scene.png",
+      "wrap": "clamp",
+      "filter": "linear",
+      "source": "Bevouliin《Free Game Background》里的 full-background.png，取正中 1536×1536 缩到 512×512，OpenGameArt：https://opengameart.org/content/bevouliin-free-game-background-for-game-developers（CC0）"
+    },
+    "iChannel1": {
+      "file": "bricks.png",
+      "wrap": "repeat",
+      "filter": "linear",
+      "source": "Screaming Brain Studios《Tiny Texture Pack 2》里的 brick_12（512×512，无损重新压缩），OpenGameArt：https://opengameart.org/content/tiny-texture-pack-2-brick12-512x512png（CC0）"
+    }
+  },
+  "exercises": {
+    "fill-1": {
+      "hints": ["线左边要 1、右边要 0：smoothstep 的两条边反着写，大的在前。", "`float mask = smoothstep(progress + 0.05, progress - 0.05, uv.x);`"]
+    },
+    "fill-2": {
+      "hints": ["离画面中心的距离是 `length(uv - 0.5)`；圆里要 1，同样把两条边反着写。", "`float mask = smoothstep(r + 0.02, r - 0.02, length(uv - 0.5));`"]
+    },
+    "fill-3": {
+      "hints": ["progress 超过这一点的噪声 n 时露出砖墙：看 progress − n 是正是负。", "`float mask = smoothstep(-0.02, 0.02, progress - n);`"]
+    },
+    "challenge": {
+      "hints": [
+        "遮罩和填空 3 一样，`mix(a, b, mask)` 之后再把火光加上去。",
+        "`float edge = smoothstep(0.06, 0.0, abs(progress - n));` 然后 `col += vec3(1.0, 0.45, 0.1) * edge;`"
+      ]
+    }
+  }
+}

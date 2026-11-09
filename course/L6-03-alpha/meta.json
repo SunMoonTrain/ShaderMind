@@ -1,0 +1,24 @@
+{
+  "id": "alpha",
+  "title": "透明度",
+  "prerequisites": ["blend-modes"],
+  "summary": "保留透明度时，fragColor 的第四个数 alpha 决定这一点有多不透明：0 全透明、1 不透明；颜色和 alpha 分开算，形状、光晕的衰减都能当 alpha，颜色不用先乘 alpha。放进游戏里，引擎按 颜色 × a + 背后 × (1 − a) 叠到背景上。",
+  "alpha": true,
+  "exercises": {
+    "fill-1": {
+      "hints": ["实心圆的形状就是 alpha：圆里 1、圆外 0，边上两个像素过渡。", "`float a = smoothstep(px, -px, d);`"]
+    },
+    "fill-2": {
+      "hints": ["圆里 alpha 是 1，外面按 exp(−8 × 离边的距离) 变淡，和第 2 级的光晕一样。", "`float a = exp(-8.0 * max(d, 0.0));`"]
+    },
+    "fill-3": {
+      "hints": ["每 2 秒一轮的进度是 `fract(iTime / 2.0)`，刚开始时最不透明。", "`float fade = 1.0 - fract(iTime / 2.0);`"]
+    },
+    "challenge": {
+      "hints": [
+        "环的距离 `ring = abs(sdCircle(p, 0.5)) - 0.04`；alpha 取「实心的环」和「0.8 倍的光晕」里大的那个。",
+        "颜色在橙和亮黄之间按环的形状 mix；最后 alpha 再乘 `0.75 + 0.25 * sin(iTime * 4.0)`。"
+      ]
+    }
+  }
+}

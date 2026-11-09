@@ -1,0 +1,31 @@
+{
+  "id": "blend-modes",
+  "title": "叠加模式",
+  "prerequisites": ["mask"],
+  "summary": "叠加模式是两层颜色怎么合：加 a + b（变亮，光）、乘 a × b（变暗，阴影和染色）、滤色 1 − (1 − a)(1 − b)（柔和地变亮，不超过 1）、叠加（暗的更暗、亮的更亮）；再用 mix(a, 合出来的, 强度) 调浓淡。",
+  "textures": {
+    "iChannel0": {
+      "file": "scene.png",
+      "wrap": "clamp",
+      "filter": "linear",
+      "source": "Bevouliin《Free Game Background》里的 full-background.png，取正中 1536×1536 缩到 512×512，OpenGameArt：https://opengameart.org/content/bevouliin-free-game-background-for-game-developers（CC0）"
+    }
+  },
+  "exercises": {
+    "fill-1": {
+      "hints": ["乘法：每个通道各乘一个数，乘的数越小越暗。", "`vec3 col = base * vec3(0.35, 0.40, 0.75);`"]
+    },
+    "fill-2": {
+      "hints": ["滤色：两边都用 1 减一下再相乘，最后再用 1 减回来。", "`vec3 col = 1.0 - (1.0 - base) * (1.0 - glow);`"]
+    },
+    "fill-3": {
+      "hints": ["`step(0.5, base)` 在底层暗的地方是 0、亮的地方是 1，拿它在两个公式之间 mix。", "`vec3 col = mix(2.0 * base * layer, 1.0 - 2.0 * (1.0 - base) * (1.0 - layer), step(0.5, base));`"]
+    },
+    "challenge": {
+      "hints": [
+        "先算暗角 v，用乘法压暗：`col = base * (1.0 - 0.7 * v)`。",
+        "红色那层 `red = vec3(0.9, 0.1, 0.1) * v * pulse`，用滤色叠上去：`col = 1.0 - (1.0 - col) * (1.0 - red)`。"
+      ]
+    }
+  }
+}
