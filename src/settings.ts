@@ -55,7 +55,7 @@ export interface EditorSettings {
   /** 截图压成 JPEG 的质量（0..1） */
   aiCaptureQuality: number;
 
-  /** 公式视图：编辑器右侧显示公式面板。关闭时不加载解析器和 KaTeX，其余行为和没有这个功能时一样 */
+  /** 公式视图：工具栏多一个按钮，点它打开公式浮窗。关闭时没有这个按钮，也不加载解析器和 KaTeX，其余行为和没有这个功能时一样 */
   formulaView: boolean;
 }
 
@@ -132,10 +132,18 @@ export const AI_CAPTURE_WIDTH_RANGE = { min: 128, max: 1568 };
 export const AI_CAPTURE_QUALITY_RANGE = { min: 0.5, max: 0.95 };
 /** AI 助手面板占编辑区高度的比例（拖动面板上沿调整，和分栏比例一样存在配置里） */
 export const AI_PANEL_RATIO = { min: 0.15, max: 0.7, default: 0.38 };
-/** 公式面板的宽度（像素，拖动左沿调整，存在配置里）；collapsed 是收起后那一条的宽度 */
-export const FORMULA_PANEL_WIDTH = { min: 180, max: 900, default: 300, collapsed: 28 };
+/** 公式浮窗的大小：最小值和默认值（像素） */
+export const FORMULA_WINDOW = { minWidth: 300, minHeight: 280, width: 460, height: 640 };
 
-/** 公式面板的页签：依赖图是主视图，逐行是调试视图 */
+/** 公式浮窗的位置和大小（像素，相对主窗口左上角） */
+export interface FormulaRect {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/** 公式浮窗的页签：依赖图是主视图，逐行是调试视图 */
 export type FormulaTab = "graph" | "rows";
 
 /** 中文注释用的回退字体放在最后，保证等宽英文 + 清晰的中文。 */

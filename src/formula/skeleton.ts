@@ -15,6 +15,7 @@ const PIECEWISE_MAX_STATEMENTS = 3;
 
 /** 这一级能探针的类型。float 用色图，vec3 直接当颜色 */
 const PROBE_TYPES = new Set(["float", "vec3"]);
+export const isProbeType = (type: string) => PROBE_TYPES.has(type);
 
 /** 预处理指令：换行续接的算同一条 */
 const DIRECTIVE = /^[ \t]*#(?:[^\n\\]|\\[\s\S])*/gm;
@@ -46,6 +47,22 @@ export function headerInputs(): { uniforms: Set<string>; varyings: Set<string> }
 const start = (node: Node): number => node.location.start.offset;
 /** 节点的 location.end 把后面的空白和注释也算进去了，语句的结束要用分号的开头算 */
 const semiEnd = (statement: Node): number => start(statement.semi) + 1;
+
+/** 一条语句结束的位置。if、循环没有自己的分号，要看最后一个分支 */
+export function statementEnd(statement: Node): number {
+  switch (statement.type) {
+    case "compound_statement":
+    case "switch_statement":
+      return start(statement.rb) + 1;
+    case "if_statement":
+      return statementEnd(statement.else ? statement.else[1] : statement.body);
+    case "for_statement":
+    case "while_statement":
+      return statementEnd(statement.body);
+    default:
+      return semiEnd(statement);
+  }
+}
 
 /**
  * 解析器只认顶层的预处理指令，写在函数里的 #if 整份都解析不了，而且 #define 也不需要它展开。
@@ -333,6 +350,11 @@ export class SkeletonBuilder implements TexEnv {
     if (!this.options.detail) return;
     const text = oneLine(this.text.slice(start(node), semiEnd(node)));
     this.pending.push({ row: { kind: "block", text, depth: context.depth, unfolded: false, exit: true, from: start(node) } });
+  }
+
+  /** 依赖图里没有对应行的探针目标（if 汇合之后、循环之后）能不能探。它们都不在循环里：依赖图不走进循环 */
+  probeBlocked(from: number): string | null {
+    return this.blockedReason(from, { depth: 0, inLoop: false, braceless: false }, { at: from, wrapFrom: null });
   }
 
   private blockedReason(from: number, context: Context, site: ProbeSite | null): string | null {

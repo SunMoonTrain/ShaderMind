@@ -1,6 +1,6 @@
 import { APP_SYMBOLS } from "../editor/glsl-data";
 import { layoutGraph, LABEL_HEIGHT, type GraphLayout } from "../formula/layout";
-import type { Graph, GraphNode, GraphNodeKind, GraphRow } from "../formula/model";
+import { nodeProbes, rowProbe, type Graph, type GraphNode, type GraphNodeKind, type GraphRow, type ProbeTarget } from "../formula/model";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -37,8 +37,14 @@ const CLICK_SLOP = 4;
 const REVEAL_MARGIN = 16;
 const NEW_SHADER_OVERLAP = 0.5;
 
+const PROBE_HINT = "在预览里画出这个量（再点一次或按 Esc 退出）。开着时点别的盒子，探针跟过去";
+const SUM_PROBE_HINT = "在预览里画出加到这一项为止的结果（再点一次或按 Esc 退出）";
+
 export interface FormulaGraphOptions {
   renderTex(target: HTMLElement, tex: string): void;
+  probeButton(target: ProbeTarget, hint: string): HTMLElement;
+  /** 用户点了一个盒子或灰标签（包括内容面板里的名字），选中的东西变了 */
+  onPick(node: GraphNode): void;
 }
 
 /**
@@ -62,6 +68,7 @@ export class FormulaGraph {
   private layout: GraphLayout | null = null;
   private signature = "";
   private selected: string | null = null;
+  private probeKey: string | null = null;
   private view = { x: 0, y: 0, scale: 1 };
   /** 用户自己拖过或缩放过：之后面板大小变了也不再自动摆放 */
   private touched = false;
@@ -120,6 +127,20 @@ export class FormulaGraph {
       return;
     }
     this.select(this.selected && this.nodes.has(this.selected) ? this.selected : graph.top, false);
+    this.syncProbing();
+  }
+
+  /** 正在看哪个探针：盒子上标出来 */
+  setProbe(key: string | null): void {
+    this.probeKey = key;
+    this.syncProbing();
+  }
+
+  private syncProbing(): void {
+    const owner = this.probeKey === null ? undefined : this.graph?.nodes.find((node) => nodeProbes(node).some((probe) => probe.key === this.probeKey));
+    this.content.querySelectorAll<SVGGElement>("[data-id]").forEach((group) => {
+      group.classList.toggle("probing", group.dataset.id === owner?.id);
+    });
   }
 
   get boxCount(): number {
@@ -238,7 +259,7 @@ export class FormulaGraph {
     });
     const release = (event: PointerEvent) => {
       if (!press || event.pointerId !== press.pointer) return;
-      if (!press.moved && press.target) this.select(press.target, false);
+      if (!press.moved && press.target) this.pick(press.target, false);
       press = null;
       this.surface.classList.remove("panning");
     };
@@ -285,6 +306,14 @@ export class FormulaGraph {
     };
     visit(id);
     return { boxes, inputs };
+  }
+
+  /** 用户点的：盒子、灰标签、内容面板里的名字。同一个盒子再点一次不算，探针可能正在看它中间的版本 */
+  private pick(id: string, reveal: boolean): void {
+    const changed = id !== this.selected;
+    this.select(id, reveal);
+    const node = this.nodes.get(id);
+    if (changed && node) this.options.onPick(node);
   }
 
   private select(id: string, reveal: boolean): void {
@@ -353,23 +382,28 @@ export class FormulaGraph {
     parts.push(...node.notes.map((note) => this.noteEl(note)));
     node.tex.forEach((tex, i) => {
       parts.push(...(node.texNotes[i] ?? []).map((note) => this.noteEl(note)));
-      const line = el("div", "graph-detail-tex");
-      this.options.renderTex(line, tex);
+      const line = el("div", "graph-detail-line");
+      const content = el("div", "graph-detail-tex");
+      this.options.renderTex(content, tex);
+      line.append(content);
+      const probe = node.texProbes[i];
+      if (probe) line.append(this.options.probeButton(probe, node.tex.length > 1 && tex.startsWith("\\quad") ? SUM_PROBE_HINT : PROBE_HINT));
       parts.push(line);
     });
     if (node.where.length) {
       parts.push(el("div", "graph-detail-title", "其中"));
       const rows = el("div", "graph-rows");
-      node.where.forEach((tex, i) => rows.append(...(node.whereNotes[i] ?? []).map((note) => this.noteEl(note)), this.texRow(tex)));
+      node.where.forEach((tex, i) => rows.append(...(node.whereNotes[i] ?? []).map((note) => this.noteEl(note)), this.texRow(tex, 0, node.whereProbes[i])));
       parts.push(rows);
     }
     if (node.rows.length) {
       parts.push(el("div", "graph-detail-title", node.kind === "block" ? "块内逐行（未折叠）" : "其中"));
       const rows = el("div", "graph-rows");
-      for (const row of node.rows) rows.append(...(row.notes ?? []).map((note) => this.noteEl(note, row.depth)), this.rowEl(row));
+      // 函数的行没有探针：函数被调用好几次，要先选调用点（第 10 级）
+      for (const row of node.rows) rows.append(...(row.notes ?? []).map((note) => this.noteEl(note, row.depth)), this.rowEl(row, node.kind === "block"));
       parts.push(rows);
     }
-    if (node.flows.length) parts.push(this.textLine("流出：", node.flows.join("，")));
+    if (node.flows.length) parts.push(this.flowLine(node));
     // 灰标签只依赖灰标签，没有「依赖：」这一行
     if (node.layer >= 0) parts.push(this.linkLine("依赖：", node.deps));
     if (node.inputs.length) parts.push(this.linkLine("输入：", node.inputs));
@@ -396,17 +430,18 @@ export class FormulaGraph {
     return line;
   }
 
-  private texRow(tex: string, depth = 0): HTMLElement {
+  private texRow(tex: string, depth = 0, probe: ProbeTarget | null = null): HTMLElement {
     const line = el("div", "graph-row");
     line.style.setProperty("--depth", String(depth));
     const content = el("div", "graph-row-tex");
     this.options.renderTex(content, tex);
     line.append(content);
+    if (probe) line.append(this.options.probeButton(probe, PROBE_HINT));
     return line;
   }
 
-  private rowEl(row: GraphRow): HTMLElement {
-    if (row.kind === "assign") return this.texRow(row.tex, row.depth);
+  private rowEl(row: GraphRow, withProbe: boolean): HTMLElement {
+    if (row.kind === "assign") return this.texRow(row.tex, row.depth, withProbe && row.probeable ? rowProbe(row) : null);
     const line = el("div", "graph-row code");
     line.style.setProperty("--depth", String(row.depth));
     line.append(el("code", "", row.text));
@@ -414,9 +449,15 @@ export class FormulaGraph {
     return line;
   }
 
-  private textLine(title: string, text: string): HTMLElement {
+  /** 代码块流出的变量：探针看的是块结束之后的值 */
+  private flowLine(node: GraphNode): HTMLElement {
     const line = el("div", "graph-link-line");
-    line.append(el("span", "graph-link-title", title), el("span", "graph-link-text", text));
+    line.append(el("span", "graph-link-title", "流出："));
+    node.flows.forEach((name, i) => {
+      line.append(el("span", "graph-link-text", name));
+      const probe = node.flowProbes[i];
+      if (probe) line.append(this.options.probeButton(probe, PROBE_HINT));
+    });
     return line;
   }
 
@@ -431,7 +472,7 @@ export class FormulaGraph {
       chip.dataset.id = id;
       // 不抢焦点：点完还能接着在编辑器里打字
       chip.addEventListener("mousedown", (event) => event.preventDefault());
-      chip.addEventListener("click", () => this.select(id, true));
+      chip.addEventListener("click", () => this.pick(id, true));
       line.append(chip);
     }
     return line;

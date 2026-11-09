@@ -1,4 +1,4 @@
-import type { AssignRow, Skeleton } from "./model";
+import type { ProbeTarget, Skeleton } from "./model";
 
 /**
  * 探针的显示函数。float：固定范围 -1..1 的发散色图（负蓝、零白、正红），零线是一条约两像素宽的黑线；vec3：直接当颜色。
@@ -29,12 +29,12 @@ function freeName(source: string): string {
 
 /**
  * 探针版代码：在这一行赋值的语句后面插一句输出并返回。插入的内容都不换行，
- * 所以探针版编译错误的行号和编辑器里的行号一致。row.site 为空时不能调用。
+ * 所以探针版编译错误的行号和编辑器里的行号一致。target.site 为空时不能调用。
  */
-export function buildProbeSource(source: string, skeleton: Skeleton, row: AssignRow): string {
-  const { at, wrapFrom } = row.site!;
+export function buildProbeSource(source: string, skeleton: Skeleton, target: Pick<ProbeTarget, "name" | "site">): string {
+  const { at, wrapFrom } = target.site!;
   const viz = freeName(source);
-  const output = ` ${skeleton.outParam} = ${viz}(${row.name}); return;${wrapFrom === null ? "" : " }"}`;
+  const output = ` ${skeleton.outParam} = ${viz}(${target.name}); return;${wrapFrom === null ? "" : " }"}`;
   let code = source.slice(0, at) + output + source.slice(at);
   // 从后往前插，前面的位置才不会变
   if (wrapFrom !== null) code = `${code.slice(0, wrapFrom)}{ ${code.slice(wrapFrom)}`;

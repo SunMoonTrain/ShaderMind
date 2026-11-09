@@ -1,5 +1,5 @@
-import { probeKey, type AssignRow, type Graph, type Row } from "../formula/model";
-import { FORMULA_PANEL_WIDTH, type FormulaTab } from "../settings";
+import { rowProbe, type AssignRow, type Graph, type GraphNode, type ProbeTarget, type Row } from "../formula/model";
+import { FORMULA_WINDOW, type FormulaRect, type FormulaTab } from "../settings";
 import { FormulaGraph } from "./formula-graph";
 import { icon } from "./icons";
 
@@ -11,25 +11,34 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: 
 }
 
 const HINT_MS = 2500;
+/** 默认位置离分隔条、工具栏的距离：比阴影宽，阴影不会落到预览上，看颜色不受影响 */
+const DEFAULT_GAP = 24;
+const GRIPS = ["n", "s", "e", "w", "ne", "nw", "se", "sw"] as const;
+
+const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(value, max));
 
 export interface FormulaPanelOptions {
-  /** .workspace：面板占它的一列 */
+  /** 浮窗挂在这里 */
   parent: HTMLElement;
-  /** 分隔条：面板插在它前面 */
-  before: HTMLElement;
-  width: number;
-  collapsed: boolean;
+  /** 工具栏：浮窗不盖住它，否则窗口按钮和命令面板就点不到了 */
+  toolbar: HTMLElement;
+  /** 分隔条：默认靠在它左边，预览露在外面，探针的效果看得见 */
+  splitter: HTMLElement;
+  /** 上次的位置和大小；没有拖过时是 null */
+  rect: FormulaRect | null;
   tab: FormulaTab;
   renderTex(target: HTMLElement, tex: string): void;
-  onResize(width: number): void;
-  onCollapse(collapsed: boolean): void;
+  onRect(rect: FormulaRect): void;
+  onClose(): void;
   onTab(tab: FormulaTab): void;
-  onProbe(row: AssignRow): void;
+  onProbe(target: ProbeTarget): void;
+  /** 在依赖图上点了一个盒子或灰标签 */
+  onPick(node: GraphNode): void;
 }
 
 /**
- * 编辑器右侧的公式面板，两个页签：依赖图是主视图；逐行是调试视图，每行一条公式，旁边是探针按钮。
- * 只在公式视图开启时创建，关闭时整个移除。
+ * 公式浮窗：盖在界面上面，不占布局，编辑器和预览的大小都不变。可以拖动、改大小，工具栏的按钮或右上角的叉关掉。
+ * 两个页签：依赖图是主视图；逐行是调试视图，每行一条公式，旁边是探针按钮。
  */
 export class FormulaPanel {
   private readonly root: HTMLElement;
@@ -40,8 +49,8 @@ export class FormulaPanel {
   private readonly hintEl: HTMLElement;
   private readonly count: HTMLElement;
   private readonly rowEls = new Map<number, HTMLElement>();
-  private width: number;
-  private collapsed: boolean;
+  private readonly onWindowResize = () => this.applyRect(this.fitted(this.rect));
+  private rect: FormulaRect;
   private tab: FormulaTab;
   private assignCount = 0;
   private activeId: number | null = null;
@@ -49,41 +58,21 @@ export class FormulaPanel {
   private hintTimer = 0;
 
   constructor(private readonly options: FormulaPanelOptions) {
-    this.width = options.width;
-    this.collapsed = options.collapsed;
     this.tab = options.tab;
+    this.rect = options.rect ?? this.defaultRect();
 
     const root = el("aside", "formula-panel");
     this.root = root;
 
-    const resizer = el("div", "formula-resizer");
-    resizer.title = "拖动调整宽度，双击恢复默认";
-    resizer.addEventListener("pointerdown", (event) => {
-      event.preventDefault();
-      resizer.setPointerCapture(event.pointerId);
-      resizer.classList.add("dragging");
-      const onMove = (move: PointerEvent) => {
-        this.setWidth(options.before.getBoundingClientRect().left - move.clientX);
-      };
-      const onUp = () => {
-        resizer.classList.remove("dragging");
-        resizer.removeEventListener("pointermove", onMove);
-        resizer.removeEventListener("pointerup", onUp);
-        options.onResize(this.width);
-      };
-      resizer.addEventListener("pointermove", onMove);
-      resizer.addEventListener("pointerup", onUp);
-    });
-    resizer.addEventListener("dblclick", () => {
-      this.setWidth(FORMULA_PANEL_WIDTH.default);
-      options.onResize(this.width);
-    });
-
     const header = el("div", "formula-header");
     this.count = el("span", "formula-count");
-    const collapse = el("button", "icon-btn formula-collapse");
-    collapse.addEventListener("click", () => this.setCollapsed(!this.collapsed));
-    header.append(el("span", "formula-title", "公式视图"), this.count, el("span", "ai-fill"), collapse);
+    const close = el("button", "icon-btn formula-close");
+    close.title = "关闭公式视图";
+    close.innerHTML = icon("close", 14);
+    close.addEventListener("mousedown", (event) => event.preventDefault());
+    close.addEventListener("click", () => options.onClose());
+    header.append(el("span", "formula-title", "公式视图"), this.count, el("span", "ai-fill"), close);
+    this.track(header, (dx, dy, start) => ({ ...start, x: start.x + dx, y: start.y + dy }));
 
     const tabs = el("div", "formula-tabs");
     tabs.setAttribute("role", "tablist");
@@ -99,18 +88,114 @@ export class FormulaPanel {
 
     this.status = el("div", "formula-status");
     this.status.hidden = true;
-    this.graph = new FormulaGraph({ renderTex: options.renderTex });
+    this.graph = new FormulaGraph({
+      renderTex: options.renderTex,
+      probeButton: (target, hint) => this.probeButton(target, hint),
+      onPick: options.onPick,
+    });
     tabs.append(el("span", "ai-fill"), this.graph.fitButton);
     this.list = el("div", "formula-list");
     this.hintEl = el("div", "formula-hint");
     this.hintEl.hidden = true;
 
-    root.append(resizer, header, tabs, this.status, this.graph.root, this.list, this.hintEl);
-    options.parent.insertBefore(root, options.before);
-    options.parent.classList.add("formula-on");
-    this.applyLayout();
+    root.append(header, tabs, this.status, this.graph.root, this.list, this.hintEl);
+    for (const direction of GRIPS) {
+      const grip = el("div", `formula-grip ${direction}`);
+      this.track(grip, (dx, dy, start) => this.resized(direction, dx, dy, start));
+      root.append(grip);
+    }
+    options.parent.append(root);
+    window.addEventListener("resize", this.onWindowResize);
+    this.applyRect(this.fitted(this.rect));
     this.applyTab();
   }
+
+  // ------------------------------------------------------------ 位置和大小
+
+  /** 浮窗能到的最上面：工具栏下面 */
+  private get top(): number {
+    return this.options.toolbar.getBoundingClientRect().bottom;
+  }
+
+  private defaultRect(): FormulaRect {
+    const { width, height } = FORMULA_WINDOW;
+    return {
+      x: this.options.splitter.getBoundingClientRect().left - width - DEFAULT_GAP,
+      y: this.top + DEFAULT_GAP,
+      width,
+      height: Math.min(height, window.innerHeight - this.top - 2 * DEFAULT_GAP),
+    };
+  }
+
+  /** 整个窗口都留在界面里：主窗口缩小之后、上次的位置放不下时都靠这里 */
+  private fitted(rect: FormulaRect): FormulaRect {
+    const { minWidth, minHeight } = FORMULA_WINDOW;
+    const width = clamp(rect.width, minWidth, Math.max(minWidth, window.innerWidth));
+    const height = clamp(rect.height, minHeight, Math.max(minHeight, window.innerHeight - this.top));
+    return {
+      x: clamp(rect.x, 0, Math.max(0, window.innerWidth - width)),
+      y: clamp(rect.y, this.top, Math.max(this.top, window.innerHeight - height)),
+      width,
+      height,
+    };
+  }
+
+  /** 从 start 开始拖一个边或角：对面的边不动 */
+  private resized(direction: string, dx: number, dy: number, start: FormulaRect): FormulaRect {
+    const { minWidth, minHeight } = FORMULA_WINDOW;
+    const next = { ...start };
+    if (direction.includes("e")) next.width = clamp(start.width + dx, minWidth, window.innerWidth - start.x);
+    if (direction.includes("s")) next.height = clamp(start.height + dy, minHeight, window.innerHeight - start.y);
+    if (direction.includes("w")) {
+      const right = start.x + start.width;
+      next.x = clamp(start.x + dx, 0, right - minWidth);
+      next.width = right - next.x;
+    }
+    if (direction.includes("n")) {
+      const bottom = start.y + start.height;
+      next.y = clamp(start.y + dy, this.top, bottom - minHeight);
+      next.height = bottom - next.y;
+    }
+    return next;
+  }
+
+  private applyRect(rect: FormulaRect): void {
+    this.rect = rect;
+    this.root.style.left = `${rect.x}px`;
+    this.root.style.top = `${rect.y}px`;
+    this.root.style.width = `${rect.width}px`;
+    this.root.style.height = `${rect.height}px`;
+  }
+
+  /** 按住 handle 拖动。松手才存配置：拖动过程中每一帧都存没有意义 */
+  private track(handle: HTMLElement, moved: (dx: number, dy: number, start: FormulaRect) => FormulaRect): void {
+    // 不抢焦点：拖完还能接着在编辑器里打字
+    handle.addEventListener("mousedown", (event) => event.preventDefault());
+    handle.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0 || (event.target as Element).closest("button")) return;
+      handle.setPointerCapture(event.pointerId);
+      const start = { ...this.rect };
+      const onMove = (move: PointerEvent) => this.applyRect(this.fitted(moved(move.clientX - event.clientX, move.clientY - event.clientY, start)));
+      const onUp = () => {
+        handle.removeEventListener("pointermove", onMove);
+        handle.removeEventListener("pointerup", onUp);
+        handle.removeEventListener("pointercancel", onUp);
+        this.options.onRect(this.rect);
+      };
+      handle.addEventListener("pointermove", onMove);
+      handle.addEventListener("pointerup", onUp);
+      handle.addEventListener("pointercancel", onUp);
+    });
+  }
+
+  /** 关掉只是藏起来：再打开时选中的盒子、拖到的位置都还在 */
+  setVisible(visible: boolean): void {
+    this.root.hidden = !visible;
+    // 藏着的时候算不出位置：打开时把光标对应的行滚到可见
+    if (visible && this.tab === "rows") this.syncActive(true);
+  }
+
+  // ------------------------------------------------------------ 页签
 
   private setTab(tab: FormulaTab): void {
     if (tab === this.tab) return;
@@ -135,26 +220,6 @@ export class FormulaPanel {
   private syncCount(): void {
     if (this.tab === "rows") this.count.textContent = this.assignCount ? `${this.assignCount} 条赋值` : "";
     else this.count.textContent = this.graph.boxCount ? `${this.graph.boxCount} 个盒子` : "";
-  }
-
-  private applyLayout(): void {
-    const { parent } = this.options;
-    this.root.classList.toggle("collapsed", this.collapsed);
-    parent.style.setProperty("--formula-w", `${this.collapsed ? FORMULA_PANEL_WIDTH.collapsed : this.width}px`);
-    const collapse = this.root.querySelector<HTMLElement>(".formula-collapse")!;
-    collapse.title = this.collapsed ? "展开公式面板" : "收起公式面板";
-    collapse.innerHTML = icon("chevronDown", 14);
-  }
-
-  private setWidth(width: number): void {
-    this.width = Math.round(Math.min(Math.max(width, FORMULA_PANEL_WIDTH.min), FORMULA_PANEL_WIDTH.max));
-    this.applyLayout();
-  }
-
-  private setCollapsed(collapsed: boolean): void {
-    this.collapsed = collapsed;
-    this.applyLayout();
-    this.options.onCollapse(collapsed);
   }
 
   /** 解析失败时整体变灰并说明原因；text 为空表示恢复正常 */
@@ -203,27 +268,29 @@ export class FormulaPanel {
     const tex = el("div", "formula-tex");
     this.options.renderTex(tex, row.tex);
     line.append(tex);
-    if (row.probeable) line.append(this.probeButton(row));
+    if (row.probeable) line.append(this.probeButton(rowProbe(row)));
     this.rowEls.set(row.id, line);
     return line;
   }
 
-  private probeButton(row: AssignRow): HTMLElement {
+  /** 探针按钮：逐行页签和依赖图的内容面板是同一个 */
+  private probeButton(target: ProbeTarget, hint = "在预览里画出这个量（再点一次或按 Esc 退出）"): HTMLElement {
     const button = el("button", "formula-probe", "探针");
-    button.dataset.key = probeKey(row);
-    if (row.blocked) {
+    button.dataset.key = target.key;
+    button.classList.toggle("on", target.key === this.probeKey);
+    if (target.blocked) {
       // 不用 disabled：禁用的按钮点了没有任何反应，也就看不到提示
       button.classList.add("blocked");
       button.setAttribute("aria-disabled", "true");
-      button.title = row.blocked;
+      button.title = target.blocked;
     } else {
-      button.title = "在预览里画出这个量（再点一次或按 Esc 退出）";
+      button.title = hint;
     }
     // 不抢焦点：点完探针还能接着在编辑器里打字
     button.addEventListener("mousedown", (event) => event.preventDefault());
     button.addEventListener("click", () => {
-      if (row.blocked) this.hint(row.blocked);
-      else if (!this.root.classList.contains("stale")) this.options.onProbe(row);
+      if (target.blocked) this.hint(target.blocked);
+      else if (!this.root.classList.contains("stale")) this.options.onProbe(target);
     });
     return button;
   }
@@ -256,17 +323,16 @@ export class FormulaPanel {
   }
 
   private syncProbe(): void {
-    this.list.querySelectorAll<HTMLElement>(".formula-probe").forEach((button) => {
+    this.root.querySelectorAll<HTMLElement>(".formula-probe").forEach((button) => {
       button.classList.toggle("on", button.dataset.key === this.probeKey);
     });
+    this.graph.setProbe(this.probeKey);
   }
 
   destroy(): void {
     clearTimeout(this.hintTimer);
+    window.removeEventListener("resize", this.onWindowResize);
     this.graph.destroy();
     this.root.remove();
-    const { parent } = this.options;
-    parent.classList.remove("formula-on");
-    parent.style.removeProperty("--formula-w");
   }
 }

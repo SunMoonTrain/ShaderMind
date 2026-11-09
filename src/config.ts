@@ -2,7 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { UnityTarget } from "./ai/unity";
 import { CHANNEL_COUNT, type FilterMode, type WrapMode } from "./renderer";
 import { DEFAULT_SHADER } from "./glsl";
-import { AI_PANEL_RATIO, DEFAULT_SETTINGS, FORMULA_PANEL_WIDTH, sanitizeSettings, type EditorSettings, type FormulaTab } from "./settings";
+import { AI_PANEL_RATIO, DEFAULT_SETTINGS, sanitizeSettings, type EditorSettings, type FormulaRect, type FormulaTab } from "./settings";
 
 /** 单个纹理槽的持久化内容 —— 只存路径，不存图片数据。 */
 export interface ChannelConfig {
@@ -28,11 +28,11 @@ export interface AppConfig {
   aiAttachFrame: boolean;
   /** AI 助手的一键翻译选的是贴物体还是全屏 */
   aiTranslateTarget: UnityTarget;
-  /** 公式面板的宽度（像素） */
-  formulaPanelWidth: number;
-  /** 公式面板收起了没有 */
-  formulaPanelCollapsed: boolean;
-  /** 公式面板显示哪个页签 */
+  /** 公式浮窗开着没有 */
+  formulaOpen: boolean;
+  /** 公式浮窗的位置和大小；没有拖过时是 null，打开时按当时的窗口算一个默认位置 */
+  formulaRect: FormulaRect | null;
+  /** 公式浮窗显示哪个页签 */
   formulaPanelTab: FormulaTab;
   /** 编辑器外观与行为设置 */
   settings: EditorSettings;
@@ -49,8 +49,8 @@ export function defaultConfig(): AppConfig {
     aiPanelRatio: AI_PANEL_RATIO.default,
     aiAttachFrame: false,
     aiTranslateTarget: "object",
-    formulaPanelWidth: FORMULA_PANEL_WIDTH.default,
-    formulaPanelCollapsed: false,
+    formulaOpen: false,
+    formulaRect: null,
     formulaPanelTab: "graph",
     settings: { ...DEFAULT_SETTINGS },
   };
@@ -62,6 +62,13 @@ function sanitizeAspect(value: unknown): [number, number] | null {
   if (typeof w !== "number" || typeof h !== "number" || !(w > 0) || !(h > 0)) return null;
   const ratio = w / h;
   return ratio >= 0.05 && ratio <= 20 ? [w, h] : null;
+}
+
+function sanitizeRect(value: unknown): FormulaRect | null {
+  if (!value || typeof value !== "object") return null;
+  const { x, y, width, height } = value as Record<string, unknown>;
+  if (![x, y, width, height].every(Number.isFinite)) return null;
+  return { x, y, width, height } as FormulaRect;
 }
 
 function sanitizeChannel(value: unknown): ChannelConfig | null {
@@ -107,7 +114,6 @@ function sanitize(value: unknown): AppConfig {
 
   const ratio = typeof raw.editorRatio === "number" ? raw.editorRatio : fallback.editorRatio;
   const aiRatio = typeof raw.aiPanelRatio === "number" ? raw.aiPanelRatio : fallback.aiPanelRatio;
-  const formulaWidth = typeof raw.formulaPanelWidth === "number" ? raw.formulaPanelWidth : fallback.formulaPanelWidth;
 
   return {
     source: typeof raw.source === "string" ? migrateSource(raw.source) : fallback.source,
@@ -119,8 +125,8 @@ function sanitize(value: unknown): AppConfig {
     aiPanelRatio: Math.min(Math.max(aiRatio, AI_PANEL_RATIO.min), AI_PANEL_RATIO.max),
     aiAttachFrame: raw.aiAttachFrame === true,
     aiTranslateTarget: raw.aiTranslateTarget === "fullscreen" ? "fullscreen" : "object",
-    formulaPanelWidth: Math.min(Math.max(formulaWidth, FORMULA_PANEL_WIDTH.min), FORMULA_PANEL_WIDTH.max),
-    formulaPanelCollapsed: raw.formulaPanelCollapsed === true,
+    formulaOpen: raw.formulaOpen === true,
+    formulaRect: sanitizeRect(raw.formulaRect),
     formulaPanelTab: raw.formulaPanelTab === "rows" ? "rows" : "graph",
     settings: sanitizeSettings(raw.settings),
   };

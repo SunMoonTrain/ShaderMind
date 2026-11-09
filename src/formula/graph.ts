@@ -1,13 +1,15 @@
-import { versionLabel, type Graph, type GraphNode, type GraphNodeKind, type GraphRow, type ParseOutcome, type Row } from "./model";
+import { rowProbe, versionLabel, type Graph, type GraphNode, type GraphNodeKind, type GraphRow, type ParseOutcome, type ProbeTarget, type Row } from "./model";
 import { SourceNotes } from "./notes";
 import {
   SkeletonBuilder,
   assignedBase,
   assignmentParts,
   headerInputs,
+  isProbeType,
   parseShader,
   piecewiseTargets,
   sourceOf,
+  statementEnd,
   versionSup,
   type ParsedShader,
   type PiecewiseTarget,
@@ -78,10 +80,11 @@ interface Version {
   aside: boolean;
   /** 被按分量写入了：写入那一行要指着它，不能代入 */
   keepLine: boolean;
-  /** if 两个分支汇合之后的值，逐行页签里没有这个版本：上标带一撇，和分支里的版本分开 */
-  gate: boolean;
+  /** if 两个分支汇合之后的值，逐行页签里没有这个版本：上标带撇，和分支里的版本分开。嵌套的 if 只有里层写时内外版本号一样，外层多一撇 */
+  gate: number;
   /** 这次赋值的源码位置：用来找注释 */
   span: [number, number] | null;
+  probe: ProbeTarget | null;
 }
 
 interface Block {
@@ -283,6 +286,11 @@ class GraphBuilder implements TexEnv {
 
   /** 打印时代入到了指数里的版本 */
   private readonly inExponent = new Set<Version>();
+  /** 不带花括号的 if 分支：探针要插在它后面时得先包一层花括号 */
+  private readonly braceless = new Set<Node>();
+  private readonly keyCounts = new Map<string, number>();
+  /** 正在走的声明或表达式语句：函数写的变量，探针插在这条语句后面 */
+  private currentStatement: Node | null = null;
   private readonly lastVersion = new Map<Sym, Version>();
   /** 代码块流出的变量里，后面确实有人读的 */
   private readonly reachedFlows = new Set<Version>();
@@ -329,7 +337,7 @@ class GraphBuilder implements TexEnv {
   private nameOf(sym: Sym, version: Version | null): string {
     const base = nameTex(sym.name);
     if (!version || version.kind === "initial" || version === this.lastVersion.get(sym)) return base;
-    return `{${base}${versionSup(version.gate ? `${version.row}'` : version.row)}}`;
+    return `{${base}${versionSup(`${version.row}${"'".repeat(version.gate)}`)}}`;
   }
 
   // ------------------------------------------------------------ 准备：全局变量、函数
@@ -353,7 +361,7 @@ class GraphBuilder implements TexEnv {
   }
 
   private initialVersion(sym: Sym): Version {
-    return { index: -1, sym, kind: "initial", value: null, left: null, row: 0, sink: newSink(), block: null, inline: false, aside: false, keepLine: false, gate: false, span: null };
+    return { index: -1, sym, kind: "initial", value: null, left: null, row: 0, sink: newSink(), block: null, inline: false, aside: false, keepLine: false, gate: 0, span: null, probe: null };
   }
 
   private modesOf = (name: string, count: number): ParamMode[] | null => {
@@ -461,10 +469,30 @@ class GraphBuilder implements TexEnv {
   }
 
   private define(sym: Sym, kind: Version["kind"], value: Node | null, sink: Sink, left: Node | null, row: number, span: [number, number] | null = null): Version {
-    const version: Version = { index: this.versions.length, sym, kind, value, left, row, sink, block: null, inline: false, aside: false, keepLine: false, gate: false, span };
+    const version: Version = { index: this.versions.length, sym, kind, value, left, row, sink, block: null, inline: false, aside: false, keepLine: false, gate: 0, span, probe: null };
     this.versions.push(version);
     this.current.set(sym, version);
     return version;
+  }
+
+  /**
+   * 探针目标：这条语句后面这个变量的值。给逐行页签里没有对应行的版本用：if 汇合之后、循环之后、函数写的变量。
+   * statement 为空：写在条件表达式里的（if (f(x, p) > 0.0)），后面没有地方插。
+   */
+  private probeAfter(sym: Sym, statement: Node | null, key: string, label: string): ProbeTarget | null {
+    if (!statement || !isProbeType(sym.type)) return null;
+    const from: number = statement.location.start.offset;
+    const blocked = this.detail.probeBlocked(from);
+    const site = blocked ? null : { at: statementEnd(statement), wrapFrom: this.braceless.has(statement) ? from : null };
+    return { key, label, name: sym.name, site, blocked };
+  }
+
+  /** 没有版本号的探针目标，按同名的第几个来认 */
+  private occurrenceKey(name: string, kind: string): string {
+    const key = `${name}#${kind}`;
+    const count = (this.keyCounts.get(key) ?? 0) + 1;
+    this.keyCounts.set(key, count);
+    return `${key}${count}`;
   }
 
   private addRead(sink: Sink, sym: Sym, version: Version | null): void {
@@ -539,7 +567,9 @@ class GraphBuilder implements TexEnv {
       if (partial && prior) prior.keepLine = true;
     }
     const row = this.detail.rowOf.get(node);
-    return this.define(sym, "value", parts.value, sink, partial ? parts.left : null, row?.version ?? prior?.row ?? 0, row ? [row.from, row.to] : null);
+    const version = this.define(sym, "value", parts.value, sink, partial ? parts.left : null, row?.version ?? prior?.row ?? 0, row ? [row.from, row.to] : null);
+    if (row?.probeable) version.probe = rowProbe(row);
+    return version;
   }
 
   private call(node: Node, sink: Sink): void {
@@ -580,14 +610,16 @@ class GraphBuilder implements TexEnv {
       const prior = this.current.get(sym) ?? null;
       const partial = stripGroup(arg) !== base;
       if (partial && prior) prior.keepLine = true;
-      this.define(sym, "effect", node, copy(), partial ? arg : null, prior?.row ?? 0, spanOfHead(node));
+      const version = this.define(sym, "effect", node, copy(), partial ? arg : null, prior?.row ?? 0, spanOfHead(node));
+      version.probe = this.probeAfter(sym, this.currentStatement, this.occurrenceKey(sym.name, "call"), sym.name);
     }
     for (const global of fn.globalWrites) {
       const sym = this.mutableGlobals.get(global)!;
       const prior = this.current.get(sym) ?? null;
       const sinkOfWrite = copy();
       this.addRead(sinkOfWrite, sym, prior);
-      this.define(sym, "effect", node, sinkOfWrite, null, prior?.row ?? 0, spanOfHead(node));
+      const version = this.define(sym, "effect", node, sinkOfWrite, null, prior?.row ?? 0, spanOfHead(node));
+      version.probe = this.probeAfter(sym, this.currentStatement, this.occurrenceKey(sym.name, "call"), sym.name);
     }
   }
 
@@ -605,7 +637,8 @@ class GraphBuilder implements TexEnv {
       // 作用域从初值后面开始：float x = x; 右边的 x 是外面那个
       const sym = this.declare(name, declared);
       const row = this.detail.rowOf.get(d);
-      this.define(sym, "value", d.initializer, sink, null, row?.version ?? 0, row ? [row.from, row.to] : null);
+      const version = this.define(sym, "value", d.initializer, sink, null, row?.version ?? 0, row ? [row.from, row.to] : null);
+      if (row?.probeable) version.probe = rowProbe(row);
     }
   }
 
@@ -662,7 +695,9 @@ class GraphBuilder implements TexEnv {
       this.addRead(sink, sym, prior);
       if (prior) prior.keepLine = true;
       const value = { type: "cases", then: thenVersion?.value ?? target.left, condition: node.condition, otherwise: elseVersion?.value ?? target.left };
-      this.define(sym, "value", value, sink, target.left, Math.max(thenVersion?.row ?? 0, elseVersion?.row ?? 0), spanOfHead(node));
+      const row = Math.max(thenVersion?.row ?? 0, elseVersion?.row ?? 0);
+      const version = this.define(sym, "value", value, sink, target.left, row, spanOfHead(node));
+      version.probe = this.probeAfter(sym, node, `${sym.name}#${row}'`, versionLabel(sym.name, row, 1));
     }
   }
 
@@ -676,7 +711,10 @@ class GraphBuilder implements TexEnv {
     };
     const value = { type: "cases", then: part(thenVersion), condition: statement.condition, otherwise: part(elseVersion) };
     const row = Math.max(thenVersion?.row ?? 0, elseVersion?.row ?? 0);
-    this.define(sym, "value", value, sink, null, row, spanOfHead(statement)).gate = true;
+    const version = this.define(sym, "value", value, sink, null, row, spanOfHead(statement));
+    const primes = (part: Version | null) => (part?.row === row ? part.gate : 0);
+    version.gate = Math.max(primes(thenVersion), primes(elseVersion)) + 1;
+    version.probe = this.probeAfter(sym, statement, `${sym.name}#${row}${"'".repeat(version.gate)}`, versionLabel(sym.name, row, version.gate));
   }
 
   /**
@@ -689,7 +727,10 @@ class GraphBuilder implements TexEnv {
     const before = this.current;
     const walk = (branch: Node | undefined) => {
       this.current = new Map(before);
-      if (branch) this.statement(branch);
+      if (branch) {
+        if (branch.type !== "compound_statement") this.braceless.add(branch);
+        this.statement(branch);
+      }
       return this.current;
     };
     const afterThen = walk(node.body);
@@ -758,12 +799,14 @@ class GraphBuilder implements TexEnv {
       const inBlock = rows.filter((row) => row.kind === "assign" && row.name === sym.name).map((row) => (row as { version: number }).version);
       const flow = this.define(sym, "flow", null, newSink(), null, Math.max(prior?.row ?? 0, ...inBlock));
       flow.block = block;
+      flow.probe = this.probeAfter(sym, node, this.occurrenceKey(sym.name, "flow"), sym.name);
       block.flows.push(flow);
     }
   }
 
   /** 返回 true：走到了无条件的 return，后面的代码不会执行 */
   private statement(node: Node): boolean {
+    this.currentStatement = node.type === "declaration_statement" || node.type === "expression_statement" ? node : null;
     switch (node.type) {
       case "compound_statement": {
         this.scopes.push(new Map());
@@ -1078,9 +1121,10 @@ class GraphBuilder implements TexEnv {
     return prior.inline ? this.termCount(prior) : 1;
   }
 
-  private lines(draft: Draft, seen: Set<string>): { tex: string[]; notes: string[][] } {
+  private lines(draft: Draft, seen: Set<string>): { tex: string[]; notes: string[][]; probes: (ProbeTarget | null)[] } {
     const tex: string[] = [];
     const notes: string[][] = [];
+    const probes: (ProbeTarget | null)[] = [];
     for (const version of draft.versions) {
       if (version.inline || version.aside || !version.value) continue;
       const operator = version.kind === "effect" ? "\\leftarrow" : "=";
@@ -1088,25 +1132,31 @@ class GraphBuilder implements TexEnv {
       const printed = this.printer.expr(version.value);
       const sources = this.sourcesOf(version);
       if (printed.prec === P.add && printed.terms && visibleLength(printed.tex) > LONG_SUM_CHARS) {
+        // 每一项的探针看加到这一项为止的结果：这一项是哪个版本写完的。没写完一个版本的项没有按钮
+        const finishedAt = new Map<number, Version>();
+        for (const source of [...sources].sort((a, b) => a.index - b.index)) finishedAt.set(this.termCount(source) - 1, source);
         printed.terms.forEach((term, i) => {
           // 行首的 + 前面放一个空的 {}，它才算二元运算，间距才对
           tex.push(i === 0 ? `${head}${term}` : `\\quad {} ${term}`);
           notes.push(this.notesOf(sources.filter((source) => this.firstTerm(source) === i), seen));
+          probes.push(finishedAt.get(i)?.probe ?? null);
         });
       } else {
         tex.push(`${head}${printed.tex}`);
         notes.push(this.notesOf(sources, seen));
+        probes.push(version.probe);
       }
     }
-    return { tex, notes };
+    return { tex, notes, probes };
   }
 
   /** 并进这个盒子的短变量，代码顺序 */
-  private asideLines(draft: Draft, seen: Set<string>): { tex: string[]; notes: string[][] } {
+  private asideLines(draft: Draft, seen: Set<string>): { tex: string[]; notes: string[][]; probes: (ProbeTarget | null)[] } {
     const asides = draft.versions.filter((v) => v.aside);
     return {
       tex: asides.map((v) => `${this.leftTex(v)} = ${this.printer.expr(v.value).tex}`),
       notes: asides.map((v) => this.notesOf(this.sourcesOf(v), seen)),
+      probes: asides.map((v) => v.probe),
     };
   }
 
@@ -1142,19 +1192,37 @@ class GraphBuilder implements TexEnv {
   }
 
   /** 一个节点在内容面板里显示的东西 */
-  private contentOf(draft: Draft): Pick<GraphNode, "notes" | "tex" | "texNotes" | "where" | "whereNotes" | "rows"> {
+  private contentOf(draft: Draft): Pick<GraphNode, "notes" | "tex" | "texNotes" | "texProbes" | "where" | "whereNotes" | "whereProbes" | "probe" | "rows" | "flows" | "flowProbes"> {
     const seen = new Set<string>();
+    const none = { notes: [], tex: [], texNotes: [], texProbes: [], where: [], whereNotes: [], whereProbes: [], probe: null, rows: [], flows: [], flowProbes: [] };
     if (draft.fn) {
       const content = this.functionContent(draft.fn, seen);
-      return { ...content, texNotes: content.tex.map(() => []), where: [], whereNotes: [] };
+      return { ...none, ...content, texNotes: content.tex.map(() => []), texProbes: content.tex.map(() => null) };
     }
     if (draft.block) {
-      const notes = this.freshNotes(spanOfHead(draft.block.statement), seen);
-      return { notes, tex: [], texNotes: [], where: [], whereNotes: [], rows: this.annotate(this.blockRows(draft.block), seen) };
+      const flows = draft.block.flows.filter((f) => this.reachedFlows.has(f));
+      return {
+        ...none,
+        notes: this.freshNotes(spanOfHead(draft.block.statement), seen),
+        rows: this.annotate(this.blockRows(draft.block), seen),
+        flows: flows.map((f) => f.sym.name),
+        flowProbes: flows.map((f) => f.probe),
+        probe: flows.find((f) => f.probe)?.probe ?? null,
+      };
     }
     const lines = this.lines(draft, seen);
     const asides = this.asideLines(draft, seen);
-    return { notes: [], tex: lines.tex, texNotes: lines.notes, where: asides.tex, whereNotes: asides.notes, rows: [] };
+    const last = draft.versions.filter((v) => !v.inline && !v.aside && v.value).pop();
+    return {
+      ...none,
+      tex: lines.tex,
+      texNotes: lines.notes,
+      texProbes: lines.probes,
+      where: asides.tex,
+      whereNotes: asides.notes,
+      whereProbes: asides.probes,
+      probe: last?.probe ?? null,
+    };
   }
 
   build(main: Node): Graph | null {
@@ -1249,7 +1317,7 @@ class GraphBuilder implements TexEnv {
     const builtinNode = (name: string): GraphNode => {
       let node = builtinNodes.get(name);
       if (!node) {
-        node = { id: `i:${name}`, kind: "builtin", label: name, notes: [], tex: [], texNotes: [], where: [], whereNotes: [], rows: [], deps: [], inputs: [], users: [], flows: [], layer: -1 };
+        node = { id: `i:${name}`, kind: "builtin", label: name, notes: [], tex: [], texNotes: [], texProbes: [], where: [], whereNotes: [], whereProbes: [], probe: null, rows: [], deps: [], inputs: [], users: [], flows: [], flowProbes: [], layer: -1 };
         builtinNodes.set(name, node);
       }
       return node;
@@ -1265,7 +1333,6 @@ class GraphBuilder implements TexEnv {
         deps: [],
         inputs: [],
         users: [],
-        flows: draft.block ? draft.block.flows.filter((f) => this.reachedFlows.has(f)).map((f) => f.sym.name) : [],
         layer: draft.kind === "inputVar" ? -1 : this.height(draft, memo),
       };
       nodes.set(id, node);

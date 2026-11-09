@@ -3,16 +3,18 @@ import "katex/dist/katex.min.css";
 import katex from "katex";
 
 import type { ShaderDiagnostic } from "../glsl";
-import type { FormulaTab } from "../settings";
+import type { FormulaRect, FormulaTab } from "../settings";
 import { FormulaPanel } from "../ui/formula-panel";
-import { findRowAt, probeKey, rowLabel, type AssignRow, type ParseOutcome, type Skeleton } from "./model";
+import { findProbe, findRowAt, type GraphNode, type ParseOutcome, type ProbeTarget, type Skeleton } from "./model";
 import { buildProbeSource } from "./probe";
 
 /** 公式视图需要从 ShaderMind 拿到 / 交还的东西。 */
 export interface FormulaHost {
-  /** .workspace：面板占它的一列 */
-  workspace: HTMLElement;
-  /** 分隔条：面板插在它前面 */
+  /** 浮窗挂在这里 */
+  parent: HTMLElement;
+  /** 工具栏：浮窗不盖住它 */
+  toolbar: HTMLElement;
+  /** 分隔条：浮窗的默认位置靠着它 */
   splitter: HTMLElement;
   /** 预览区：探针角标放在这里 */
   canvasWrap: HTMLElement;
@@ -23,20 +25,20 @@ export interface FormulaHost {
   compileProbe(code: string): ShaderDiagnostic[];
   /** 退回原画面 */
   clearProbe(): void;
-  panelWidth: number;
-  panelCollapsed: boolean;
+  panelRect: FormulaRect | null;
   panelTab: FormulaTab;
-  setPanelWidth(width: number): void;
-  setPanelCollapsed(collapsed: boolean): void;
+  setPanelRect(rect: FormulaRect): void;
   setPanelTab(tab: FormulaTab): void;
+  /** 点了浮窗右上角的叉 */
+  closePanel(): void;
 }
 
 /** KaTeX 把模板缓存下来：改一行代码时其余几十行不用重新排版 */
 const TEX_CACHE_LIMIT = 1000;
 
 /**
- * 公式视图：把编辑器里的代码交给后台线程解析，结果显示在面板上；光标移动时高亮对应的行；点探针时编译探针版代码。
- * 只在开关打开时才加载（main.ts 动态 import），关闭时不加载解析器和 KaTeX。
+ * 公式视图：把编辑器里的代码交给后台线程解析，结果显示在浮窗上；光标移动时高亮对应的行；点探针时编译探针版代码。
+ * 第一次打开浮窗时才加载（main.ts 动态 import），没打开过就不加载解析器和 KaTeX。浮窗关着的时候不解析。
  */
 export class FormulaView {
   private readonly worker: Worker;
@@ -57,19 +59,21 @@ export class FormulaView {
 
   /** 正在看的探针。code 是编译成功的探针版代码；error 不为空时显示的是原画面 */
   private probe: { key: string; label: string; code: string | null; error: string | null } | null = null;
+  private visible = true;
 
   constructor(private readonly host: FormulaHost) {
     this.panel = new FormulaPanel({
-      parent: host.workspace,
-      before: host.splitter,
-      width: host.panelWidth,
-      collapsed: host.panelCollapsed,
+      parent: host.parent,
+      toolbar: host.toolbar,
+      splitter: host.splitter,
+      rect: host.panelRect,
       tab: host.panelTab,
       renderTex: (target, tex) => this.renderTex(target, tex),
-      onResize: (width) => host.setPanelWidth(width),
-      onCollapse: (collapsed) => host.setPanelCollapsed(collapsed),
+      onRect: (rect) => host.setPanelRect(rect),
+      onClose: () => host.closePanel(),
       onTab: (tab) => host.setPanelTab(tab),
-      onProbe: (row) => this.toggleProbe(row),
+      onProbe: (target) => this.toggleProbe(target),
+      onPick: (node) => this.followProbe(node),
     });
 
     this.badge = document.createElement("div");
@@ -92,8 +96,24 @@ export class FormulaView {
 
   // ------------------------------------------------------------ 解析
 
+  /**
+   * 打开、关上浮窗。关上时退出探针：浮窗关了，就没有按钮能告诉你预览里画的不是原画面了。
+   * 关着的时候代码怎么改都不解析，打开时才解析最新的。
+   */
+  setVisible(visible: boolean): void {
+    if (visible === this.visible) return;
+    this.visible = visible;
+    if (!visible) this.exitProbe();
+    this.panel.setVisible(visible);
+    if (visible) {
+      this.update();
+      this.syncHighlight();
+    }
+  }
+
   /** 代码变了（main.ts 在每次编译时调用）：排队解析 */
   update(): void {
+    if (!this.visible) return;
     const source = this.host.getSource();
     if (source === this.lastRequested) return;
     this.lastRequested = source;
@@ -145,7 +165,7 @@ export class FormulaView {
   // ------------------------------------------------------------ 代码 → 公式
 
   cursorMoved(): void {
-    this.syncHighlight();
+    if (this.visible) this.syncHighlight();
   }
 
   private syncHighlight(): void {
@@ -158,38 +178,43 @@ export class FormulaView {
 
   // ------------------------------------------------------------ 探针
 
-  private findTarget(key: string): AssignRow | undefined {
-    return this.current?.skeleton?.rows.find((row): row is AssignRow => row.kind === "assign" && probeKey(row) === key);
-  }
-
-  private toggleProbe(row: AssignRow): void {
-    const key = probeKey(row);
-    if (this.probe?.key === key) {
+  private toggleProbe(target: ProbeTarget): void {
+    if (this.probe?.key === target.key) {
       this.exitProbe();
       return;
     }
-    this.probe = { key, label: rowLabel(row), code: null, error: null };
-    this.compileProbe(row);
+    this.startProbe(target);
+  }
+
+  private startProbe(target: ProbeTarget): void {
+    this.probe = { key: target.key, label: target.label, code: null, error: null };
+    this.compileProbe(target);
+  }
+
+  /** 探针开着时点了别的盒子：探针跟过去，点一路看一路。这个盒子探不了（函数、vec2）就留在原来的 */
+  private followProbe(node: GraphNode): void {
+    if (this.probe && !this.stale && node.probe?.site && node.probe.key !== this.probe.key) this.startProbe(node.probe);
   }
 
   /** 代码改了：同一个变量的同一个版本还在就重新生成探针版，不在了就退出 */
   private refreshProbe(): void {
     if (!this.probe) return;
-    const row = this.findTarget(this.probe.key);
-    if (!row?.site) {
+    const skeleton = this.current?.skeleton;
+    const target = skeleton ? findProbe(skeleton, this.probe.key) : undefined;
+    if (!target?.site) {
       const label = this.probe.label;
       this.exitProbe();
       this.panel.hint(`探针目标 ${label} 已经不在了，已退出探针`);
       return;
     }
-    this.probe.label = rowLabel(row);
-    this.compileProbe(row);
+    this.probe.label = target.label;
+    this.compileProbe(target);
   }
 
-  private compileProbe(row: AssignRow): void {
+  private compileProbe(target: ProbeTarget): void {
     const probe = this.probe!;
     const { source, skeleton } = this.current!;
-    const code = buildProbeSource(source, skeleton!, row);
+    const code = buildProbeSource(source, skeleton!, target);
     if (code !== probe.code) {
       const errors = this.host.compileProbe(code).filter((d) => d.severity === "error");
       if (errors.length) {

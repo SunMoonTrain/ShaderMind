@@ -50,6 +50,8 @@ const el = {
   aspectCustom: $("aspect-custom"),
   aspectW: $<HTMLInputElement>("aspect-w"),
   aspectH: $<HTMLInputElement>("aspect-h"),
+  app: $("app"),
+  toolbar: document.querySelector<HTMLElement>(".toolbar")!,
   workspace: document.querySelector<HTMLElement>(".workspace")!,
   splitter: $("splitter"),
   channels: $("channels"),
@@ -137,13 +139,13 @@ async function main(): Promise<void> {
   let aiPanelRatio = config.aiPanelRatio;
   let aiAttachFrame = config.aiAttachFrame;
   let aiTranslateTarget = config.aiTranslateTarget;
-  let formulaPanelWidth = config.formulaPanelWidth;
-  let formulaPanelCollapsed = config.formulaPanelCollapsed;
+  let formulaOpen = config.formulaOpen;
+  let formulaRect = config.formulaRect;
   let formulaPanelTab = config.formulaPanelTab;
   /** 是否编译成功过：决定出错时预览区的提示文字 */
   let everCompiled = false;
   let firstErrorLine: number | null = null;
-  /** 公式视图：开关打开时才有。声明在编辑器前面，因为编辑器一创建就会回调 onCursor */
+  /** 公式视图：第一次打开浮窗时才有。声明在编辑器前面，因为编辑器一创建就会回调 onCursor */
   let formula: FormulaView | null = null;
 
   const editor = createEditor({
@@ -181,8 +183,8 @@ async function main(): Promise<void> {
       aiPanelRatio,
       aiAttachFrame,
       aiTranslateTarget,
-      formulaPanelWidth,
-      formulaPanelCollapsed,
+      formulaOpen,
+      formulaRect,
       formulaPanelTab,
       settings,
     };
@@ -331,46 +333,77 @@ async function main(): Promise<void> {
   // ------------------------------------------------------------ 公式视图
 
   let formulaLoading = false;
+  let formulaButton: HTMLButtonElement | null = null;
+
+  /** 工具栏上的「公式」按钮：开关打开时才有，开关关闭时界面上什么都不多 */
+  function syncFormulaButton(): void {
+    if (!settings.formulaView) {
+      formulaButton?.remove();
+      formulaButton = null;
+      return;
+    }
+    if (!formulaButton) {
+      formulaButton = document.createElement("button");
+      formulaButton.id = "btn-formula";
+      formulaButton.className = "tool";
+      formulaButton.title = "打开 / 关闭公式视图";
+      formulaButton.innerHTML = `${icon("formula")}<span>公式</span>`;
+      // 不抢焦点：点完还能接着在编辑器里打字
+      formulaButton.addEventListener("mousedown", (event) => event.preventDefault());
+      formulaButton.addEventListener("click", () => setFormulaOpen(!formulaOpen));
+      el.btnSettings.before(formulaButton);
+    }
+    formulaButton.classList.toggle("active", formulaOpen);
+    formulaButton.setAttribute("aria-pressed", String(formulaOpen));
+  }
+
+  function setFormulaOpen(open: boolean): void {
+    formulaOpen = open;
+    syncFormula();
+    scheduleSave();
+  }
 
   /**
-   * 按开关挂上 / 拆掉公式视图。解析器和 KaTeX 只在打开时才加载（动态 import），
-   * 关闭时这些代码都不会运行，其余行为和没有这个功能时完全一样。
+   * 按开关和按钮挂上 / 藏起 / 拆掉公式浮窗。解析器和 KaTeX 第一次打开浮窗时才加载（动态 import），
+   * 没打开过就不会运行，开关关闭时其余行为和没有这个功能时完全一样。
    */
   function syncFormula(): void {
+    syncFormulaButton();
     if (!settings.formulaView) {
       formula?.destroy();
       formula = null;
       return;
     }
-    if (formula || formulaLoading) return;
+    if (formula) {
+      formula.setVisible(formulaOpen);
+      return;
+    }
+    if (!formulaOpen || formulaLoading) return;
     formulaLoading = true;
     import("./formula/view")
       .then(({ FormulaView }) => {
         // 加载期间又关掉了
-        if (!settings.formulaView) return;
+        if (!settings.formulaView || !formulaOpen) return;
         formula = new FormulaView({
-          workspace: el.workspace,
+          parent: el.app,
+          toolbar: el.toolbar,
           splitter: el.splitter,
           canvasWrap: el.canvasWrap,
           getSource: () => editor.getSource(),
           cursor: () => editor.view.state.selection.main.head,
           compileProbe: (code) => renderer.compileProbe(code),
           clearProbe: () => renderer.clearProbe(),
-          panelWidth: formulaPanelWidth,
-          panelCollapsed: formulaPanelCollapsed,
+          panelRect: formulaRect,
           panelTab: formulaPanelTab,
-          setPanelWidth: (width) => {
-            formulaPanelWidth = width;
-            scheduleSave();
-          },
-          setPanelCollapsed: (collapsed) => {
-            formulaPanelCollapsed = collapsed;
+          setPanelRect: (rect) => {
+            formulaRect = rect;
             scheduleSave();
           },
           setPanelTab: (tab) => {
             formulaPanelTab = tab;
             scheduleSave();
           },
+          closePanel: () => setFormulaOpen(false),
         });
       })
       .catch((err) => reportFileError("加载公式视图", err))

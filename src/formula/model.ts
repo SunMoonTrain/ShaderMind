@@ -52,6 +52,19 @@ export type Row = AssignRow | BlockRow;
 /** 依赖图内容面板里的一行：可以带源码注释，显示在它上面 */
 export type GraphRow = Row & { notes?: string[] };
 
+/** 一个能探针的量：逐行页签的一行，或者依赖图里没有对应行的（if 汇合之后、循环之后、函数写的变量） */
+export interface ProbeTarget {
+  /** 用名字 + 版本认，代码改动后位置和编号都可能变。和逐行页签同一个版本时一样 */
+  key: string;
+  /** 角标上的名字 */
+  label: string;
+  name: string;
+  /** 探针的插入点；不能探针时是 null */
+  site: ProbeSite | null;
+  /** 按钮置灰时的提示 */
+  blocked: string | null;
+}
+
 /**
  * 依赖图里的东西。盒子：输出、变量、辅助函数、代码块；灰标签：内建输入、输入类变量。
  */
@@ -68,10 +81,15 @@ export interface GraphNode {
   tex: string[];
   /** tex 每一行上面显示的源码注释。同一段注释在一个盒子里只出现一次 */
   texNotes: string[][];
+  /** tex 每一行的探针。按项分行时，每一项的探针看的是加到这一项为止的结果 */
+  texProbes: (ProbeTarget | null)[];
   /** 并进这个盒子的短变量：不出盒子，名字留在公式里，式子列在公式下面（「其中」） */
   where: string[];
   /** where 每一行上面显示的源码注释 */
   whereNotes: string[][];
+  whereProbes: (ProbeTarget | null)[];
+  /** 这个盒子最终的值：探针开着时点这个盒子，探针跟过来。函数、vec2 这些没有 */
+  probe: ProbeTarget | null;
   /** 辅助函数的「其中」、代码块的块内逐行骨架 */
   rows: GraphRow[];
   /** 直接依赖的盒子 */
@@ -82,6 +100,8 @@ export interface GraphNode {
   users: string[];
   /** 代码块：块里赋值、块外用到的变量 */
   flows: string[];
+  /** flows 每个变量的探针：看的是块结束之后的值 */
+  flowProbes: (ProbeTarget | null)[];
   /** 节点高度：到叶子的最长路径。灰标签不参与分层，是 -1 */
   layer: number;
 }
@@ -115,15 +135,31 @@ export function probeKey(row: AssignRow): string {
 
 const SUPERSCRIPT = "⁰¹²³⁴⁵⁶⁷⁸⁹";
 
-/** 带版本的名字：col⁽²⁾。gate：if 两个分支汇合之后的值，带一撇，和分支里的版本分开：col⁽²′⁾ */
-export function versionLabel(name: string, version: number, gate = false): string {
+/** 带版本的名字：col⁽²⁾。gate：if 两个分支汇合之后的值，带撇，和分支里的版本分开：col⁽²′⁾ */
+export function versionLabel(name: string, version: number, gate = 0): string {
   const digits = [...String(version)].map((d) => SUPERSCRIPT[Number(d)]).join("");
-  return `${name}⁽${digits}${gate ? "′" : ""}⁾`;
+  return `${name}⁽${digits}${"′".repeat(gate)}⁾`;
 }
 
 /** 探针角标上的名字：col⁽²⁾；只赋值过一次的变量没有上标 */
 export function rowLabel(row: AssignRow): string {
   return row.versions <= 1 ? row.name : versionLabel(row.name, row.version);
+}
+
+export function rowProbe(row: AssignRow): ProbeTarget {
+  return { key: probeKey(row), label: rowLabel(row), name: row.name, site: row.site, blocked: row.blocked };
+}
+
+/** 依赖图上这个节点所有的探针：它的公式、其中、流出的变量、块内的行 */
+export function nodeProbes(node: GraphNode): ProbeTarget[] {
+  const inRows = node.kind === "block" ? node.rows.flatMap((row) => (row.kind === "assign" && row.probeable ? [rowProbe(row)] : [])) : [];
+  return [...node.texProbes, ...node.whereProbes, ...node.flowProbes, ...inRows].filter((probe) => probe !== null);
+}
+
+/** 按 key 找探针目标：逐行页签的行，加上依赖图多出来的 */
+export function findProbe(skeleton: Skeleton, key: string): ProbeTarget | undefined {
+  for (const row of skeleton.rows) if (row.kind === "assign" && probeKey(row) === key) return rowProbe(row);
+  return skeleton.graph?.nodes.flatMap(nodeProbes).find((probe) => probe.key === key);
 }
 
 /**

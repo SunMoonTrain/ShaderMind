@@ -3,7 +3,8 @@ import katex from "katex";
 import { FRAGMENT_HEADER } from "../glsl";
 import liquidGlass from "./liquid-glass.fixture.glsl?raw";
 import { CHAIN_MAX_CHARS, EXPONENT_MAX_CHARS, LONG_SUM_CHARS, MERGE_MAX_OPS, buildFormula } from "./graph";
-import type { AssignRow, BlockRow, Graph, GraphNode } from "./model";
+import { findProbe, nodeProbes, probeKey, type AssignRow, type BlockRow, type Graph, type GraphNode, type ProbeTarget } from "./model";
+import { buildProbeSource } from "./probe";
 
 const wrap = (body: string, before = "") => `${before}\nvoid mainImage(out vec4 fragColor, in vec2 fragCoord) {\n${body}\n}\n`;
 
@@ -223,6 +224,134 @@ describe("源码注释", () => {
   it("函数写的变量：调用那一段的注释", () => {
     const effect = graphBody("// 光线步进\nfloat t = trace(iTime);\nfragColor = vec4(accum * 2.0 * 3.0 * 4.0 * 5.0, t * 2.0, t * 3.0, t * 4.0);", "float accum;\nfloat trace(float x) { accum = x; return x; }");
     expect(get(effect, "accum").texNotes[0]).toEqual(["光线步进"]);
+  });
+
+  it("结果能跨线程传", () => {
+    expect(structuredClone(graph)).toEqual(graph);
+  });
+});
+
+describe("探针", () => {
+  const graph = graphOf(liquidGlass);
+  const keys = (list: ({ key: string } | null)[]) => list.map((probe) => probe?.key ?? null);
+  /** 这个探针插在源码里的什么后面 */
+  const before = (source: string, probe: ProbeTarget | null) => source.slice(0, probe!.site!.at).trimEnd().slice(-1);
+
+  it("公式的每一行都有探针，和逐行页签同一个版本时 key 也一样", () => {
+    expect(keys(get(graph, "k").texProbes)).toEqual(["k#1"]);
+    expect(keys(get(graph, "col").texProbes)).toEqual(["col#3", "col#4"]);
+    expect(get(graph, "col").texProbes.map((probe) => probe?.label)).toEqual(["col⁽³⁾", "col⁽⁴⁾"]);
+    const outcome = buildFormula(liquidGlass);
+    const rows = outcome.ok ? outcome.skeleton!.rows : [];
+    expect(rows.some((row) => row.kind === "assign" && probeKey(row) === "col#3")).toBe(true);
+  });
+
+  it("盒子最终的值：最后一行的版本", () => {
+    expect(get(graph, "col").probe?.key).toBe("col#4");
+    expect(get(graph, "glass").probe?.key).toBe("glass#5");
+    expect(get(graph, "scale").probe?.key).toBe("scale#1");
+  });
+
+  it("其中的短变量也能探", () => {
+    expect(keys(get(graph, "col").whereProbes)).toEqual(["sh#1", "mask#1"]);
+  });
+
+  it("按项分行：每一项看加到这一项为止的结果，没写完一个版本的项没有按钮", () => {
+    expect(keys(get(graph, "glass").texProbes)).toEqual([null, "glass#1", "glass#2", "glass#3", "glass#4", "glass#5"]);
+  });
+
+  it("探不了的：vec4、vec2、函数、内建输入", () => {
+    for (const label of ["fragColor", "p", "center", "sdGlass", "bg", "iTime", "uv"]) expect(get(graph, label).probe).toBeNull();
+    expect(keys(get(graph, "fragColor").texProbes)).toEqual([null]);
+    expect(keys(get(graph, "sdGlass").texProbes)).toEqual([null]);
+  });
+
+  it("循环：看循环结束之后流出的变量，插在循环的花括号后面；块内的行照逐行页签置灰", () => {
+    const loop = get(graph, "循环 · 第 71 行");
+    expect(keys(loop.flowProbes)).toEqual(["refr#flow1"]);
+    expect(loop.probe?.key).toBe("refr#flow1");
+    expect(loop.flowProbes[0]!.site).toMatchObject({ wrapFrom: null });
+    expect(before(liquidGlass, loop.flowProbes[0])).toBe("}");
+    expect(liquidGlass.slice(loop.flowProbes[0]!.site!.at).trimStart().startsWith("// 轻微磨砂")).toBe(true);
+    const rows = nodeProbes(loop).filter((probe) => probe.key !== "refr#flow1");
+    expect(rows.length).toBeGreaterThan(0);
+    for (const row of rows) expect(row.blocked).toBe("循环里的变量下一版支持");
+  });
+
+  it("if 汇合之后：插在 if 的花括号后面，key 带撇", () => {
+    const source = wrap(`float a = ${"iTime * 2.0 * 3.0 * 4.0 * 5.0"};\nif (iTime > 1.0) {\n  a = iTime * 7.0 * 7.0 * 7.0 * 7.0;\n  a += 2.0;\n}\nfragColor = vec4(a);`);
+    const node = get(graphOf(source), "a");
+    expect(node.probe?.key).toBe("a#3'");
+    expect(node.probe?.label).toBe("a⁽³′⁾");
+    expect(before(source, node.probe)).toBe("}");
+    expect(source.slice(node.probe!.site!.at).trimStart().startsWith("fragColor")).toBe(true);
+  });
+
+  it("简单 if 写成的分段函数也一样，else 的花括号后面", () => {
+    const source = wrap(`float a = iTime * 2.0 * 3.0 * 4.0 * 5.0;\nif (iTime > 1.0) { a = a * a * a * a * a; } else { a = a + a + a + a + a; }\nfragColor = vec4(a);`);
+    const probe = get(graphOf(source), "a").probe!;
+    expect(before(source, probe)).toBe("}");
+    expect(source.slice(probe.site!.at).trimStart().startsWith("fragColor")).toBe(true);
+  });
+
+  it("不带花括号的分支：要先包一层", () => {
+    const source = wrap("vec3 p = vec3(iTime) * 2.0 * 3.0 * 4.0 * 5.0;\nvec3 ro = vec3(iTime) * 6.0 * 7.0 * 8.0 * 9.0;\nif (iTime > 1.0) f(ro, p);\nfragColor = vec4(p, 1.0);", "float f(vec3 ro, out vec3 hit) { hit = ro; return 1.0; }");
+    const outcome = buildFormula(source);
+    const skeleton = outcome.ok ? outcome.skeleton! : null;
+    const effect = findProbe(skeleton!, "p#call1")!;
+    expect(effect.site!.wrapFrom).toBe(source.indexOf("f(ro, p);"));
+    const code = buildProbeSource(source, skeleton!, effect);
+    expect(code).toContain("if (iTime > 1.0) { f(ro, p); fragColor = _viz(p); return; }");
+  });
+
+  it("else if：里层汇合的探针也要包一层", () => {
+    const source = wrap(`vec4 c = ${LONG};\nfloat a = iTime * 2.0 * 3.0 * 4.0 * 5.0;\nif (iTime > 1.0) { a = 1.0; a += 2.0; } else if (iTime > 2.0) { a = 3.0; a += c.x * c.y * c.z * c.w; }\nfragColor = vec4(a) * c;`);
+    const outcome = buildFormula(source);
+    const skeleton = outcome.ok ? outcome.skeleton! : null;
+    const inner = findProbe(skeleton!, "a#5'");
+    // 里层的版本可能代入了外层，这时候它不在图上
+    if (inner) expect(inner.site!.wrapFrom).toBe(source.indexOf("if (iTime > 2.0)"));
+    const outer = get(skeleton!.graph!, "a").probe!;
+    expect(outer.site!.wrapFrom).toBeNull();
+    expect(source.slice(outer.site!.at).trimStart().startsWith("fragColor")).toBe(true);
+  });
+
+  it("嵌套的 if 只有里层写：内外两层的版本号一样，外层多一撇", () => {
+    const source = wrap("float a = iTime * 2.0 * 3.0 * 4.0 * 5.0;\nif (iTime > 1.0) {\n  float b = iTime * iTime * iTime * iTime * iTime;\n  if (b > 2.0) a = b * b * b * b * b;\n}\nfragColor = vec4(a);");
+    const node = get(graphOf(source), "a");
+    expect(node.probe?.key).toBe("a#2''");
+    expect(node.probe?.label).toBe("a⁽²′′⁾");
+    expectRenders(graphOf(source));
+  });
+
+  it("函数写的变量：插在调用那条语句后面", () => {
+    const source = wrap("float t = trace(iTime);\nfragColor = vec4(accum * 2.0 * 3.0 * 4.0 * 5.0, t * 2.0, t * 3.0, t * 4.0);", "float accum;\nfloat trace(float x) { accum = x; return x; }");
+    const node = get(graphOf(source), "accum");
+    expect(node.probe?.key).toBe("accum#call1");
+    expect(before(source, node.probe)).toBe(";");
+    expect(source.slice(node.probe!.site!.at).trimStart().startsWith("fragColor")).toBe(true);
+  });
+
+  it("函数写的变量写在 if 的条件里：后面没有地方插，没有探针", () => {
+    const source = wrap("vec3 p;\nif (f(vec3(iTime), p) > 0.0) { fragColor = vec4(1.0); fragColor *= 2.0; }\nfragColor = vec4(p * 2.0 * 3.0 * 4.0 * 5.0, 1.0);", "float f(vec3 ro, out vec3 hit) { hit = ro; return 1.0; }");
+    const outcome = buildFormula(source);
+    expect(outcome.ok && findProbe(outcome.skeleton!, "p#call1")).toBeFalsy();
+  });
+
+  it("写在 #if 块里的汇合：置灰，和逐行页签一样的提示", () => {
+    const source = wrap(`float a = iTime * 2.0 * 3.0 * 4.0 * 5.0;\n#ifdef X\nif (iTime > 1.0) { a = 1.0; a += 2.0; float b = a; a = b; }\n#endif\nfragColor = vec4(a);`, "#define X");
+    const probe = get(graphOf(source), "a").probe!;
+    expect(probe.site).toBeNull();
+    expect(probe.blocked).toContain("#if");
+  });
+
+  it("findProbe：逐行的行、依赖图多出来的都找得到，已经没有的是空的", () => {
+    const outcome = buildFormula(liquidGlass);
+    const skeleton = outcome.ok ? outcome.skeleton! : null;
+    expect(findProbe(skeleton!, "k#1")?.name).toBe("k");
+    expect(findProbe(skeleton!, "refr#flow1")?.name).toBe("refr");
+    expect(findProbe(skeleton!, "center#2'")).toBeUndefined();
+    expect(findProbe(skeleton!, "nothing#1")).toBeUndefined();
   });
 
   it("结果能跨线程传", () => {
