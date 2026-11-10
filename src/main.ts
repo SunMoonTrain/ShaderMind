@@ -25,7 +25,7 @@ import {
 import type { CourseView } from "./course/view";
 import { createEditor, cursorInfo, type CursorInfo } from "./editor";
 import { THEMES, applyThemeVariables, findTheme, type ThemeDef } from "./editor/themes";
-import type { FormulaView } from "./formula/view";
+import type { FormulaTarget, FormulaView } from "./formula/view";
 import { DEFAULT_SHADER, type ShaderDiagnostic } from "./glsl";
 import { CHANNEL_COUNT, Renderer, type FrameStats } from "./renderer";
 import { FONT_SIZE_RANGE, sanitizeSettings, type EditorSettings } from "./settings";
@@ -380,9 +380,24 @@ async function main(): Promise<void> {
     scheduleSave();
   }
 
+  /** 自由模式的编辑器和预览：公式视图平时看它，在课程模式的课页上换成课页的（course.formulaTarget） */
+  const freeFormulaTarget: FormulaTarget = {
+    getSource: () => editor.getSource(),
+    cursor: () => editor.view.state.selection.main.head,
+    compileProbe: (code) => renderer.compileProbe(code),
+    clearProbe: () => renderer.clearProbe(),
+    canvasWrap: el.canvasWrap,
+  };
+
+  /** 公式视图现在该看哪份代码：自由模式看自由模式的；课程模式只在课页上看课页编辑器里的，在课程地图上为 null（浮窗藏起来） */
+  function formulaTarget(): FormulaTarget | null {
+    return courseActive ? (course?.formulaTarget ?? null) : freeFormulaTarget;
+  }
+
   /**
    * 按开关和按钮挂上 / 藏起 / 拆掉公式浮窗。解析器和 KaTeX 第一次打开浮窗时才加载（动态 import），
    * 没打开过就不会运行，开关关闭时其余行为和没有这个功能时完全一样。
+   * 自由模式和课页共用一个浮窗（开没开、位置、大小、页签都共用），看的是现在显示的那个编辑器。
    */
   function syncFormula(): void {
     syncFormulaButton();
@@ -391,26 +406,26 @@ async function main(): Promise<void> {
       formula = null;
       return;
     }
-    // 课程模式里浮窗一律藏着（它看的是自由模式的代码），回到自由模式时 exitCourse 再按 formulaOpen 恢复
+    const target = formulaTarget();
     if (formula) {
-      formula.setVisible(formulaOpen && !courseActive);
+      // 先换再显示：换的时候在原来的预览上退出探针
+      if (target) formula.setTarget(target);
+      formula.setVisible(formulaOpen && target !== null);
       return;
     }
-    if (!formulaOpen || formulaLoading || courseActive) return;
+    if (!formulaOpen || formulaLoading || !target) return;
     formulaLoading = true;
     import("./formula/view")
       .then(({ FormulaView }) => {
-        // 加载期间又关掉了，或者进了课程模式
-        if (!settings.formulaView || !formulaOpen || courseActive) return;
+        // 加载期间又关掉了，或者回到了课程地图
+        const current = formulaTarget();
+        if (!settings.formulaView || !formulaOpen || !current) return;
         formula = new FormulaView({
           parent: el.app,
           toolbar: el.toolbar,
-          splitter: el.splitter,
-          canvasWrap: el.canvasWrap,
-          getSource: () => editor.getSource(),
-          cursor: () => editor.view.state.selection.main.head,
-          compileProbe: (code) => renderer.compileProbe(code),
-          clearProbe: () => renderer.clearProbe(),
+          // 浮窗没拖过时靠着它放：自由模式是分隔条（盖在编辑器右边），课页是讲解右边那一块（盖在讲解上）
+          splitter: courseActive && course ? course.formulaAnchor : el.splitter,
+          target: current,
           panelRect: formulaRect,
           panelTab: formulaPanelTab,
           setPanelRect: (rect) => {
@@ -501,8 +516,13 @@ async function main(): Promise<void> {
           saveUnityShader,
           exit: () => exitCourse(),
           onStats: showStats,
-          onCursor: showCursor,
+          onCursor: (info) => {
+            showCursor(info);
+            formula?.cursorMoved();
+          },
           onPauseChanged: updatePauseButton,
+          onCompiled: () => formula?.update(),
+          onLessonPageChange: () => syncFormula(),
         });
       } catch (err) {
         reportFileError("加载课程模式", err);
@@ -514,9 +534,10 @@ async function main(): Promise<void> {
     courseActive = true;
     el.app.classList.add("course-active");
     renderer.stop();
-    formula?.setVisible(false);
     for (const button of fileButtons) button.disabled = true;
     course.show();
+    // 公式浮窗换成看课页的编辑器：上次停在课页上就接着显示，在地图上就先藏着，进了课页再出来
+    syncFormula();
     syncCourseButton();
     updatePauseButton();
     if (inTauri && !settings.courseDir) void chooseCourseDir();

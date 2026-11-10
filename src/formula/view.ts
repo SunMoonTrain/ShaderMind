@@ -8,16 +8,11 @@ import { FormulaPanel } from "../ui/formula-panel";
 import { findProbe, findRowAt, type GraphNode, type ParseOutcome, type ProbeTarget, type Skeleton } from "./model";
 import { buildProbeSource } from "./probe";
 
-/** 公式视图需要从 ShaderMind 拿到 / 交还的东西。 */
-export interface FormulaHost {
-  /** 浮窗挂在这里 */
-  parent: HTMLElement;
-  /** 工具栏：浮窗不盖住它 */
-  toolbar: HTMLElement;
-  /** 分隔条：浮窗的默认位置靠着它 */
-  splitter: HTMLElement;
-  /** 预览区：探针角标放在这里 */
-  canvasWrap: HTMLElement;
+/**
+ * 公式视图看着的那份代码：自由模式的编辑器和预览，或者课程模式课页上的编辑器和预览（只看编辑器里的，不看目标窗口的参考答案）。
+ * 进出课程模式、课页和地图之间切换时由 main.ts 换（setTarget）
+ */
+export interface FormulaTarget {
   getSource(): string;
   /** 主光标的位置 */
   cursor(): number;
@@ -25,6 +20,20 @@ export interface FormulaHost {
   compileProbe(code: string): ShaderDiagnostic[];
   /** 退回原画面 */
   clearProbe(): void;
+  /** 预览区：探针角标放在这里 */
+  canvasWrap: HTMLElement;
+}
+
+/** 公式视图需要从 ShaderMind 拿到 / 交还的东西。 */
+export interface FormulaHost {
+  /** 浮窗挂在这里 */
+  parent: HTMLElement;
+  /** 工具栏：浮窗不盖住它 */
+  toolbar: HTMLElement;
+  /** 浮窗没拖过时的默认位置靠着它（在它左边）：自由模式是分隔条，课页是讲解右边那一块 */
+  splitter: HTMLElement;
+  /** 一开始看着的代码 */
+  target: FormulaTarget;
   panelRect: FormulaRect | null;
   panelTab: FormulaTab;
   setPanelRect(rect: FormulaRect): void;
@@ -60,8 +69,10 @@ export class FormulaView {
   /** 正在看的探针。code 是编译成功的探针版代码；error 不为空时显示的是原画面 */
   private probe: { key: string; label: string; code: string | null; error: string | null } | null = null;
   private visible = true;
+  private target: FormulaTarget;
 
-  constructor(private readonly host: FormulaHost) {
+  constructor(host: FormulaHost) {
+    this.target = host.target;
     this.panel = new FormulaPanel({
       parent: host.parent,
       toolbar: host.toolbar,
@@ -84,7 +95,7 @@ export class FormulaView {
     this.badgeError.className = "probe-badge-error";
     this.badgeError.hidden = true;
     this.badge.append(this.badgeLabel, this.badgeError);
-    host.canvasWrap.append(this.badge);
+    this.target.canvasWrap.append(this.badge);
 
     this.worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
     this.worker.addEventListener("message", (event: MessageEvent<ParseOutcome>) => this.onParsed(event.data));
@@ -111,10 +122,26 @@ export class FormulaView {
     }
   }
 
-  /** 代码变了（main.ts 在每次编译时调用）：排队解析 */
+  /**
+   * 换一份代码看（进出课程模式、打开一节课时）：先在原来的预览上退出探针，角标挪到新的预览上，
+   * 新的代码重新解析。正在解析的旧代码回来以后对不上新代码，不会高亮，接着就被新的结果换掉
+   */
+  setTarget(target: FormulaTarget): void {
+    if (target === this.target) return;
+    this.exitProbe();
+    this.target = target;
+    target.canvasWrap.append(this.badge);
+    this.current = null;
+    this.stale = false;
+    this.lastRequested = null;
+    this.panel.setActive(null);
+    this.update();
+  }
+
+  /** 代码变了（main.ts 在每次编译时调用，课页的编译也通知它）：排队解析 */
   update(): void {
     if (!this.visible) return;
-    const source = this.host.getSource();
+    const source = this.target.getSource();
     if (source === this.lastRequested) return;
     this.lastRequested = source;
     this.queued = source;
@@ -171,8 +198,8 @@ export class FormulaView {
   private syncHighlight(): void {
     const current = this.current;
     // 代码刚改过、还没解析完时，位置对不上：等解析完再说
-    if (!current?.skeleton || this.stale || current.source !== this.host.getSource()) return;
-    const row = findRowAt(current.skeleton.rows, current.source, this.host.cursor());
+    if (!current?.skeleton || this.stale || current.source !== this.target.getSource()) return;
+    const row = findRowAt(current.skeleton.rows, current.source, this.target.cursor());
     this.panel.setActive(row?.id ?? null);
   }
 
@@ -216,9 +243,9 @@ export class FormulaView {
     const { source, skeleton } = this.current!;
     const code = buildProbeSource(source, skeleton!, target);
     if (code !== probe.code) {
-      const errors = this.host.compileProbe(code).filter((d) => d.severity === "error");
+      const errors = this.target.compileProbe(code).filter((d) => d.severity === "error");
       if (errors.length) {
-        this.host.clearProbe();
+        this.target.clearProbe();
         const first = errors[0];
         probe.code = null;
         probe.error = `${first.line === null ? "" : `行 ${first.line}：`}${first.message}`;
@@ -244,7 +271,7 @@ export class FormulaView {
   exitProbe(): boolean {
     if (!this.probe) return false;
     this.probe = null;
-    this.host.clearProbe();
+    this.target.clearProbe();
     this.renderProbe();
     return true;
   }

@@ -10,6 +10,7 @@ import type { UnityTarget } from "../ai/unity";
 import { copyFile, createDir, pathExists, writeTextFile } from "../config";
 import { createEditor, type CursorInfo, type EditorHandle } from "../editor";
 import { lockedEditing } from "../editor/locks";
+import type { FormulaTarget } from "../formula/view";
 import type { AlphaMode, ShaderDiagnostic } from "../glsl";
 import { CHANNEL_COUNT, Clock, Renderer, type FrameStats } from "../renderer";
 import type { EditorSettings } from "../settings";
@@ -66,11 +67,15 @@ export interface CourseHost {
   saveUnityShader(defaultPath: string, contents: string): Promise<string | null>;
   /** 回到自由模式 */
   exit(): void;
-  /** 状态栏上的时间、分辨率、帧率和光标位置 */
+  /** 状态栏上的时间、分辨率、帧率和光标位置（光标动了，公式视图也跟着高亮） */
   onStats(stats: FrameStats): void;
   onCursor(info: CursorInfo): void;
   /** 课程的时钟暂停、继续了：刷新工具栏上的按钮 */
   onPauseChanged(): void;
+  /** 课页的预览编译了一次：公式视图跟着重新解析 */
+  onCompiled(): void;
+  /** 进了课页或回了地图：公式视图跟着出现或藏起来（见 formulaTarget） */
+  onLessonPageChange(): void;
 }
 
 type Tab = "example" | ExerciseKey;
@@ -129,6 +134,10 @@ export class CourseView {
   private readonly target: Renderer;
   private offscreen: OffscreenShader | null = null;
   private readonly observer: ResizeObserver;
+  /** 公式视图在课页上看的：编辑器里的代码和预览（不看目标窗口的参考答案） */
+  private readonly formula: FormulaTarget;
+  /** 公式浮窗没拖过时，默认放在它左边：题目、编辑器和预览那一块（浮窗就盖在讲解上） */
+  readonly formulaAnchor: HTMLElement;
 
   private source: CourseSource | null = null;
   private sourceKey = "";
@@ -264,11 +273,27 @@ export class CourseView {
       onChange: (source, live) => this.onEdit(source, live),
       onCursor: (info) => host.onCursor(info),
     });
+
+    // 公式视图只看编辑器里的代码，探针画在预览上；「检查」判的还是编辑器里的代码，不受探针影响。
+    // 浮窗没拖过时默认放在右边这一块的左边，也就是盖在讲解上（讲解能收起来），编辑器和预览都露着
+    this.formulaAnchor = work;
+    this.formula = {
+      getSource: () => this.editor.getSource(),
+      cursor: () => this.editor.view.state.selection.main.head,
+      compileProbe: (code) => this.preview.compileProbe(code),
+      clearProbe: () => this.preview.clearProbe(),
+      canvasWrap: previewView.box,
+    };
   }
 
   /** 命令面板里的编辑命令（查找、跳转到行）要作用在课页的编辑器上 */
   get editorView(): EditorView {
     return this.editor.view;
+  }
+
+  /** 公式视图现在该看的：在课页上是课页的编辑器和预览；在课程地图上、课程模式藏着时为 null，浮窗跟着藏起来 */
+  get formulaTarget(): FormulaTarget | null {
+    return this.visible && this.onLessonPage ? this.formula : null;
   }
 
   goToLine(line: number): void {
@@ -403,6 +428,8 @@ export class CourseView {
     this.lessonPage.hidden = true;
     this.mapPage.hidden = false;
     this.renderMap();
+    // 地图上没有编辑器：公式浮窗藏起来，探针退出
+    this.host.onLessonPageChange();
   }
 
   /** keepScroll：只是换了筛选，地图停在原来滚到的地方 */
@@ -575,6 +602,8 @@ export class CourseView {
     this.targetFrames.clear();
     this.renderFigures(rendered.figures);
     await this.selectTab("example");
+    // 编辑器里已经是这一节的示例了：公式浮窗（开着的话）这时出来，不会先闪一下上一节的公式
+    this.host.onLessonPageChange();
   }
 
   /** 讲解里的示意图：在离屏画布上画成静态图。显卡上下文丢了画不出来的先写明，恢复后 redrawLostFigures 补画 */
@@ -898,9 +927,9 @@ export class CourseView {
     if (errors.length) this.flash(`参考答案编译不过（课程文件的问题）：${firstError(errors)}`, 6000);
   }
 
-  /** 编译编辑器里的代码，更新预览和报错，返回诊断（翻译前的编译预检用） */
+  /** 编译编辑器里的代码，更新预览和报错，返回诊断（翻译前的编译预检用）；公式视图跟着重新解析 */
   private compilePreview(): ShaderDiagnostic[] {
-    // 显卡上下文丢了编译不了：报错先不动，恢复后再编
+    // 显卡上下文丢了编译不了：报错和公式视图先不动，恢复后再编
     if (this.preview.isContextLost()) return [];
     const diagnostics = this.preview.compile(this.editor.getSource());
     this.editor.setProblems(diagnostics);
@@ -909,6 +938,7 @@ export class CourseView {
     this.errors.textContent = errors.length
       ? `编译不过${errors.length > 1 ? `（${errors.length} 个错误）` : ""}：${firstError(errors)}；预览停在上一次能编译的画面`
       : "";
+    this.host.onCompiled();
     return diagnostics;
   }
 
