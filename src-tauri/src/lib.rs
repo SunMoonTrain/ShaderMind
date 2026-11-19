@@ -171,6 +171,27 @@ fn copy_file(from: String, to: String) -> Result<(), String> {
     fs::copy(&from, &to).map(|_| ()).map_err(|e| format!("复制 {from} 失败：{e}"))
 }
 
+/// 重命名文件（编辑器里的标签改名）；目标已经在了就报错，不覆盖。
+/// 目标和原文件是同一个文件时（Windows 上只改大小写，比如 a.glsl → A.glsl）照常改名。
+/// 先查再改之间别的程序抢先建了同名文件的话，fs::rename 在 Windows 上会覆盖它；编辑器里手动改名的场景不考虑这种竞争。
+#[tauri::command]
+fn rename_file(from: String, to: String) -> Result<(), String> {
+    let (src, dst) = (Path::new(&from), Path::new(&to));
+    if dst.try_exists().map_err(|e| format!("{e}"))? && !same_file(src, dst) {
+        let name = dst.file_name().map_or(to.clone(), |n| n.to_string_lossy().into_owned());
+        return Err(format!("「{name}」已经在了，没有覆盖"));
+    }
+    fs::rename(src, dst).map_err(|e| format!("重命名 {from} 失败：{e}"))
+}
+
+/// 两个路径指向的是不是同一个文件（都解析成真实路径再比）
+fn same_file(a: &Path, b: &Path) -> bool {
+    match (fs::canonicalize(a), fs::canonicalize(b)) {
+        (Ok(x), Ok(y)) => x == y,
+        _ => false,
+    }
+}
+
 // ---------------------------------------------------------------- AI 助手
 
 /// 凭据管理器里的条目。keyring 在 Windows 上把目标名写成 "user.service"，
@@ -387,6 +408,7 @@ pub fn run() {
             path_exists,
             create_dir,
             copy_file,
+            rename_file,
             ai_key_status,
             ai_set_key,
             ai_delete_key,

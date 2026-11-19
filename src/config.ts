@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { UnityTarget } from "./ai/unity";
 import { CHANNEL_COUNT, type FilterMode, type WrapMode } from "./renderer";
 import { DEFAULT_SHADER } from "./glsl";
+import { sanitizeTabs, type TabConfig } from "./tabs";
 import { AI_PANEL_RATIO, DEFAULT_SETTINGS, sanitizeSettings, type EditorSettings, type FormulaRect, type FormulaTab } from "./settings";
 
 /** 单个纹理槽的持久化内容 —— 只存路径，不存图片数据。 */
@@ -16,6 +17,10 @@ export interface AppConfig {
   source: string;
   /** 最近一次打开 / 保存的 .glsl 路径。 */
   shaderPath: string | null;
+  /** 打开着的标签（多文件）。source / shaderPath 仍写当前标签的，旧版本读得懂 */
+  tabs: TabConfig[];
+  /** 当前标签在 tabs 里的下标 */
+  activeTab: number;
   channels: (ChannelConfig | null)[];
   paused: boolean;
   /** 左侧编辑区占窗口宽度的比例，0~1。 */
@@ -42,6 +47,8 @@ export function defaultConfig(): AppConfig {
   return {
     source: DEFAULT_SHADER,
     shaderPath: null,
+    tabs: [{ path: null, source: DEFAULT_SHADER, dirty: false, cursor: 0 }],
+    activeTab: 0,
     channels: Array(CHANNEL_COUNT).fill(null),
     paused: false,
     editorRatio: 0.5,
@@ -115,9 +122,15 @@ function sanitize(value: unknown): AppConfig {
   const ratio = typeof raw.editorRatio === "number" ? raw.editorRatio : fallback.editorRatio;
   const aiRatio = typeof raw.aiPanelRatio === "number" ? raw.aiPanelRatio : fallback.aiPanelRatio;
 
+  const source = typeof raw.source === "string" ? migrateSource(raw.source) : fallback.source;
+  const shaderPath = typeof raw.shaderPath === "string" && raw.shaderPath ? raw.shaderPath : null;
+  const { tabs, activeTab } = sanitizeTabs(raw, { source, shaderPath }, migrateSource);
+
   return {
-    source: typeof raw.source === "string" ? migrateSource(raw.source) : fallback.source,
-    shaderPath: typeof raw.shaderPath === "string" && raw.shaderPath ? raw.shaderPath : null,
+    source,
+    shaderPath,
+    tabs,
+    activeTab,
     channels,
     paused: raw.paused === true,
     editorRatio: Math.min(Math.max(ratio, 0.15), 0.85),
@@ -175,6 +188,11 @@ export function createDir(path: string): Promise<void> {
 /** 复制文件；目标已经在了就失败，不覆盖 */
 export function copyFile(from: string, to: string): Promise<void> {
   return invoke("copy_file", { from, to });
+}
+
+/** 重命名文件；目标已经在了就失败，不覆盖（只改大小写时照常改） */
+export function renameFile(from: string, to: string): Promise<void> {
+  return invoke("rename_file", { from, to });
 }
 
 /** 把路径压成用于标题栏 / 槽位说明的短名字。 */

@@ -326,6 +326,16 @@ export interface EditorHandle {
    * 不触发 onChange，调用方自己编译。
    */
   load(source: string, extensions?: Extension[]): void;
+  /**
+   * 多文件标签：给一份新文件建一个状态（撤销历史各自独立），光标放在 cursor（超出文档长度时夹住）。
+   * 只建不显示，用 swap 换上。
+   */
+  createState(source: string, cursor?: number): EditorState;
+  /**
+   * 换上另一个标签的状态（撤销历史、光标跟着它走），scroll 是换走时 view.scrollSnapshot() 记下的滚动位置。
+   * 这个状态是在别的设置下建的也没关系：换上时按当前设置重新配置一遍。不触发 onChange，调用方自己编译。
+   */
+  swap(state: EditorState, scroll?: StateEffect<unknown>): void;
   setProblems(diagnostics: ShaderDiagnostic[]): void;
   applySettings(settings: EditorSettings): void;
   goToLine(line: number): void;
@@ -472,6 +482,22 @@ export function createEditor(options: EditorOptions): EditorHandle {
     applyChanges,
     load(source, extensions = []) {
       view.setState(stateFor(source, extensions));
+      options.onCursor(cursorInfo(view.state));
+    },
+    createState(source, cursor = 0) {
+      const state = stateFor(source, []);
+      const head = Math.min(Math.max(cursor, 0), state.doc.length);
+      return head ? state.update({ selection: { anchor: head } }).state : state;
+    },
+    swap(state, scroll) {
+      view.setState(state);
+      const next = reconfigure(current);
+      view.dispatch({
+        effects: [
+          ...(Object.keys(compartments) as (keyof typeof compartments)[]).map((k) => compartments[k].reconfigure(next[k])),
+          scroll ?? EditorView.scrollIntoView(state.selection.main.head, { y: "center" }),
+        ],
+      });
       options.onCursor(cursorInfo(view.state));
     },
     setProblems(list) {

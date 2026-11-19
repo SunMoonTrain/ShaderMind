@@ -6,11 +6,12 @@ import { foldAll, unfoldAll } from "@codemirror/language";
 import { nextDiagnostic } from "@codemirror/lint";
 import { gotoLine, openSearchPanel, selectSelectionMatches } from "@codemirror/search";
 import { toggleComment } from "@codemirror/commands";
+import type { EditorState, StateEffect } from "@codemirror/state";
 import type { Command } from "@codemirror/view";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { open, save } from "@tauri-apps/plugin-dialog";
+import { ask, message, open, save } from "@tauri-apps/plugin-dialog";
 
 import { Assistant } from "./ai/assistant";
 import { ChannelPanel, IMAGE_EXTENSIONS } from "./channels";
@@ -19,6 +20,7 @@ import {
   loadConfig,
   loadImageDataUrl,
   readTextFile,
+  renameFile,
   saveConfig,
   writeTextFile,
   type AppConfig,
@@ -34,6 +36,16 @@ import { gpuLostHint } from "./ui/gpu-lost";
 import { icon } from "./ui/icons";
 import { CommandPalette, type PaletteCommand } from "./ui/palette";
 import { SettingsPanel } from "./ui/settings-panel";
+import {
+  activeAfterClose,
+  cycleIndex,
+  fileNameError,
+  openTabConflict,
+  renamedPath,
+  samePath,
+  stemSelection,
+  type TabConfig,
+} from "./tabs";
 
 const CONFIG_DEBOUNCE_MS = 600;
 const GLSL_EXTENSIONS = ["glsl", "frag", "fs", "fsh", "txt"];
@@ -69,8 +81,7 @@ const el = {
   winMax: $<HTMLButtonElement>("win-max"),
   winClose: $<HTMLButtonElement>("win-close"),
   ccText: $("cc-text"),
-  tab: $("tab"),
-  tabName: $("tab-name"),
+  tabs: document.querySelector<HTMLElement>(".tabs")!,
   sbProblems: $<HTMLButtonElement>("sb-problems"),
   sbErrors: $("sb-errors"),
   sbWarnings: $("sb-warnings"),
@@ -99,6 +110,37 @@ function debounce<A extends unknown[]>(fn: (...args: A) => void, ms: () => numbe
     clearTimeout(timer);
     timer = window.setTimeout(() => fn(...args), ms());
   };
+}
+
+/**
+ * 一个打开着的文件。不是当前标签时 state 存着它的编辑器状态（源码、撤销历史、光标）；
+ * 当前标签的状态在编辑器里（editor.view.state），这时 state 是换走之前的旧值，不能用。
+ */
+interface Tab {
+  path: string | null;
+  /** 有没有改过没保存 */
+  dirty: boolean;
+  state: EditorState;
+  /** 换走时记下的滚动位置 */
+  scroll?: StateEffect<unknown>;
+}
+
+/**
+ * 启动时恢复标签：没改过的文件按磁盘上现在的内容打开（关掉应用期间可能在别处改过）；
+ * 读不出来（被删了、挪走了）就用配置里存的代码，标成没保存，免得内容悄悄丢掉。改过没保存的直接用存的代码。
+ */
+async function restoreTabs(tabs: TabConfig[]): Promise<TabConfig[]> {
+  return Promise.all(
+    tabs.map(async (tab) => {
+      if (!tab.path || tab.dirty) return tab;
+      try {
+        return { ...tab, source: await readTextFile(tab.path) };
+      } catch (err) {
+        console.warn("恢复标签时读不出文件", tab.path, err);
+        return { ...tab, dirty: true };
+      }
+    }),
+  );
 }
 
 function isTypingTarget(target: EventTarget | null): boolean {
@@ -134,9 +176,10 @@ async function main(): Promise<void> {
 
   // ------------------------------------------------------------ 应用状态
 
-  let shaderPath: string | null = config.shaderPath;
-  /** 编辑器内容与磁盘上的文件是否一致。 */
-  let dirty = false;
+  /** 打开着的标签，按标签栏上的顺序；至少有一个。active 是当前的那个 */
+  let tabs: Tab[] = [];
+  let active!: Tab;
+  const restoredTabs = await restoreTabs(config.tabs);
   let editorRatio = config.editorRatio;
   let canvasAspect = config.canvasAspect;
   let aiPanelRatio = config.aiPanelRatio;
@@ -164,11 +207,13 @@ async function main(): Promise<void> {
 
   const editor = createEditor({
     parent: el.editor,
-    doc: config.source || DEFAULT_SHADER,
+    doc: "",
     settings,
     onChange: (_source, live) => {
-      dirty = true;
-      updateFileLabel();
+      if (!active.dirty) {
+        active.dirty = true;
+        updateFileLabel();
+      }
       if (live) compileNextFrame();
       else scheduleCompile();
       scheduleSave();
@@ -179,6 +224,10 @@ async function main(): Promise<void> {
     },
   });
 
+  tabs = restoredTabs.map((t) => ({ path: t.path, dirty: t.dirty, state: editor.createState(t.source, t.cursor) }));
+  active = tabs[Math.min(config.activeTab, tabs.length - 1)];
+  editor.swap(active.state);
+
   const channels = new ChannelPanel(el.channels, renderer, () => scheduleSave());
 
   // ------------------------------------------------------------ 持久化
@@ -186,7 +235,12 @@ async function main(): Promise<void> {
   function snapshot(): AppConfig {
     return {
       source: editor.getSource(),
-      shaderPath,
+      shaderPath: active.path,
+      tabs: tabs.map((tab) => {
+        const state = tabState(tab);
+        return { path: tab.path, source: state.doc.toString(), dirty: tab.dirty, cursor: state.selection.main.head };
+      }),
+      activeTab: tabs.indexOf(active),
       channels: channels.toConfig(),
       paused: renderer.isPaused(),
       editorRatio,
@@ -348,7 +402,7 @@ async function main(): Promise<void> {
             aiTranslateTarget = target;
             scheduleSave();
           },
-          shaderPath: () => shaderPath,
+          shaderPath: () => active.path,
           channels: () => channels.toConfig(),
           saveUnityShader,
           pickReferenceImages,
@@ -572,17 +626,102 @@ async function main(): Promise<void> {
     editor.focus();
   }
 
-  // ------------------------------------------------------------ 文件
+  // ------------------------------------------------------------ 文件和标签
 
+  /** 标签的编辑器状态：当前标签的在编辑器里 */
+  const tabState = (tab: Tab): EditorState => (tab === active ? editor.view.state : tab.state);
+  const tabName = (tab: Tab): string => (tab.path ? baseName(tab.path) : "未命名");
+  const findOpenTab = (path: string): Tab | undefined => tabs.find((t) => t.path !== null && samePath(t.path, path));
+
+  const tabList = document.createElement("div");
+  tabList.className = "tab-list";
+  tabList.setAttribute("role", "tablist");
+  el.tabs.prepend(tabList);
+  // 竖着滚滚轮时横着滚标签栏（标签多到放不下时）
+  tabList.addEventListener(
+    "wheel",
+    (event) => {
+      if (event.ctrlKey || event.deltaX !== 0) return;
+      tabList.scrollLeft += event.deltaY;
+      event.preventDefault();
+    },
+    { passive: false },
+  );
+  const tabEls = new Map<Tab, HTMLElement>();
+
+  /** 标签上的名字、未保存的点、当前与否 */
+  function syncTabEl(tab: Tab): void {
+    const node = tabEls.get(tab);
+    if (!node) return;
+    const name = node.querySelector(".tab-name");
+    if (name) name.textContent = tabName(tab);
+    node.classList.toggle("active", tab === active);
+    node.classList.toggle("dirty", tab.dirty);
+    node.setAttribute("aria-selected", String(tab === active));
+    node.title = tab.path ? `${tab.path}\n双击重命名` : "尚未保存到文件（双击另存为）";
+  }
+
+  function buildTabEl(tab: Tab): HTMLElement {
+    const node = document.createElement("div");
+    node.className = "tab";
+    node.setAttribute("role", "tab");
+    node.innerHTML = `<span class="tab-icon">${icon("file", 15)}</span><span class="tab-name"></span>`;
+    const close = document.createElement("button");
+    close.className = "tab-close";
+    close.title = "关闭 (Ctrl+W)";
+    close.innerHTML = icon("close", 14);
+    node.append(close);
+
+    node.addEventListener("mousedown", (event) => {
+      if ((event.target as HTMLElement).closest(".tab-rename, .tab-close")) return;
+      // 不抢焦点：点完接着在编辑器里打字；中键是关闭，不要出自动滚动
+      event.preventDefault();
+      if (event.button === 0) {
+        activate(tab);
+        editor.focus();
+      }
+    });
+    node.addEventListener("auxclick", (event) => {
+      if (event.button === 1) void closeTab(tab);
+    });
+    node.addEventListener("dblclick", (event) => {
+      if (!(event.target as HTMLElement).closest(".tab-rename, .tab-close")) startRename(tab);
+    });
+    close.addEventListener("mousedown", (event) => event.preventDefault());
+    close.addEventListener("click", (event) => {
+      event.stopPropagation();
+      void closeTab(tab);
+    });
+    return node;
+  }
+
+  /** 标签多了、少了、换了顺序时整个重建；只换当前标签或改了名字时用 syncTabEl */
+  function renderTabs(): void {
+    cancelRename();
+    tabEls.clear();
+    tabList.replaceChildren(
+      ...tabs.map((tab) => {
+        const node = buildTabEl(tab);
+        tabEls.set(tab, node);
+        syncTabEl(tab);
+        return node;
+      }),
+    );
+    revealActiveTab();
+  }
+
+  function revealActiveTab(): void {
+    tabEls.get(active)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }
+
+  /** 当前文件变了（换了标签、改了名、保存了、第一次改动）：标签、状态栏、标题栏跟着变 */
   function updateFileLabel(): void {
-    const name = shaderPath ? baseName(shaderPath) : "未命名";
-    el.tabName.textContent = name;
-    el.tab.classList.toggle("dirty", dirty);
-    el.tab.title = shaderPath ?? "尚未保存到文件";
-    el.sbPath.textContent = shaderPath ?? "";
-    el.ccText.textContent = `${name}${dirty ? " ●" : ""} — ShaderMind`;
+    for (const tab of tabs) syncTabEl(tab);
+    const name = tabName(active);
+    el.sbPath.textContent = active.path ?? "";
+    el.ccText.textContent = `${name}${active.dirty ? " ●" : ""} — ShaderMind`;
     try {
-      void getCurrentWindow().setTitle(`${dirty ? "● " : ""}${name} — ShaderMind`);
+      void getCurrentWindow().setTitle(`${active.dirty ? "● " : ""}${name} — ShaderMind`);
     } catch {
       // 不在 Tauri 环境里（比如直接用浏览器打开 dev server）时忽略
     }
@@ -592,43 +731,95 @@ async function main(): Promise<void> {
     showDiagnostics([{ severity: "error", line: null, message: `${action}失败：${String(err)}`, raw: String(err) }]);
   }
 
-  async function loadShaderFile(path: string): Promise<void> {
-    try {
-      const text = await readTextFile(path);
-      shaderPath = path;
-      editor.setSource(text);
-      dirty = false;
-      updateFileLabel();
-      compileNow();
-      scheduleSave();
-    } catch (err) {
-      reportFileError("打开", err);
+  /**
+   * 换到另一个标签：把当前的编辑器状态（撤销历史、光标）和滚动位置存回它的标签，换上新标签的，马上编译、渲染新标签的代码。
+   * AI 助手、公式视图拿的都是「当前编辑器」，换完自然看的是新标签；助手等回复期间换了标签，回来的结果会因为代码对不上而不应用。
+   */
+  function activate(tab: Tab): void {
+    if (tab === active || courseActive) return;
+    cancelRename();
+    active.state = editor.view.state;
+    active.scroll = editor.view.scrollSnapshot();
+    active = tab;
+    editor.swap(tab.state, tab.scroll);
+    tab.scroll = undefined;
+    updateFileLabel();
+    revealActiveTab();
+    compileNow();
+    scheduleSave();
+  }
+
+  function cycleTab(step: number): void {
+    if (tabs.length > 1) activate(tabs[cycleIndex(tabs.length, tabs.indexOf(active), step)]);
+  }
+
+  /** 新开一个标签放在当前标签右边并换过去 */
+  function addTab(path: string | null, source: string): Tab {
+    const tab: Tab = { path, dirty: false, state: editor.createState(source) };
+    tabs.splice(tabs.indexOf(active) + 1, 0, tab);
+    renderTabs();
+    activate(tab);
+    return tab;
+  }
+
+  /** 没动过的「未命名」示例：打开文件时直接被换掉，不留一个没用的标签 */
+  const isPristine = (tab: Tab) => tab.path === null && !tab.dirty && tabState(tab).doc.toString() === DEFAULT_SHADER;
+
+  /** 打开文件，一个文件一个标签；已经开着的换过去，不再开一个 */
+  async function openFiles(paths: string[]): Promise<void> {
+    for (const path of paths) {
+      const existing = findOpenTab(path);
+      if (existing) {
+        activate(existing);
+        continue;
+      }
+      try {
+        const text = await readTextFile(path);
+        const replace = isPristine(active) ? active : null;
+        addTab(path, text);
+        if (replace) {
+          tabs.splice(tabs.indexOf(replace), 1);
+          renderTabs();
+          scheduleSave();
+        }
+      } catch (err) {
+        reportFileError("打开", err);
+      }
     }
+    editor.focus();
   }
 
   async function openShader(): Promise<void> {
     const selected = await open({
-      multiple: false,
+      multiple: true,
       directory: false,
       filters: [{ name: "GLSL 片段着色器", extensions: GLSL_EXTENSIONS }],
     });
-    if (typeof selected === "string") await loadShaderFile(selected);
+    if (selected) await openFiles(Array.isArray(selected) ? selected : [selected]);
   }
 
+  /** 保存当前标签；forceDialog 或者还没保存过时先选文件 */
   async function saveShader(forceDialog: boolean): Promise<void> {
-    let target = shaderPath;
+    const tab = active;
+    let target = tab.path;
     if (forceDialog || !target) {
       const chosen = await save({
         defaultPath: target ?? "shader.glsl",
         filters: [{ name: "GLSL 片段着色器", extensions: GLSL_EXTENSIONS }],
       });
       if (typeof chosen !== "string") return;
+      const other = findOpenTab(chosen);
+      if (other && other !== tab) {
+        await message(`「${baseName(chosen)}」正在另一个标签里打开着，先关掉那个标签再保存到这里。`, { title: "没有保存", kind: "warning" });
+        return;
+      }
       target = chosen;
     }
     try {
-      await writeTextFile(target, editor.getSource());
-      shaderPath = target;
-      dirty = false;
+      // 等对话框期间可能换了标签：存的是发起保存的那个标签
+      await writeTextFile(target, tabState(tab).doc.toString());
+      tab.path = target;
+      tab.dirty = false;
       updateFileLabel();
       scheduleSave();
     } catch (err) {
@@ -637,13 +828,192 @@ async function main(): Promise<void> {
   }
 
   function newShader(): void {
-    if (dirty && !window.confirm("当前内容尚未保存，确定要新建吗？")) return;
-    shaderPath = null;
-    editor.setSource(DEFAULT_SHADER);
-    dirty = false;
+    if (courseActive) return;
+    addTab(null, DEFAULT_SHADER);
+    editor.focus();
+  }
+
+  /** 正在问「确定要关闭吗」的标签：对话框开着时再按 Ctrl+W、再点叉不重复弹 */
+  const confirmingClose = new Set<Tab>();
+
+  /**
+   * 关掉一个标签；有没保存的改动先用原生对话框确认（实测 window.confirm 在 Tauri 的 WebView 里不弹框就放行了，不能用）。
+   * 关完一个不剩时新开一个「未命名」。
+   */
+  async function closeTab(tab: Tab): Promise<void> {
+    if (courseActive || confirmingClose.has(tab)) return;
+    if (tab.dirty) {
+      confirmingClose.add(tab);
+      let yes = false;
+      try {
+        yes = await ask(`「${tabName(tab)}」有未保存的改动，关闭后这些改动会丢失。`, {
+          title: "关闭标签",
+          kind: "warning",
+          okLabel: "不保存，关闭",
+          cancelLabel: "取消",
+        });
+      } catch (err) {
+        console.warn("确认对话框打不开", err);
+      } finally {
+        confirmingClose.delete(tab);
+      }
+      // 等对话框期间可能进了课程模式，或者标签已经被别的操作关掉
+      if (!yes || !tabs.includes(tab) || courseActive) return;
+    }
+    const next = activeAfterClose(tabs.length, tabs.indexOf(active), tabs.indexOf(tab));
+    tabs.splice(tabs.indexOf(tab), 1);
+    if (next < 0) {
+      // 先放进去一个占位再换过去：activate 会把编辑器状态存回被关掉的那个标签，无害
+      const fresh: Tab = { path: null, dirty: false, state: editor.createState(DEFAULT_SHADER) };
+      tabs.push(fresh);
+      renderTabs();
+      activate(fresh);
+    } else if (tab === active) {
+      renderTabs();
+      activate(tabs[next]);
+    } else {
+      renderTabs();
+      scheduleSave();
+    }
+    editor.focus();
+  }
+
+  // ---------------- 重命名：双击标签或 F2，在标签上直接改文件名
+
+  let renaming: { tab: Tab; input: HTMLInputElement; busy: boolean } | null = null;
+  let renameTip: HTMLElement | null = null;
+  let renameTipTimer = 0;
+
+  /** 标签下面的一行提示（重命名失败的原因）；ms 之后自己消失，0 表示一直显示到下次输入 */
+  function showRenameTip(tab: Tab, message: string, ms: number): void {
+    hideRenameTip();
+    const node = tabEls.get(tab);
+    if (!node) return;
+    const rect = node.getBoundingClientRect();
+    renameTip = document.createElement("div");
+    renameTip.className = "tab-tip";
+    renameTip.setAttribute("role", "alert");
+    renameTip.textContent = message;
+    renameTip.style.left = `${Math.round(rect.left)}px`;
+    renameTip.style.top = `${Math.round(rect.bottom + 4)}px`;
+    document.body.append(renameTip);
+    if (ms) renameTipTimer = window.setTimeout(hideRenameTip, ms);
+  }
+
+  function hideRenameTip(): void {
+    clearTimeout(renameTipTimer);
+    renameTip?.remove();
+    renameTip = null;
+  }
+
+  /**
+   * 开始重命名：标签上的名字换成输入框，默认选中扩展名前面那段。
+   * 还没保存过的「未命名」没有文件可改名，相当于另存为。
+   */
+  function startRename(tab: Tab): void {
+    if (courseActive) return;
+    if (!tab.path) {
+      activate(tab);
+      void saveShader(true);
+      return;
+    }
+    cancelRename();
+    const name = tabEls.get(tab)?.querySelector<HTMLElement>(".tab-name");
+    if (!name) return;
+    const input = document.createElement("input");
+    input.className = "tab-rename";
+    input.value = baseName(tab.path);
+    input.spellcheck = false;
+    input.setAttribute("aria-label", "新文件名");
+    input.style.width = `${Math.max(input.value.length + 2, 8)}ch`;
+    name.replaceWith(input);
+    renaming = { tab, input, busy: false };
+    input.focus();
+    input.setSelectionRange(...stemSelection(input.value));
+
+    input.addEventListener("keydown", (event) => {
+      // 不让编辑器、命令面板的快捷键（空格暂停、Esc 退出探针）接到
+      event.stopPropagation();
+      if (event.key === "Enter") {
+        event.preventDefault();
+        void commitRename(false);
+      } else if (event.key === "Escape") {
+        event.preventDefault();
+        cancelRename();
+        editor.focus();
+      }
+    });
+    input.addEventListener("input", () => {
+      input.classList.remove("invalid");
+      input.style.width = `${Math.max(input.value.length + 2, 8)}ch`;
+      hideRenameTip();
+    });
+    input.addEventListener("mousedown", (event) => event.stopPropagation());
+    input.addEventListener("dblclick", (event) => event.stopPropagation());
+    input.addEventListener("blur", () => void commitRename(true));
+  }
+
+  /** 收起输入框，换回名字（不改名），连同失败的提示 */
+  function cancelRename(): void {
+    if (!renaming) return;
+    hideRenameTip();
+    const { tab, input } = renaming;
+    renaming = null;
+    const name = document.createElement("span");
+    name.className = "tab-name";
+    name.textContent = tabName(tab);
+    input.replaceWith(name);
+  }
+
+  /**
+   * 确认改名。名字不合法、目标已经在了（磁盘上或别的标签里）都不改，告诉用户原因：
+   * 按回车确认的留着输入框接着改；点别处失焦的收起输入框，提示留几秒。
+   */
+  async function commitRename(fromBlur: boolean): Promise<void> {
+    const current = renaming;
+    if (!current || current.busy || !current.tab.path) return;
+    const { tab, input } = current;
+    const oldPath = tab.path!;
+    const newName = input.value;
+    if (newName === baseName(oldPath)) return cancelRename();
+
+    const fail = (message: string) => {
+      if (fromBlur) {
+        cancelRename();
+        showRenameTip(tab, `没有重命名：${message}`, 4000);
+      } else {
+        input.classList.add("invalid");
+        showRenameTip(tab, message, 0);
+        input.focus();
+      }
+    };
+
+    const invalid = fileNameError(newName);
+    if (invalid) return fail(invalid);
+    const target = renamedPath(oldPath, newName);
+    const conflict = openTabConflict(
+      tabs.map((t) => t.path),
+      tabs.indexOf(tab),
+      target,
+    );
+    if (conflict) return fail(conflict);
+
+    current.busy = true;
+    try {
+      await renameFile(oldPath, target);
+    } catch (err) {
+      current.busy = false;
+      // 等待期间输入框可能已经被收起（换了标签、关了标签）
+      if (renaming === current) fail(String(err));
+      else showRenameTip(tab, `没有重命名：${String(err)}`, 4000);
+      return;
+    }
+    tab.path = target;
+    if (renaming === current) cancelRename();
+    hideRenameTip();
     updateFileLabel();
-    compileNow();
     scheduleSave();
+    if (!fromBlur) editor.focus();
   }
 
   // ------------------------------------------------------------ 播放控制
@@ -699,10 +1069,21 @@ async function main(): Promise<void> {
   };
 
   const allCommands = (): PaletteCommand[] => [
-    { id: "file.new", category: "文件", title: "新建（示例着色器）", aliases: "new", run: newShader },
+    { id: "file.new", category: "文件", title: "新建标签（示例着色器）", aliases: "new tab", run: newShader },
     { id: "file.open", category: "文件", title: "打开…", keys: "Ctrl+O", aliases: "open", run: () => void openShader() },
     { id: "file.save", category: "文件", title: "保存", keys: "Ctrl+S", aliases: "save", run: () => void saveShader(false) },
     { id: "file.saveAs", category: "文件", title: "另存为…", keys: "Ctrl+Shift+S", aliases: "save as", run: () => void saveShader(true) },
+    { id: "file.rename", category: "文件", title: "重命名当前文件…", keys: "F2", aliases: "rename", run: () => startRename(active) },
+    { id: "file.close", category: "文件", title: "关闭当前标签", keys: "Ctrl+W", aliases: "close tab", run: () => void closeTab(active) },
+    { id: "file.nextTab", category: "文件", title: "下一个标签", keys: "Ctrl+Tab", aliases: "next tab", run: () => cycleTab(1) },
+    { id: "file.prevTab", category: "文件", title: "上一个标签", keys: "Ctrl+Shift+Tab", aliases: "previous tab", run: () => cycleTab(-1) },
+    ...tabs.map((tab, i) => ({
+      id: `file.tab${i}`,
+      category: "标签",
+      title: tabName(tab) + (tab === active ? "（当前）" : ""),
+      aliases: `tab switch ${tab.path ?? ""}`,
+      run: () => activate(tab),
+    })),
     { id: "time.toggle", category: "播放", title: renderer.isPaused() ? "继续时间" : "暂停时间", keys: "空格", aliases: "pause play", run: togglePause },
     { id: "time.reset", category: "播放", title: "时间归零", keys: "Ctrl+R", aliases: "reset time", run: resetTime },
     { id: "build.compile", category: "编译", title: "立即编译", aliases: "compile", run: compileNow },
@@ -820,6 +1201,22 @@ async function main(): Promise<void> {
     if (mod && key === "r") {
       event.preventDefault();
       resetTime();
+      return;
+    }
+    // 标签：课程模式里没有标签栏，这些键都不管
+    if (mod && key === "w") {
+      event.preventDefault();
+      if (!courseActive) void closeTab(active);
+      return;
+    }
+    if (mod && (event.key === "Tab" || event.key === "PageDown" || event.key === "PageUp")) {
+      event.preventDefault();
+      if (!courseActive) cycleTab(event.key === "PageUp" || (event.key === "Tab" && event.shiftKey) ? -1 : 1);
+      return;
+    }
+    if (event.key === "F2" && !mod) {
+      event.preventDefault();
+      if (!courseActive) startRename(active);
       return;
     }
     // 课程模式里不打开、不保存文件：代码自动存进进度
@@ -1026,8 +1423,8 @@ async function main(): Promise<void> {
           .slice(0, CHANNEL_COUNT - slot)
           .forEach((path, i) => void channels.loadInto(slot + i, path));
       } else if (others.length > 0) {
-        // 拖进来的不是图片，就当作着色器源码打开
-        void loadShaderFile(others[0]);
+        // 拖进来的不是图片，就当作着色器源码打开，一个文件一个标签
+        void openFiles(others);
       } else if (images.length > 0) {
         // 图片没落在槽位上，填进第一个空槽
         const free = channels.toConfig().findIndex((entry) => entry === null);
@@ -1058,6 +1455,7 @@ async function main(): Promise<void> {
 
   renderer.setPaused(config.paused);
   updatePauseButton();
+  renderTabs();
   updateFileLabel();
   renderSettingsStatus();
   syncAssistant();

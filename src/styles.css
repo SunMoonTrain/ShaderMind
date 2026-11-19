@@ -181,29 +181,93 @@ kbd {
   background: var(--ui-panel-alt);
   border-bottom: 1px solid var(--ui-border);
 }
+.tab-list {
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+.tab-list::-webkit-scrollbar { display: none; }
 .tab {
+  flex: none;
   display: flex;
   align-items: center;
   gap: 7px;
-  padding: 0 14px 0 12px;
-  max-width: 60%;
-  background: var(--ui-bg);
+  padding: 0 6px 0 12px;
+  max-width: 240px;
+  color: var(--ui-fg-dim);
   border-right: 1px solid var(--ui-border);
-  border-top: 1px solid var(--ui-accent);
-  margin-bottom: -1px;
+  border-top: 1px solid transparent;
   font-size: 12.5px;
+  cursor: pointer;
+  user-select: none;
 }
-.tab-icon { color: var(--syn-type); }
+.tab:hover { background: var(--ui-hover); }
+.tab.active {
+  color: var(--ui-fg);
+  background: var(--ui-bg);
+  border-top-color: var(--ui-accent);
+  margin-bottom: -1px;
+}
+.tab-icon { color: var(--syn-type); display: flex; }
 .tab-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.tab-dirty {
+/* 关闭按钮：当前标签和鼠标停着的标签上显示；有未保存的改动时平时是一个点，鼠标移上去变回叉 */
+.tab-close {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+  visibility: hidden;
+}
+.tab-close:hover { background: var(--ui-input); }
+.tab.active .tab-close, .tab:hover .tab-close { visibility: visible; }
+.tab.dirty .tab-close { visibility: visible; }
+.tab.dirty .tab-close::before {
+  content: "";
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: var(--ui-fg);
-  opacity: 0;
-  flex: none;
+  background: currentColor;
+  opacity: .85;
+  grid-area: 1 / 1;
 }
-.tab.dirty .tab-dirty { opacity: .85; }
+.tab.dirty .tab-close svg { grid-area: 1 / 1; visibility: hidden; }
+.tab.dirty .tab-close:hover::before { display: none; }
+.tab.dirty .tab-close:hover svg { visibility: visible; }
+.tab-rename {
+  min-width: 0;
+  max-width: 180px;
+  padding: 1px 4px;
+  font: inherit;
+  color: var(--ui-fg);
+  background: var(--ui-input);
+  border: 1px solid var(--ui-accent);
+  border-radius: 3px;
+  outline: none;
+}
+.tab-rename.invalid { border-color: var(--ui-err); }
+.tab-tip {
+  position: fixed;
+  z-index: 50;
+  max-width: 360px;
+  padding: 5px 9px;
+  font-size: 12px;
+  color: var(--ui-fg);
+  background: var(--ui-panel);
+  border: 1px solid var(--ui-err);
+  border-radius: 4px;
+  box-shadow: 0 4px 14px var(--ui-shadow);
+  pointer-events: none;
+}
 .tabs-fill { flex: 1; }
 .tab-lang {
   align-self: center;
