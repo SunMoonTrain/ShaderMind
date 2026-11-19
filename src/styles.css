@@ -566,6 +566,9 @@ kbd {
 }
 .ai-input:focus { border-color: var(--ui-accent); }
 .ai-send { flex: none; height: 32px; }
+/* 进行中「发送」变成「停止」：换成警示色，一眼能看出点了会停 */
+.btn.ai-send.stop { background: var(--ui-input); color: var(--ui-fg); border: 1px solid var(--ui-border); }
+.btn.ai-send.stop:hover { border-color: #e5534b; color: #e5534b; }
 /* 待发送的参考图：输入框上面一排缩略图 */
 .ai-refs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 8px 0 12px; }
 .ai-refs[hidden] { display: none; }

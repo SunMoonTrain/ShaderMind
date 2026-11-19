@@ -486,7 +486,7 @@ export class SettingsPanel {
     sec.append(
       this.row(
         "升级模型",
-        "点「用大模型再试」时，这次请求的修改、修复、自检都用这个模型；费用比主模型高，只有手动点才用",
+        "点「用大模型再试」时用的模型（这次请求的修改、修复、自检都用它），只有手动点才用。它不比主模型强时（比如主模型换成了 Opus 5.5），改用比主模型强一档的模型；主模型已经是 Fable 5.2 时就用主模型再试",
         modelField(s.aiUpgradeModel, (v) => this.change({ aiUpgradeModel: v })),
       ),
     );
@@ -510,7 +510,7 @@ export class SettingsPanel {
     sec.append(
       this.row(
         "单次回复上限",
-        "每次调用的 max_tokens（含思考）。只是上限，用不到的部分不花钱；回复被截断时调大",
+        "每次调用的 max_tokens（含思考），最大 128000。只是上限，用不到的部分不花钱；回复被截断时调大。回复写完才一次性返回，上限调得很高时一次可能要等十几分钟，可以随时点「停止」",
         this.numberField(s.aiMaxTokens, AI_MAX_TOKENS_RANGE.min, AI_MAX_TOKENS_RANGE.max, 1000, (v) => this.change({ aiMaxTokens: v })),
       ),
     );

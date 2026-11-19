@@ -25,7 +25,7 @@ base64 = "0.22"
 # 不用 schannel —— 代理环境下 schannel 的吊销检查连不上 CRL 会直接失败
 keyring = { version = "3", features = ["windows-native"] }
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls-no-provider", "http2", "system-proxy"] }
-tokio = { version = "1", features = ["time"] }
+tokio = { version = "1", features = ["time", "sync", "macros"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 
 [profile.release]

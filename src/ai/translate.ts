@@ -8,7 +8,8 @@
 import type { FilterMode, WrapMode } from "../renderer";
 import type { EditorSettings } from "../settings";
 import type { TranslatedInfo } from "../ui/ai-panel";
-import { createMessage, errorText, type ContentBlockParam, type MessageParam, type Usage } from "./api";
+import { retryModelFor } from "../settings";
+import { Cancelled, createMessage, errorText, type ContentBlockParam, type MessageParam, type Usage } from "./api";
 import { withHistoryBreakpoint } from "./prompt";
 import {
   WRITE_UNITY_SHADER_TOOL,
@@ -60,11 +61,13 @@ export interface TranslateJob {
   save(defaultPath: string, contents: string): Promise<string | null>;
   /** 「用大模型再试」 */
   retry(): void;
+  /** 用户点了「停止」 */
+  signal?: AbortSignal;
 }
 
 export async function translateToUnity(job: TranslateJob, view: TranslateView): Promise<void> {
   const { settings, source, target, course } = job;
-  const model = job.upgrade ? settings.aiUpgradeModel : settings.aiModel;
+  const model = job.upgrade ? retryModelFor(settings) : settings.aiModel;
   if (job.upgrade) view.note(`用 ${model} 再试`);
   if (!source.trim()) return view.fail("编辑器是空的，没有可以翻译的代码");
   // 编译不过的代码翻译出来也跑不了，先不花这次调用；显卡重置了编译不了，照常翻译
@@ -91,7 +94,7 @@ export async function translateToUnity(job: TranslateJob, view: TranslateView): 
         tools: [WRITE_UNITY_SHADER_TOOL],
         tool_choice: { type: "auto", disable_parallel_tool_use: true },
         messages: settings.aiPromptCache ? withHistoryBreakpoint(messages) : messages,
-      }, settings.aiEffort);
+      }, settings.aiEffort, job.signal);
       usages.push(message.usage);
       view.usage(usages, settings.aiMaxCalls);
       const outcome = interpretTranslation(message, target, course);
@@ -117,7 +120,7 @@ export async function translateToUnity(job: TranslateJob, view: TranslateView): 
       retry: job.retry,
     });
   } catch (err) {
-    view.fail(errorText(err), job.retry);
+    view.fail(err instanceof Cancelled ? "已停止，没有翻译结果" : errorText(err), job.retry);
   } finally {
     job.onBusy(false);
   }

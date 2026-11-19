@@ -37,13 +37,40 @@ export function deleteKey(): Promise<void> {
  * 发一次请求；HTTP 错误、网络错误、没设密钥都以字符串形式 reject。
  * effort 为空时不传 output_config.effort，用模型自己的默认值。一次请求里的各次调用要用同一个值：中途换了，对话的缓存会失效
  */
-export function createMessage(params: MessageParams, effort = ""): Promise<Message> {
+export function createMessage(params: MessageParams, effort = "", signal?: AbortSignal): Promise<Message> {
   const body: MessageParams = {
     ...params,
     fallbacks: "default",
     ...(effort ? { output_config: { ...params.output_config, effort: effort as "low" } } : {}),
   };
-  return invoke<Message>("ai_messages", { body, betas: [FALLBACK_BETA] });
+  if (!signal) return invoke<Message>("ai_messages", { body, betas: [FALLBACK_BETA] });
+  if (signal.aborted) return Promise.reject(new Cancelled());
+  const requestId = crypto.randomUUID();
+  const request = invoke<Message>("ai_messages", { body, betas: [FALLBACK_BETA], requestId }).catch((err) => {
+    throw err === CANCELLED ? new Cancelled() : err;
+  });
+  // 点了停止：界面马上停下，同时让 Rust 那边断开连接（不等它确认）
+  const stopped = new Promise<never>((_, reject) => {
+    signal.addEventListener(
+      "abort",
+      () => {
+        void invoke("ai_cancel", { requestId }).catch(() => {});
+        reject(new Cancelled());
+      },
+      { once: true },
+    );
+  });
+  return Promise.race([request, stopped]);
+}
+
+/** Rust 侧停掉的请求 reject 的内容（见 lib.rs 的 AI_CANCELLED） */
+const CANCELLED = "__cancelled__";
+
+/** 用户点了「停止」 */
+export class Cancelled extends Error {
+  constructor() {
+    super("已停止");
+  }
 }
 
 /** 给用户看的失败原因 */

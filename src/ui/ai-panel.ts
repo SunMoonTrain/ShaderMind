@@ -70,10 +70,15 @@ export interface TranslatedInfo {
   retry(): void;
 }
 
+/** 「用大模型再试」用的模型的显示名：AI 助手按设置更新（课页的翻译浮层也读它） */
+let retryModelName = "";
+const retryText = () => (retryModelName ? `用 ${retryModelName} 再试` : "用大模型再试");
+const RETRY_TITLE = "用更强的模型把这个请求重做一次，费用更高；结果回来之前编辑器里的代码不动。设置里的「升级模型」比主模型强时用它，否则用比主模型强一档的模型";
+
 /** 「用大模型再试」：请求进行中时由 AiPanel.setBusy 禁用 */
 function retryLink(onClick: () => void): HTMLButtonElement {
-  const link = el("button", "ai-link ai-retry", "用大模型再试");
-  link.title = "用设置里的「升级模型」把这个请求重做一次，费用比主模型高；结果回来之前编辑器里的代码不动";
+  const link = el("button", "ai-link ai-retry", retryText());
+  link.title = RETRY_TITLE;
   link.addEventListener("click", onClick);
   return link;
 }
@@ -334,6 +339,8 @@ export interface AiPanelOptions {
   pickReferences(): Promise<{ dataUrl: string; name: string }[]>;
   onTranslate(target: UnityTarget): void;
   onClear(): void;
+  /** 进行中点了「停止」（或在输入框里按 Esc） */
+  onStop(): void;
 }
 
 /**
@@ -429,13 +436,19 @@ export class AiPanel {
       void this.addReferences(files.map((file) => ({ source: file })));
     });
     this.input.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && this.busy && !e.isComposing) {
+        e.preventDefault();
+        options.onStop();
+        return;
+      }
       if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
         e.preventDefault();
         this.submit();
       }
     });
     this.sendBtn = el("button", "btn primary ai-send", "发送");
-    this.sendBtn.addEventListener("click", () => this.submit());
+    // 进行中变成「停止」
+    this.sendBtn.addEventListener("click", () => (this.busy ? options.onStop() : this.submit()));
     compose.append(this.input, this.sendBtn);
 
     // 输入框上面：待发送的参考图，每张可以单独去掉
@@ -572,7 +585,9 @@ export class AiPanel {
   }
 
   /** 设置变了（或刚创建）：两个下拉框跟着变。设置里填的不是预设模型时，把它也列进去 */
-  setModel(model: string, effort: AiEffort): void {
+  setModel(model: string, effort: AiEffort, retryModel: string): void {
+    retryModelName = AI_MODEL_PRESETS.find((p) => p.id === retryModel)?.label ?? retryModel;
+    this.log.querySelectorAll<HTMLButtonElement>(".ai-retry").forEach((link) => (link.textContent = retryText()));
     const presets = AI_MODEL_PRESETS.some((p) => p.id === model) ? AI_MODEL_PRESETS : [...AI_MODEL_PRESETS, { id: model, label: model, hint: "设置里填的模型" }];
     this.modelSelect.replaceChildren(
       ...presets.map((preset) => {
@@ -586,9 +601,21 @@ export class AiPanel {
     this.effortSelect.value = effort;
   }
 
+  /** 停止时还没改代码：原话和参考图放回去（输入框里已经写了新内容就不覆盖） */
+  restoreDraft(text: string, references: ReferenceImage[]): void {
+    if (!this.input.value.trim()) this.input.value = text;
+    if (!this.references.length) {
+      this.references = references.slice(0, MAX_REFERENCES);
+      this.renderReferences();
+    }
+    this.input.focus();
+  }
+
   setBusy(busy: boolean): void {
     this.busy = busy;
-    this.sendBtn.disabled = busy;
+    this.sendBtn.textContent = busy ? "停止" : "发送";
+    this.sendBtn.title = busy ? "停止这次请求（Esc）：正在等的回复不要了，已经应用的改动留在编辑器里" : "";
+    this.sendBtn.classList.toggle("stop", busy);
     this.translateBtn.disabled = busy;
     this.log.querySelectorAll<HTMLButtonElement>(".ai-retry").forEach((link) => (link.disabled = busy));
   }

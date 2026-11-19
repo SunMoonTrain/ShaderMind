@@ -1,10 +1,13 @@
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine as _;
 use tauri::Manager;
+use tokio::sync::Notify;
 use tauri_plugin_window_state::StateFlags;
 
 const CONFIG_FILE: &str = "config.json";
@@ -253,11 +256,54 @@ fn error_chain(err: &dyn std::error::Error) -> String {
     text
 }
 
+/// 正在进行的请求：前端点「停止」时按 request_id 找到它，通知它放弃。
+/// 停止先于请求登记到达时（IPC 先后不定）也先放一个 Notify 进去，它会记住这次通知，请求一登记就立刻停。
+fn ai_cancels() -> &'static Mutex<HashMap<String, Arc<Notify>>> {
+    static CANCELS: OnceLock<Mutex<HashMap<String, Arc<Notify>>>> = OnceLock::new();
+    CANCELS.get_or_init(Default::default)
+}
+
+fn ai_cancel_handle(request_id: &str) -> Arc<Notify> {
+    ai_cancels()
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .entry(request_id.to_string())
+        .or_default()
+        .clone()
+}
+
+/// 停掉一次进行中的请求：丢掉等回复的 future，HTTP 连接随之断开。服务端可能已经生成了一部分，这部分照样计费
+#[tauri::command]
+fn ai_cancel(request_id: String) {
+    ai_cancel_handle(&request_id).notify_one();
+}
+
 /// 转发一次 Messages API 请求：请求体由前端组装，这里只负责带上密钥发出去。
-///
-/// 环境变量 SHADERMIND_API_BASE 可以把请求指到别的地址（本地模拟服务器、自建代理），默认官方地址。
+/// 带了 request_id 的可以用 ai_cancel 中途停掉。
 #[tauri::command]
 async fn ai_messages(
+    app: tauri::AppHandle,
+    body: serde_json::Value,
+    betas: Vec<String>,
+    request_id: Option<String>,
+) -> Result<serde_json::Value, String> {
+    let Some(id) = request_id else {
+        return send_messages(app, body, betas).await;
+    };
+    let cancel = ai_cancel_handle(&id);
+    let result = tokio::select! {
+        result = send_messages(app, body, betas) => result,
+        _ = cancel.notified() => Err(AI_CANCELLED.into()),
+    };
+    ai_cancels().lock().unwrap_or_else(|e| e.into_inner()).remove(&id);
+    result
+}
+
+/// 停掉的请求 reject 的内容，前端按它认出是用户停的
+const AI_CANCELLED: &str = "__cancelled__";
+
+/// 环境变量 SHADERMIND_API_BASE 可以把请求指到别的地址（本地模拟服务器、自建代理），默认官方地址。
+async fn send_messages(
     app: tauri::AppHandle,
     body: serde_json::Value,
     betas: Vec<String>,
@@ -412,7 +458,8 @@ pub fn run() {
             ai_key_status,
             ai_set_key,
             ai_delete_key,
-            ai_messages
+            ai_messages,
+            ai_cancel
         ])
         .run(tauri::generate_context!())
         .expect("启动 ShaderMind 失败");

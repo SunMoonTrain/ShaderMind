@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { AI_BACKUP_TIMES_MAX, DEFAULT_SETTINGS, parseTimes, sanitizeSettings } from "./settings";
+import { AI_BACKUP_TIMES_MAX, DEFAULT_SETTINGS, parseTimes, retryModelFor, sanitizeSettings } from "./settings";
 
 describe("预检备用时间点", () => {
   it("手填的文字：逗号（含中文逗号）、空格都能分隔，填错的和超出范围的丢掉", () => {
@@ -73,5 +73,34 @@ describe("截帧自检的默认值", () => {
 
   it("配置里存过的截帧时间点保持不变，新的默认值只对没存过的配置生效", () => {
     expect(sanitizeSettings({ aiCaptureTime: 1 }).aiCaptureTime).toBe(1);
+  });
+});
+
+describe("用大模型再试的模型", () => {
+  const pick = (aiModel: string, aiUpgradeModel = "claude-opus-5-5") => retryModelFor({ aiModel, aiUpgradeModel });
+
+  it("升级模型比主模型强：用升级模型", () => {
+    expect(pick("claude-sonnet-5-5")).toBe("claude-opus-5-5");
+    expect(pick("claude-sonnet-5-5", "claude-fable-5-2")).toBe("claude-fable-5-2");
+  });
+
+  it("升级模型不比主模型强：用强一档的预设", () => {
+    expect(pick("claude-opus-5-5")).toBe("claude-fable-5-2");
+    expect(pick("claude-sonnet-5-5", "claude-haiku-5-5")).toBe("claude-opus-5-5");
+  });
+
+  it("主模型已经最强：用主模型再试", () => {
+    expect(pick("claude-fable-5-2")).toBe("claude-fable-5-2");
+  });
+
+  it("主模型不在预设里：照设置用升级模型", () => {
+    expect(pick("claude-x")).toBe("claude-opus-5-5");
+  });
+});
+
+describe("单次回复上限", () => {
+  it("最大能设到 128000，超出的夹到 128000", () => {
+    expect(sanitizeSettings({ aiMaxTokens: 128000 }).aiMaxTokens).toBe(128000);
+    expect(sanitizeSettings({ aiMaxTokens: 200000 }).aiMaxTokens).toBe(128000);
   });
 });

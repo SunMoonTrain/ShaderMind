@@ -2,7 +2,8 @@ import type { ShaderDiagnostic } from "../glsl";
 import type { FilterMode, WrapMode } from "../renderer";
 import type { EditorSettings } from "../settings";
 import { AiPanel } from "../ui/ai-panel";
-import { createMessage, errorText, type ContentBlockParam, type Message, type Usage } from "./api";
+import { retryModelFor } from "../settings";
+import { Cancelled, createMessage, errorText, type ContentBlockParam, type Message, type Usage } from "./api";
 import { describeChange, diffLines, sameCode } from "./diff";
 import type { AppliedEdit, Change } from "./patch";
 import { atSeconds, describeStats, firstVisibleFrame } from "./precheck";
@@ -123,6 +124,8 @@ export class Assistant {
   private history: Turn[] = [];
   private busy = false;
   private destroyed = false;
+  /** 进行中的请求：点「停止」时 abort */
+  private abort: AbortController | null = null;
 
   constructor(private readonly host: AssistantHost, parent: HTMLElement) {
     this.panel = new AiPanel({
@@ -139,16 +142,22 @@ export class Assistant {
       pickReferences: () => host.pickReferenceImages(),
       onTranslate: (target) => void this.translate(target),
       onClear: () => (this.history = []),
+      onStop: () => this.stop(),
     });
     this.applySettings(host.settings());
   }
 
   applySettings(settings: EditorSettings): void {
-    this.panel.setModel(settings.aiModel, settings.aiEffort);
+    this.panel.setModel(settings.aiModel, settings.aiEffort, retryModelFor(settings));
   }
 
   focus(): void {
     this.panel.focus();
+  }
+
+  /** 停掉进行中的请求：正在等的回复不要了，后面的修复、自检也不做；已经应用的改动留在编辑器里 */
+  stop(): void {
+    this.abort?.abort();
   }
 
   /** 拖放的落点（CSS 像素）在助手面板上：拖进来的图片当参考图 */
@@ -210,6 +219,7 @@ export class Assistant {
     if (this.busy || this.destroyed) return;
     const source = this.host.getSource();
     const view = this.panel.begin(`翻译成 Unity 着色器（${UNITY_TARGET_LABELS[target]}）`);
+    const abort = (this.abort = new AbortController());
     await translateToUnity(
       {
         source,
@@ -228,6 +238,7 @@ export class Assistant {
         },
         save: (defaultPath, contents) => this.host.saveUnityShader(defaultPath, contents),
         retry: () => void this.translate(target, true),
+        signal: abort.signal,
       },
       view,
     );
@@ -242,7 +253,8 @@ export class Assistant {
   async send(request: string, attach = false, references: ReferenceImage[] = [], upgrade = false, from?: Attempt): Promise<void> {
     if (this.busy || this.destroyed) return;
     const settings = this.host.settings();
-    const model = upgrade ? settings.aiUpgradeModel : settings.aiModel;
+    const model = upgrade ? retryModelFor(settings) : settings.aiModel;
+    const abort = (this.abort = new AbortController());
     const view = this.panel.begin(request);
     if (upgrade) view.note(from ? `用 ${model} 再试：从上一次改之前的代码重做` : `用 ${model} 再试`);
     const retry = () =>
@@ -289,6 +301,7 @@ export class Assistant {
     const call = async (status: string, frozenMark: boolean): Promise<Message> => {
       // 关掉开关之后不再发任何请求（中途关掉时，正在等的那次回复回来后不会再往下走）
       if (this.destroyed) throw new Stop("AI 助手已关闭，后面的请求没有发");
+      if (abort.signal.aborted) throw new Cancelled();
       // 修改、重给、修复、自检都算在一次请求的调用总数里
       if (usages.length >= settings.aiMaxCalls) {
         throw new Stop(`这次请求已经调用了 ${usages.length} 次模型，到了「单次请求调用总上限」，停下了`);
@@ -303,7 +316,7 @@ export class Assistant {
         // 这一代模型不支持强制 tool_choice，靠提示词要求调用；一次只调一个工具
         tool_choice: { type: "auto", disable_parallel_tool_use: true },
         messages: settings.aiPromptCache ? withHistoryBreakpoint(messages, markedUpTo) : messages,
-      }, settings.aiEffort);
+      }, settings.aiEffort, abort.signal);
       usages.push(message.usage);
       view.usage(usages, settings.aiMaxCalls);
       return message;
@@ -550,6 +563,17 @@ export class Assistant {
         finish();
       }
     } catch (err) {
+      if (err instanceof Cancelled) {
+        if (!first) {
+          // 还没改代码：把原话和参考图放回输入框，改一改可以直接再发（再试的请求不放回，日志里那一条的按钮还在）
+          if (!upgrade && !from) this.panel.restoreDraft(request, references);
+          return view.fail("已停止，没有改代码", retry);
+        }
+        return finish({
+          message: `已停止：之前应用的改动留在编辑器里，后面的修复和自检没有做${errorsOf(this.host.compile()).length ? "；现在编译不过，预览停在上一个能编译的版本" : ""}`,
+          note: "（我中途停止了，后面的检查没有做）",
+        });
+      }
       const message = errorText(err);
       // 停在修复中途时，编辑器里是最后一版、可能编译不过，预览停在上一个能编译的版本
       const tail = first && errorsOf(this.host.compile()).length ? "。代码保留在最后一版，预览停在上一个能编译的版本" : "";
