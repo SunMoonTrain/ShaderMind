@@ -2,6 +2,7 @@ import "katex/dist/katex.min.css";
 
 import katex from "katex";
 import type { EditorView } from "@codemirror/view";
+import { ask } from "@tauri-apps/plugin-dialog";
 
 import { errorText } from "../ai/api";
 import { formatCompileErrors } from "../ai/prompt";
@@ -146,6 +147,8 @@ export class CourseView {
   /** 第一次显示时读一次进度；读不了或版本认不出时 progressWritable 为 false，这次不写盘，免得覆盖原文件 */
   private progressReady: Promise<void> | null = null;
   private progressWritable = true;
+  /** 确认对话框开着时为真，防止重复弹 */
+  private confirming = false;
   private progressNotice: string | null = null;
   /** 写盘一次接一次排队：后发的不会先落盘，关窗时等它们都写完 */
   private saving: Promise<void> = Promise.resolve();
@@ -871,12 +874,12 @@ export class CourseView {
       }
     }
     const reset = h("button", "btn", "重置本题");
-    reset.addEventListener("click", () => this.resetExercise());
+    reset.addEventListener("click", () => void this.resetExercise());
     this.toolbar.append(reset);
     if (tab === "challenge") {
       const manual = h("button", "btn", "我觉得一样了");
       manual.title = "自动判定过不了、但你觉得和目标一样时点这里，进度里记成手动通过";
-      manual.addEventListener("click", () => this.manualPass());
+      manual.addEventListener("click", () => void this.manualPass());
       this.toolbar.append(manual);
       // 挑战过了（自动或手动）才有：浏览器预览里没有文件读写和密钥，不显示；翻译是 AI 功能，跟着 AI 助手的开关
       if (inTauri() && exerciseProgress(this.progress, this.lesson.entry.id, "challenge").status === "passed") {
@@ -1044,25 +1047,55 @@ export class CourseView {
     this.renderTabs();
   }
 
-  private resetExercise(): void {
+  /**
+   * 确认框：Tauri 里用 dialog 插件的原生对话框（实测 window.confirm 在 Tauri 的 WebView 里不弹框就放行了）；
+   * 浏览器预览没有插件，用 window.confirm。对话框开着时再点按钮不重复弹。
+   */
+  private async confirmAction(text: string, title: string, okLabel: string): Promise<boolean> {
+    if (this.confirming) return false;
+    if (!inTauri()) return window.confirm(text);
+    this.confirming = true;
+    try {
+      return await ask(text, { title, kind: "warning", okLabel, cancelLabel: "取消" });
+    } catch (err) {
+      console.warn("确认对话框打不开", err);
+      return false;
+    } finally {
+      this.confirming = false;
+    }
+  }
+
+  private async resetExercise(): Promise<void> {
     if (!this.lesson || this.tab === "example") return;
-    if (!window.confirm("把这道题换回题目文件的原样？TODO 区里写的会丢掉，通过状态不变。")) return;
+    const lesson = this.lesson;
     const key = this.tab;
+    const yes = await this.confirmAction("把这道题换回题目文件的原样？TODO 区里写的会丢掉，通过状态不变。", "重置本题", "重置");
+    // 等对话框期间可能换了课或换了标签
+    if (!yes || this.lesson !== lesson || this.tab !== key) return;
     const files = this.exercise(key)!;
-    updateExercise(this.progress, this.lesson.entry.id, key, { code: null, hash: hashText(files.template) });
+    updateExercise(this.progress, lesson.entry.id, key, { code: null, hash: hashText(files.template) });
     this.flushSave();
     void this.selectTab(key);
   }
 
-  private manualPass(): void {
+  private async manualPass(): Promise<void> {
     if (!this.lesson || this.tab !== "challenge") return;
-    const record = exerciseProgress(this.progress, this.lesson.entry.id, "challenge");
+    const lesson = this.lesson;
+    const record = exerciseProgress(this.progress, lesson.entry.id, "challenge");
     if (record.status === "passed") return this.setResult(record.passMode === "manual" ? "已经手动通过了" : "已经自动通过了", "info");
-    if (!window.confirm("标记成手动通过？本节算完成，进度里记成「手动通过」，和自动判定通过的分开记。")) return;
-    updateExercise(this.progress, this.lesson.entry.id, "challenge", {
+    const yes = await this.confirmAction(
+      "标记成手动通过？本节算完成，进度里记成「手动通过」，和自动判定通过的分开记。",
+      "手动通过",
+      "标记通过",
+    );
+    if (!yes || this.lesson !== lesson || this.tab !== "challenge") return;
+    // 等对话框期间自动判定可能已经通过了
+    const now = exerciseProgress(this.progress, lesson.entry.id, "challenge");
+    if (now.status === "passed") return;
+    updateExercise(this.progress, lesson.entry.id, "challenge", {
       status: "passed",
       passMode: "manual",
-      passedAt: record.passedAt ?? new Date().toISOString(),
+      passedAt: now.passedAt ?? new Date().toISOString(),
     });
     this.flushSave();
     this.setResult("已标记为手动通过，本节完成 ✓", "pass");
