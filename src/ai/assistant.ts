@@ -24,6 +24,7 @@ import {
   type Turn,
 } from "./prompt";
 import { interpret, type Outcome, type ToolName } from "./reply";
+import { referenceDataUrl, type ReferenceImage } from "./reference";
 import { translateToUnity } from "./translate";
 import { UNITY_TARGET_LABELS, type UnityTarget } from "./unity";
 
@@ -51,6 +52,8 @@ export interface AssistantHost {
   /** 预览画布的像素尺寸 */
   canvasSize(): { width: number; height: number };
   settings(): EditorSettings;
+  /** 在助手面板里换了模型或思考强度：写回设置（设置面板跟着变） */
+  updateSettings(change: Partial<EditorSettings>): void;
   /** 助手面板占编辑区高度的比例，拖动面板上沿后写回配置 */
   panelRatio(): number;
   setPanelRatio(ratio: number): void;
@@ -66,6 +69,8 @@ export interface AssistantHost {
   channels(): ({ wrap: WrapMode; filter: FilterMode } | null)[];
   /** 弹出保存对话框，把翻译结果写进去；返回保存到的路径，取消时为 null */
   saveUnityShader(defaultPath: string, contents: string): Promise<string | null>;
+  /** 弹出选图片的对话框，返回选中图片的 data URL 和文件名；取消时为空数组 */
+  pickReferenceImages(): Promise<{ dataUrl: string; name: string }[]>;
 }
 
 type Done = Extract<Outcome, { kind: "done" }> & { message: Message };
@@ -128,7 +133,10 @@ export class Assistant {
       onResize: (ratio) => host.setPanelRatio(ratio),
       onAttachChange: (on) => host.setAttachFrame(on),
       onTargetChange: (target) => host.setTranslateTarget(target),
-      onSend: (text, attach) => void this.send(text, attach),
+      onModelChange: (aiModel) => host.updateSettings({ aiModel }),
+      onEffortChange: (aiEffort) => host.updateSettings({ aiEffort }),
+      onSend: (text, attach, references) => void this.send(text, attach, references),
+      pickReferences: () => host.pickReferenceImages(),
       onTranslate: (target) => void this.translate(target),
       onClear: () => (this.history = []),
     });
@@ -136,11 +144,20 @@ export class Assistant {
   }
 
   applySettings(settings: EditorSettings): void {
-    this.panel.setModel(settings.aiModel);
+    this.panel.setModel(settings.aiModel, settings.aiEffort);
   }
 
   focus(): void {
     this.panel.focus();
+  }
+
+  /** 拖放的落点（CSS 像素）在助手面板上：拖进来的图片当参考图 */
+  containsPoint(x: number, y: number): boolean {
+    return this.panel.containsPoint(x, y);
+  }
+
+  addReferenceImages(images: { dataUrl: string; name: string }[]): void {
+    void this.panel.addReferences(images.map((image) => ({ source: image.dataUrl, name: image.name })));
   }
 
   destroy(): void {
@@ -177,10 +194,10 @@ export class Assistant {
    * 已经撤销了：和普通请求一样从现在的代码开始。之后又改过代码就不发，免得在改过的代码上再改一遍。
    * 返回 null 表示发出去了，否则是不能再试的原因。
    */
-  private retryAttempt(request: string, attach: boolean, attempt: Attempt): string | null {
+  private retryAttempt(request: string, attach: boolean, references: ReferenceImage[], attempt: Attempt): string | null {
     const current = this.host.getSource();
-    if (current === attempt.result) void this.send(request, attach, true, attempt);
-    else if (current === attempt.base) void this.send(request, attach, true);
+    if (current === attempt.result) void this.send(request, attach, references, true, attempt);
+    else if (current === attempt.base) void this.send(request, attach, references, true);
     else return "这次修改之后代码又改过了，不能用大模型重做（可以直接发一句新的要求）";
     return null;
   }
@@ -217,18 +234,22 @@ export class Assistant {
   }
 
   /**
-   * attach：用户勾了「附上当前画面」。
+   * attach：用户勾了「附上当前画面」。references：用户附的参考图（想要的效果），再试时原样再发。
    * upgrade：用户点了「用大模型再试」，这次请求的修改、修复、自检都用升级模型。
    * from：再试的是一次改过代码的请求。模型从那次修改之前的代码重做，编辑器等结果回来才替换：
    * 等待期间、失败时、模型没改时，那次的结果都原样留着。
    */
-  async send(request: string, attach = false, upgrade = false, from?: Attempt): Promise<void> {
+  async send(request: string, attach = false, references: ReferenceImage[] = [], upgrade = false, from?: Attempt): Promise<void> {
     if (this.busy || this.destroyed) return;
     const settings = this.host.settings();
     const model = upgrade ? settings.aiUpgradeModel : settings.aiModel;
     const view = this.panel.begin(request);
     if (upgrade) view.note(from ? `用 ${model} 再试：从上一次改之前的代码重做` : `用 ${model} 再试`);
-    const retry = () => void this.send(request, attach, true, from && this.host.getSource() === from.result ? from : undefined);
+    const retry = () =>
+      void this.send(request, attach, references, true, from && this.host.getSource() === from.result ? from : undefined);
+    references.forEach((ref, i) =>
+      view.attachment(referenceDataUrl(ref), `参考图${references.length > 1 ? ` ${i + 1}` : ""}：${ref.name ? `${ref.name}，` : ""}${ref.width}×${ref.height}`),
+    );
 
     // 发给模型的代码：第一次的修改块对照它定位
     const snapshot = from ? from.base : this.host.getSource();
@@ -258,6 +279,7 @@ export class Assistant {
       history: from ? [...this.history, undoTurn(request)] : this.history,
       errors,
       frame,
+      references,
     });
 
     const usages: Usage[] = [];
@@ -281,7 +303,7 @@ export class Assistant {
         // 这一代模型不支持强制 tool_choice，靠提示词要求调用；一次只调一个工具
         tool_choice: { type: "auto", disable_parallel_tool_use: true },
         messages: settings.aiPromptCache ? withHistoryBreakpoint(messages, markedUpTo) : messages,
-      });
+      }, settings.aiEffort);
       usages.push(message.usage);
       view.usage(usages, settings.aiMaxCalls);
       return message;
@@ -346,7 +368,8 @@ export class Assistant {
       if (!first) return view.fail(failed?.message ?? "没有改代码", retry);
       const note = failed ? failed.note : `${fixes ? `（编译报错自动修了 ${fixes} 次）` : ""}${checkNote}`;
       // 历史里不存图片，只记一句当时附过画面，后面说「刚才那张图」时模型知道指的是什么
-      const turn: Turn = { request: frame ? `${request}（附了当时的画面）` : request, summary: `${first.summary}${note}` };
+      const attached = [references.length ? `${references.length} 张参考图` : "", frame ? "当时的画面" : ""].filter(Boolean).join("和");
+      const turn: Turn = { request: attached ? `${request}（附了${attached}）` : request, summary: `${first.summary}${note}` };
       if (from) this.remember(undoTurn(request));
       this.remember(turn);
       // 再试的结果换掉了上一次的：那一条显示成已撤销，这一条的撤销回到上一次的结果
@@ -366,7 +389,7 @@ export class Assistant {
           from && !superseded
             ? { text: "结果和上一次一样，编辑器里的代码没有变", warn: false }
             : describeChange(snapshot, expected, mode === "edit" && !first.changes),
-        retry: (markUndone) => this.retryAttempt(request, attach, { base: snapshot, result: expected, errors, frame, markUndone }),
+        retry: (markUndone) => this.retryAttempt(request, attach, references, { base: snapshot, result: expected, errors, frame, markUndone }),
         undo: () => {
           const problem = this.undo(version);
           if (!problem) superseded?.markUndone(false);
@@ -498,7 +521,7 @@ export class Assistant {
             time: shot.time,
           };
           await followUp(
-            selfCheckContent(request, frameShot, expected, seen, checked.flat) as ContentBlockParam[],
+            selfCheckContent(request, frameShot, expected, seen, checked.flat, references.length) as ContentBlockParam[],
             CHECK_STEP_TOOLS,
             `正在自检第 ${shot.time.toFixed(2)} 秒的画面…`,
           );

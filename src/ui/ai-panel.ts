@@ -1,7 +1,8 @@
 import type { Usage } from "../ai/api";
 import type { DiffResult } from "../ai/diff";
+import { MAX_REFERENCES, prepareReference, referenceDataUrl, type ReferenceImage } from "../ai/reference";
 import { UNITY_TARGET_LABELS, type UnityTarget } from "../ai/unity";
-import { AI_PANEL_RATIO } from "../settings";
+import { AI_EFFORTS, AI_EFFORT_LABELS, AI_MODEL_PRESETS, AI_PANEL_RATIO, type AiEffort } from "../settings";
 import { icon } from "./icons";
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] {
@@ -324,8 +325,13 @@ export interface AiPanelOptions {
   onResize(height: number): void;
   onAttachChange(on: boolean): void;
   onTargetChange(target: UnityTarget): void;
-  /** attach：勾了「附上当前画面」 */
-  onSend(text: string, attach: boolean): void;
+  /** 标题栏里换了主模型 / 思考强度 */
+  onModelChange(model: string): void;
+  onEffortChange(effort: AiEffort): void;
+  /** attach：勾了「附上当前画面」；references：这次附的参考图（发出后面板里就清空了） */
+  onSend(text: string, attach: boolean, references: ReferenceImage[]): void;
+  /** 「参考图…」：弹出选文件对话框，返回选中图片的 data URL；取消时为空数组 */
+  pickReferences(): Promise<{ dataUrl: string; name: string }[]>;
   onTranslate(target: UnityTarget): void;
   onClear(): void;
 }
@@ -341,7 +347,14 @@ export class AiPanel {
   private readonly sendBtn: HTMLButtonElement;
   private readonly translateBtn: HTMLButtonElement;
   private readonly attach: HTMLInputElement;
-  private readonly modelEl: HTMLElement;
+  private readonly modelSelect: HTMLSelectElement;
+  private readonly effortSelect: HTMLSelectElement;
+  private readonly refsEl: HTMLElement;
+  private readonly refsNote: HTMLElement;
+  private readonly refButton: HTMLButtonElement;
+  private references: ReferenceImage[] = [];
+  /** 正在解码、缩小的张数：算进上限，免得一次粘贴好几张时超出 */
+  private pendingReferences = 0;
   private busy = false;
   private height = AI_PANEL_RATIO.default;
 
@@ -377,8 +390,20 @@ export class AiPanel {
 
     const header = el("div", "ai-header");
     header.append(el("span", "ai-title", "AI 助手"));
-    this.modelEl = el("span", "ai-model");
-    header.append(this.modelEl, el("span", "ai-fill"));
+    // 主模型和思考强度：改了立刻写回设置，下一次请求生效（进行中的请求不受影响）
+    this.modelSelect = el("select", "ai-select ai-model");
+    this.modelSelect.title = "主模型：修改、修复、自检都用它。和设置里的「主模型」是同一项";
+    this.modelSelect.addEventListener("change", () => options.onModelChange(this.modelSelect.value));
+    this.effortSelect = el("select", "ai-select ai-effort");
+    this.effortSelect.title =
+      "思考强度：越高想得越久、越费 token，复杂效果更容易一次做对。「默认」不指定，用模型自己的默认值（Sonnet 5.5 是高，Opus 5.5 和 Haiku 5.5 是中）";
+    for (const effort of AI_EFFORTS) {
+      const option = el("option", "", effort ? `思考：${AI_EFFORT_LABELS[effort]}` : "思考：默认");
+      option.value = effort;
+      this.effortSelect.append(option);
+    }
+    this.effortSelect.addEventListener("change", () => options.onEffortChange(this.effortSelect.value as AiEffort));
+    header.append(this.modelSelect, this.effortSelect, el("span", "ai-fill"));
     const clear = el("button", "icon-btn");
     clear.title = "清空对话（之后的请求不再带上之前的几轮）";
     clear.innerHTML = icon("reset", 14);
@@ -394,8 +419,15 @@ export class AiPanel {
     const compose = el("div", "ai-compose");
     this.input = el("textarea", "ai-input");
     this.input.rows = 2;
-    this.input.placeholder = "描述想要的效果或修改，Enter 发送，Shift+Enter 换行";
+    this.input.placeholder = "描述想要的效果或修改，可以粘贴参考图；Enter 发送，Shift+Enter 换行";
     this.input.spellcheck = false;
+    // 粘贴图片（截图工具复制的、浏览器里复制的图）当成参考图；粘贴文字照常
+    this.input.addEventListener("paste", (e) => {
+      const files = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith("image/"));
+      if (!files.length) return;
+      e.preventDefault();
+      void this.addReferences(files.map((file) => ({ source: file })));
+    });
     this.input.addEventListener("keydown", (e) => {
       if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
         e.preventDefault();
@@ -406,6 +438,11 @@ export class AiPanel {
     this.sendBtn.addEventListener("click", () => this.submit());
     compose.append(this.input, this.sendBtn);
 
+    // 输入框上面：待发送的参考图，每张可以单独去掉
+    this.refsEl = el("div", "ai-refs");
+    this.refsNote = el("span", "ai-refs-note");
+    this.refsEl.hidden = true;
+
     // 输入框下面：附上当前画面（勾上后一直保留，直到手动取消；记在配置里，重开也还在）
     const tools = el("div", "ai-compose-tools");
     const attachLabel = el("label", "ai-attach");
@@ -415,7 +452,16 @@ export class AiPanel {
     this.attach.checked = options.attach;
     this.attach.addEventListener("change", () => options.onAttachChange(this.attach.checked));
     attachLabel.append(this.attach, el("span", "", "附上当前画面"));
-    tools.append(attachLabel, el("span", "ai-fill"));
+    this.refButton = el("button", "ai-link ai-ref-add");
+    this.refButton.innerHTML = `${icon("image", 13)}<span>参考图…</span>`;
+    this.refButton.title = `附上想要的效果的图片（最多 ${MAX_REFERENCES} 张），模型照着它写着色器；也可以在输入框里直接粘贴图片，或者把图片文件拖到助手面板上`;
+    this.refButton.addEventListener("click", () => {
+      options.pickReferences().then(
+        (picked) => this.addReferences(picked.map((p) => ({ source: p.dataUrl, name: p.name }))),
+        (err) => this.showRefsNote(`读不了图片：${String(err)}`),
+      );
+    });
+    tools.append(attachLabel, this.refButton, el("span", "ai-fill"));
 
     // 一键翻译：贴物体 / 全屏二选一（记在配置里），翻译的是编辑器里现在的代码
     let target = options.target;
@@ -438,7 +484,7 @@ export class AiPanel {
     });
     tools.append(segmented, this.translateBtn);
 
-    root.append(resizer, header, this.log, compose, tools);
+    root.append(resizer, header, this.log, this.refsEl, compose, tools);
     options.parent.append(root);
     this.renderEmpty();
   }
@@ -459,14 +505,85 @@ export class AiPanel {
   }
 
   private submit(): void {
-    const text = this.input.value.trim();
-    if (!text || this.busy) return;
+    const typed = this.input.value.trim();
+    // 只附了参考图、没写字：照着参考图做
+    const text = typed || (this.references.length ? "照着参考图做出这个效果" : "");
+    if (!text || this.busy || this.pendingReferences) return;
     this.input.value = "";
-    this.options.onSend(text, this.attach.checked);
+    const references = this.references;
+    this.references = [];
+    this.renderReferences();
+    this.options.onSend(text, this.attach.checked, references);
   }
 
-  setModel(model: string): void {
-    this.modelEl.textContent = model;
+  /** 屏幕坐标（CSS 像素）是否落在面板上：拖进来的图片落在这里就当参考图 */
+  containsPoint(x: number, y: number): boolean {
+    const rect = this.root.getBoundingClientRect();
+    return x >= rect.left && x <= rect.right && y >= rect.top && y <= rect.bottom;
+  }
+
+  /** 加参考图：超出上限的不加，解不出来的跳过，原因写在参考图那一行 */
+  async addReferences(sources: { source: string | Blob; name?: string }[]): Promise<void> {
+    const room = MAX_REFERENCES - this.references.length - this.pendingReferences;
+    const taken = sources.slice(0, Math.max(room, 0));
+    const problems: string[] = [];
+    if (sources.length > taken.length) problems.push(`一次最多附 ${MAX_REFERENCES} 张参考图，多出的 ${sources.length - taken.length} 张没有加`);
+    this.pendingReferences += taken.length;
+    this.showRefsNote(taken.length ? "正在读取图片…" : "");
+    const results = await Promise.allSettled(taken.map((s) => prepareReference(s.source, s.name)));
+    this.pendingReferences -= taken.length;
+    results.forEach((result, i) => {
+      if (result.status === "fulfilled") this.references.push(result.value);
+      else problems.push(`${taken[i].name ?? "粘贴的图片"} 读不出来`);
+    });
+    this.renderReferences();
+    this.showRefsNote(problems.join("；"));
+  }
+
+  private showRefsNote(text: string): void {
+    this.refsNote.textContent = text;
+    this.refsNote.hidden = !text;
+    this.refsEl.hidden = !this.references.length && !text;
+  }
+
+  private renderReferences(): void {
+    this.refsEl.replaceChildren(
+      ...this.references.map((ref, i) => {
+        const chip = el("div", "ai-ref");
+        const img = el("img");
+        img.src = referenceDataUrl(ref);
+        img.alt = ref.name ?? `参考图 ${i + 1}`;
+        chip.title = `${ref.name ? `${ref.name}，` : ""}缩成 ${ref.width}×${ref.height} 像素发送`;
+        const remove = el("button", "ai-ref-remove");
+        remove.innerHTML = icon("close", 10);
+        remove.title = "去掉这张参考图";
+        remove.addEventListener("click", () => {
+          this.references.splice(this.references.indexOf(ref), 1);
+          this.renderReferences();
+          this.showRefsNote("");
+        });
+        chip.append(img, remove);
+        return chip;
+      }),
+      this.refsNote,
+    );
+    this.refButton.disabled = this.references.length >= MAX_REFERENCES;
+    this.showRefsNote(this.refsNote.textContent ?? "");
+  }
+
+  /** 设置变了（或刚创建）：两个下拉框跟着变。设置里填的不是预设模型时，把它也列进去 */
+  setModel(model: string, effort: AiEffort): void {
+    const presets = AI_MODEL_PRESETS.some((p) => p.id === model) ? AI_MODEL_PRESETS : [...AI_MODEL_PRESETS, { id: model, label: model, hint: "设置里填的模型" }];
+    this.modelSelect.replaceChildren(
+      ...presets.map((preset) => {
+        const option = el("option", "", preset.label);
+        option.value = preset.id;
+        option.title = `${preset.id}：${preset.hint}`;
+        return option;
+      }),
+    );
+    this.modelSelect.value = model;
+    this.effortSelect.value = effort;
   }
 
   setBusy(busy: boolean): void {

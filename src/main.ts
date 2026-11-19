@@ -13,10 +13,11 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open, save } from "@tauri-apps/plugin-dialog";
 
 import { Assistant } from "./ai/assistant";
-import { ChannelPanel } from "./channels";
+import { ChannelPanel, IMAGE_EXTENSIONS } from "./channels";
 import {
   baseName,
   loadConfig,
+  loadImageDataUrl,
   readTextFile,
   saveConfig,
   writeTextFile,
@@ -306,6 +307,18 @@ async function main(): Promise<void> {
     return chosen;
   }
 
+  /** 把图片文件读成 data URL（给 AI 助手当参考图）；读不出来的跳过 */
+  async function readReferenceImages(paths: string[]): Promise<{ dataUrl: string; name: string }[]> {
+    const results = await Promise.allSettled(paths.map(async (path) => ({ dataUrl: await loadImageDataUrl(path), name: baseName(path) })));
+    return results.flatMap((r) => (r.status === "fulfilled" ? [r.value] : []));
+  }
+
+  async function pickReferenceImages(): Promise<{ dataUrl: string; name: string }[]> {
+    const selected = await open({ multiple: true, directory: false, filters: [{ name: "图片", extensions: IMAGE_EXTENSIONS }] });
+    if (!selected) return [];
+    return readReferenceImages(Array.isArray(selected) ? selected : [selected]);
+  }
+
   /** 按开关挂上 / 拆掉助手。关闭时不留面板、不发请求，其余行为和没有这个功能时完全一样。 */
   function syncAssistant(): void {
     if (settings.aiEnabled && !assistant) {
@@ -319,6 +332,7 @@ async function main(): Promise<void> {
           gpuLost: () => renderer.isContextLost(),
           canvasSize: () => ({ width: el.canvas.width, height: el.canvas.height }),
           settings: () => settings,
+          updateSettings: (change) => updateSettings(change),
           panelRatio: () => aiPanelRatio,
           setPanelRatio: (ratio) => {
             aiPanelRatio = ratio;
@@ -337,6 +351,7 @@ async function main(): Promise<void> {
           shaderPath: () => shaderPath,
           channels: () => channels.toConfig(),
           saveUnityShader,
+          pickReferenceImages,
         },
         el.paneEditor,
       );
@@ -997,6 +1012,13 @@ async function main(): Promise<void> {
 
       const images = payload.paths.filter((path) => ChannelPanel.isImagePath(path));
       const others = payload.paths.filter((path) => !ChannelPanel.isImagePath(path));
+
+      // 图片拖到 AI 助手面板上：当参考图
+      if (assistant && images.length > 0 && assistant.containsPoint(clientX, clientY)) {
+        const target = assistant;
+        void readReferenceImages(images).then((read) => target.addReferenceImages(read));
+        return;
+      }
 
       if (slot !== null && images.length > 0) {
         // 一次拖多张图：从命中的槽位开始依次填充

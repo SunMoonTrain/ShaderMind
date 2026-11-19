@@ -392,7 +392,20 @@ kbd {
   color: var(--ui-fg-dim);
 }
 .ai-title { color: var(--ui-fg); font-weight: 600; text-transform: uppercase; letter-spacing: .5px; }
-.ai-model { font-family: var(--mono-font); }
+/* 标题栏里的模型和思考强度：平时像一段文字，悬停或打开时才显出边框 */
+.ai-select {
+  height: 20px;
+  padding: 0 2px;
+  color: var(--ui-fg-dim);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  font: 11px var(--ui-font);
+  outline: none;
+  cursor: pointer;
+}
+.ai-select:hover, .ai-select:focus { color: var(--ui-fg); border-color: var(--ui-border); }
+.ai-select option { color: var(--ui-fg); background: var(--ui-input); }
 .ai-fill { flex: 1; }
 .ai-header .icon-btn { width: 22px; height: 22px; }
 .ai-log {
@@ -489,6 +502,38 @@ kbd {
 }
 .ai-input:focus { border-color: var(--ui-accent); }
 .ai-send { flex: none; height: 32px; }
+/* 待发送的参考图：输入框上面一排缩略图 */
+.ai-refs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 8px 0 12px; }
+.ai-refs[hidden] { display: none; }
+.ai-ref { position: relative; flex: none; }
+.ai-ref img {
+  display: block;
+  height: 48px;
+  max-width: 96px;
+  object-fit: contain;
+  border: 1px solid var(--ui-border);
+  border-radius: 3px;
+  background: #000;
+}
+.ai-ref-remove {
+  position: absolute;
+  top: -5px;
+  right: -5px;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  color: var(--ui-fg);
+  background: var(--ui-input);
+  border: 1px solid var(--ui-border);
+  border-radius: 50%;
+  cursor: pointer;
+}
+.ai-ref-remove:hover { border-color: var(--ui-accent); }
+.ai-refs-note { font-size: 11px; color: var(--ui-fg-dim); }
+.ai-ref-add { display: inline-flex; align-items: center; gap: 4px; }
+.ai-ref-add:disabled { opacity: 0.5; cursor: default; }
 
 /*
  * 公式浮窗：盖在界面上面，不占布局，编辑器和预览的大小都不变。位置和大小由 formula-panel.ts 写在元素上。

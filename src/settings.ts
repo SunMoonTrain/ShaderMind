@@ -28,6 +28,8 @@ export interface EditorSettings {
   aiModel: string;
   /** 升级模型：点「用大模型再试」时，这次请求的修改、修复、自检都用它 */
   aiUpgradeModel: string;
+  /** 思考强度（output_config.effort），默认 high：Opus 5.5 自己的默认是 medium，比主模型 Sonnet 5.5 低一档，不指定的话「用大模型再试」反而想得少。空 = 不传，用模型自己的默认 */
+  aiEffort: AiEffort;
   /** 单次回复的 max_tokens */
   aiMaxTokens: number;
   /** 上下文里保留最近几轮对话（只存「用户说了什么 + 一句话说明」，不存旧代码） */
@@ -105,6 +107,7 @@ export const DEFAULT_SETTINGS: EditorSettings = {
   aiEnabled: false,
   aiModel: "claude-sonnet-5-5",
   aiUpgradeModel: "claude-opus-5-5",
+  aiEffort: "high",
   aiMaxTokens: 32000,
   aiHistoryTurns: 6,
   aiPatchRetries: 1,
@@ -127,6 +130,26 @@ export const DEFAULT_SETTINGS: EditorSettings = {
 };
 
 export const FONT_SIZE_RANGE = { min: 9, max: 32 };
+
+/** 思考强度：空字符串表示不传，用模型的默认值 */
+export const AI_EFFORTS = ["", "low", "medium", "high", "xhigh", "max"] as const;
+export type AiEffort = (typeof AI_EFFORTS)[number];
+export const AI_EFFORT_LABELS: Record<AiEffort, string> = {
+  "": "默认",
+  low: "低",
+  medium: "中",
+  high: "高",
+  xhigh: "很高",
+  max: "最高",
+};
+
+/** 助手面板里可以直接切换的模型；设置里填了别的模型名时也会出现在列表里 */
+export const AI_MODEL_PRESETS: { id: string; label: string; hint: string }[] = [
+  { id: "claude-sonnet-5-5", label: "Sonnet 5.5", hint: "速度和效果平衡，日常改代码够用" },
+  { id: "claude-opus-5-5", label: "Opus 5.5", hint: "更强，单价是 Sonnet 5.5 的 2 倍" },
+  { id: "claude-haiku-5-5", label: "Haiku 5.5", hint: "最快最便宜，适合简单的小改动" },
+  { id: "claude-fable-5-2", label: "Fable 5.2", hint: "最强也最贵，单价是 Sonnet 5.5 的 4 倍，复杂效果再用" },
+];
 export const AI_MAX_TOKENS_RANGE = { min: 1024, max: 64000 };
 export const AI_HISTORY_RANGE = { min: 0, max: 20 };
 export const AI_PATCH_RETRY_RANGE = { min: 0, max: 3 };
@@ -228,6 +251,7 @@ export function sanitizeSettings(value: unknown): EditorSettings {
     aiEnabled: bool(r.aiEnabled, d.aiEnabled),
     aiModel: typeof r.aiModel === "string" && r.aiModel.trim() ? r.aiModel.trim() : d.aiModel,
     aiUpgradeModel: typeof r.aiUpgradeModel === "string" && r.aiUpgradeModel.trim() ? r.aiUpgradeModel.trim() : d.aiUpgradeModel,
+    aiEffort: AI_EFFORTS.includes(r.aiEffort as AiEffort) ? (r.aiEffort as AiEffort) : d.aiEffort,
     aiMaxTokens: Math.round(clampNum(r.aiMaxTokens, AI_MAX_TOKENS_RANGE.min, AI_MAX_TOKENS_RANGE.max, d.aiMaxTokens)),
     aiHistoryTurns: Math.round(clampNum(r.aiHistoryTurns, AI_HISTORY_RANGE.min, AI_HISTORY_RANGE.max, d.aiHistoryTurns)),
     aiPatchRetries: Math.round(clampNum(r.aiPatchRetries, AI_PATCH_RETRY_RANGE.min, AI_PATCH_RETRY_RANGE.max, d.aiPatchRetries)),

@@ -2,7 +2,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { baseName, loadImageDataUrl, type ChannelConfig } from "./config";
 import { CHANNEL_COUNT, type FilterMode, type Renderer, type WrapMode } from "./renderer";
 
-const IMAGE_EXTENSIONS = ["png", "jpg", "jpeg", "webp", "gif", "bmp", "avif"];
+export const IMAGE_EXTENSIONS = ["png", "jpg", "jpeg", "webp", "gif", "bmp", "avif"];
 
 interface SlotState {
   path: string | null;

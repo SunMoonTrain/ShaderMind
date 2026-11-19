@@ -3,6 +3,9 @@ import { deleteKey, keyStatus, saveKey } from "../ai/api";
 import { THEMES } from "../editor/themes";
 import {
   AI_BACKUP_TIMES_MAX,
+  AI_EFFORTS,
+  AI_EFFORT_LABELS,
+  type AiEffort,
   AI_CAPTURE_QUALITY_RANGE,
   AI_CAPTURE_WIDTH_RANGE,
   AI_CAPTURE_TIME_RANGE,
@@ -485,6 +488,22 @@ export class SettingsPanel {
         "升级模型",
         "点「用大模型再试」时，这次请求的修改、修复、自检都用这个模型；费用比主模型高，只有手动点才用",
         modelField(s.aiUpgradeModel, (v) => this.change({ aiUpgradeModel: v })),
+      ),
+    );
+
+    const effort = el("select", "select") as HTMLSelectElement;
+    for (const value of AI_EFFORTS) {
+      const option = el("option", "", AI_EFFORT_LABELS[value]) as HTMLOptionElement;
+      option.value = value;
+      option.selected = value === s.aiEffort;
+      effort.append(option);
+    }
+    effort.addEventListener("change", () => this.change({ aiEffort: effort.value as AiEffort }));
+    sec.append(
+      this.row(
+        "思考强度",
+        "越高想得越久、越费 token，复杂效果更容易一次做对。「默认」不指定，用模型自己的默认值（Sonnet 5.5 是高，Opus 5.5 和 Haiku 5.5 是中）。助手面板标题栏里也能切换；换了以后对话的缓存要重新写一次",
+        effort,
       ),
     );
 

@@ -33,9 +33,16 @@ export function deleteKey(): Promise<void> {
   return invoke("ai_delete_key");
 }
 
-/** 发一次请求；HTTP 错误、网络错误、没设密钥都以字符串形式 reject。 */
-export function createMessage(params: MessageParams): Promise<Message> {
-  const body: MessageParams = { ...params, fallbacks: "default" };
+/**
+ * 发一次请求；HTTP 错误、网络错误、没设密钥都以字符串形式 reject。
+ * effort 为空时不传 output_config.effort，用模型自己的默认值。一次请求里的各次调用要用同一个值：中途换了，对话的缓存会失效
+ */
+export function createMessage(params: MessageParams, effort = ""): Promise<Message> {
+  const body: MessageParams = {
+    ...params,
+    fallbacks: "default",
+    ...(effort ? { output_config: { ...params.output_config, effort: effort as "low" } } : {}),
+  };
   return invoke<Message>("ai_messages", { body, betas: [FALLBACK_BETA] });
 }
 

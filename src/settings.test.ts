@@ -23,6 +23,14 @@ describe("预检备用时间点", () => {
 });
 
 describe("模型", () => {
+  it("思考强度：默认 high；只认这几档（空 = 不传），旧配置或乱填的值回到 high", () => {
+    expect(sanitizeSettings({}).aiEffort).toBe("high");
+    expect(sanitizeSettings({ aiEffort: "xhigh" }).aiEffort).toBe("xhigh");
+    expect(sanitizeSettings({ aiEffort: "extreme" }).aiEffort).toBe("high");
+    expect(sanitizeSettings({ aiEffort: "" }).aiEffort).toBe("");
+    expect(sanitizeSettings({ aiEffort: 3 }).aiEffort).toBe("high");
+  });
+
   it("默认值和方案文档一致（旧配置里没有升级模型时也是默认值）", () => {
     expect(sanitizeSettings({}).aiModel).toBe("claude-sonnet-5-5");
     expect(sanitizeSettings({}).aiUpgradeModel).toBe("claude-opus-5-5");

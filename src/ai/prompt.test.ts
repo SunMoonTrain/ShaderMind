@@ -208,7 +208,41 @@ describe("buildMessages", () => {
     expect(text.text!.endsWith("我的要求：颜色改成青色")).toBe(true);
   });
 
+  it("附参考图时参考图在前、当前画面在后，文字里写明哪几张是参考图", () => {
+    const frame = { data: "FRAME", width: 512, height: 384, time: 1.25 };
+    const references = [
+      { data: "REF1", width: 1024, height: 768 },
+      { data: "REF2", width: 600, height: 600 },
+    ];
+    const [message] = buildMessages({ ...base, errors: [], frame, references });
+    const blocks = message.content as { type: string; source?: { data: string }; text?: string }[];
+    expect(blocks.map((b) => b.source?.data ?? b.type)).toEqual(["REF1", "REF2", "FRAME", "text"]);
+    const text = blocks[3].text!;
+    expect(text).toContain("第 1–2 张图是我附的参考图（1024×768、600×600 像素），是我想要的效果，不是现在的画面。第 3 张是当前预览画面的截图。");
+    expect(text.endsWith("我的要求：颜色改成青色")).toBe(true);
+  });
+
+  it("只附一张参考图、不附画面", () => {
+    const [message] = buildMessages({ ...base, errors: [], references: [{ data: "REF", width: 800, height: 450 }] });
+    const blocks = message.content as { type: string; text?: string }[];
+    expect(blocks.map((b) => b.type)).toEqual(["image", "text"]);
+    expect(blocks[1].text).toContain("第 1 张图是我附的参考图（800×450 像素）");
+    expect(blocks[1].text).not.toContain("当前预览画面的截图");
+  });
+
+  it("没附参考图时不提参考图", () => {
+    const [message] = buildMessages({ ...base, errors: [], references: [] });
+    expect(JSON.stringify(message.content)).not.toContain("参考图");
+  });
+
   const FRAME = { data: "BASE64", width: 512, height: 495, time: 1 };
+
+  it("自检时提醒模型对照参考图；没附参考图时不提", () => {
+    const [, withRefs] = selfCheckContent("照着参考图做", FRAME, SOURCE, SOURCE, null, 2);
+    const [, without] = selfCheckContent("颜色改成红色", FRAME, SOURCE, SOURCE);
+    expect(withRefs.type === "text" && withRefs.text).toContain("用户还附了 2 张参考图");
+    expect(without.type === "text" && without.text).not.toContain("参考图");
+  });
   const checkText = (source: string, seen: string) => {
     const [, text] = selfCheckContent("颜色改成红色", FRAME, source, seen);
     if (text.type !== "text") throw new Error("第二块应该是文字");

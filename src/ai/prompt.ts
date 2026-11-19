@@ -9,6 +9,7 @@ import type { ContentBlockParam, MessageParam, MessageParams, Tool } from "./api
 import { diffLines } from "./diff";
 import { describeFailure, type EditBlock, type EditFailure } from "./patch";
 import { atSeconds, type FlatFrames } from "./precheck";
+import type { ReferenceImage } from "./reference";
 
 /** 内置 uniform 的含义，和 renderer.ts 每帧上传的值一致。名字和类型见头部原文。 */
 export const UNIFORM_MEANINGS: [string, string][] = [
@@ -49,6 +50,7 @@ ${UNIFORM_MEANINGS.map(([name, meaning]) => `  - \`${name}\`：${meaning}`).join
 
 - 用户消息里会给出编辑器里此刻的完整代码，每行前面带「行号| 」前缀，前缀只用来定位，不属于代码。用户可能在两次请求之间手改过代码，一律以这份代码为准。
 - 用户可能附上一张当前预览画面的截图，方便说「中间这块太亮」「左上角那团」这样的指代：先看图找到用户说的是哪里，再对照代码判断是哪段算出来的。截图的上方就是画布的上方，左下角对应 fragCoord = (0, 0)；截图只是第 iTime 秒的一帧，看不出运动快慢。
+- 用户也可能附上一到几张参考图（消息里会写明哪几张是参考图）：那是想要的效果，不是现在的画面。先看清参考图里的形状、颜色、明暗分布、边缘软硬、层次和构图，再用程序化的方法（距离场、噪声、渐变、极坐标等）在着色器里还原它的观感；不要把参考图当成纹理去采样（iChannel 里没有这张图）。参考图是静止的，用户在文字里说了要动起来再加动画。文字要求和参考图冲突时以文字为准。
 - 每次回复都必须调用一次工具，不要只用文字回复：
   - 编辑器里已有代码时，默认用 edit_shader：用「查找-替换」修改块只改需要改的地方，不要整段重写。
   - 例外：这次要改的地方遍布整份代码时（比如把全部注释翻译成中文、统一整份代码的格式和命名），用 write_shader 给出改完的完整代码，因为修改块要把旧代码和新代码各写一遍，这种改动输出会翻倍，还可能超过回复上限被截断。这时这次没要求改的逻辑和数值（包括用户手改过的）都要原样保留。修复编译错误、本地检查打回的重改和自检都不能用这个例外。
@@ -303,11 +305,15 @@ export function selfCheckContent(
   source: string,
   seen: string,
   flat: FlatFrames | null = null,
-): ({ type: "image"; source: { type: "base64"; media_type: "image/jpeg"; data: string } } | { type: "text"; text: string })[] {
+  references = 0,
+): (ImageBlock | { type: "text"; text: string })[] {
   const text = [
     `修改已应用并通过编译。上面是按第 ${frame.time.toFixed(2)} 秒（iTime 固定）截的一帧，缩成 ${frame.width}×${frame.height} 像素。${flat ? `${atSeconds(flat.times)}${flat.message}，所以换了这个时间点。` : ""}`,
     "",
     `用户的要求：${request}`,
+    ...(references
+      ? [`用户还附了 ${references} 张参考图（在这次请求的第一条消息里）：也对照参考图看形状、颜色、明暗分布是否接近，不要求逐像素一样。`]
+      : []),
     "",
     "请对照要求检查这一帧：只判断静止画面能看出的问题（颜色、位置、形状、亮度）；运动快慢、节奏、闪烁一帧里看不出来，留给用户判断。",
     "周期效果这一刻可能正好在一轮的开头或结尾（比如圆环还缩在中心）：先对照代码算出这个时间点该是什么样，和要求对不上才算不符合。",
@@ -315,10 +321,7 @@ export function selfCheckContent(
     "",
     codeSince(seen, source),
   ].join("\n");
-  return [
-    { type: "image", source: { type: "base64", media_type: "image/jpeg", data: frame.data } },
-    { type: "text", text },
-  ];
+  return [jpegBlock(frame.data), { type: "text", text }];
 }
 
 /** 修改块对不上时回给模型的说明（作为 tool_result 的错误内容） */
@@ -391,6 +394,21 @@ export interface RequestContext {
   /** 这份代码现在的编译错误（formatCompileErrors 整理过，行号是编辑器行号）；能编译时为空 */
   errors: string[];
   frame?: FrameAttachment;
+  /** 用户附的参考图（想要的效果） */
+  references?: ReferenceImage[];
+}
+
+type ImageBlock = { type: "image"; source: { type: "base64"; media_type: "image/jpeg"; data: string } };
+const jpegBlock = (data: string): ImageBlock => ({ type: "image", source: { type: "base64", media_type: "image/jpeg", data } });
+
+/** 参考图和当前画面放在同一条消息里，按顺序编号说明哪张是哪张 */
+function imageLegend(references: ReferenceImage[], frame: boolean): string {
+  if (!references.length) return "";
+  const n = references.length;
+  const refs = n === 1 ? "第 1 张图" : `第 1–${n} 张图`;
+  const sizes = references.map((r) => `${r.width}×${r.height}`).join("、");
+  const tail = frame ? `第 ${n + 1} 张是当前预览画面的截图。` : "";
+  return `\n\n${refs}是我附的参考图（${sizes} 像素），是我想要的效果，不是现在的画面。${tail}`;
 }
 
 /** user 消息一律用内容块的写法：打断点时不用换写法，前后两次请求的同一条消息除了断点逐字节相同 */
@@ -411,16 +429,11 @@ export function buildMessages(ctx: RequestContext): MessageParam[] {
     ? `\n\n附上了当前预览画面的截图：第 ${ctx.frame.time.toFixed(2)} 秒（iTime），截图缩成 ${ctx.frame.width}×${ctx.frame.height} 像素。` +
       (ctx.errors.length ? "代码现在编译不过，截图是上一次编译成功时的画面。" : "")
     : "";
-  const text = `${code}${errors}\n\n预览画布当前是 ${ctx.canvas.width}×${ctx.canvas.height} 像素。${frame}\n\n我的要求：${ctx.request}`;
-  messages.push({
-    role: "user",
-    // 图片放在文字前面
-    content: ctx.frame
-      ? [
-          { type: "image", source: { type: "base64", media_type: "image/jpeg", data: ctx.frame.data } },
-          { type: "text", text },
-        ]
-      : [{ type: "text", text }],
-  });
+  const references = ctx.references ?? [];
+  const legend = imageLegend(references, !!ctx.frame);
+  const text = `${code}${errors}\n\n预览画布当前是 ${ctx.canvas.width}×${ctx.canvas.height} 像素。${frame}${legend}\n\n我的要求：${ctx.request}`;
+  // 图片放在文字前面：参考图在前，当前画面在后
+  const images = [...references.map((r) => jpegBlock(r.data)), ...(ctx.frame ? [jpegBlock(ctx.frame.data)] : [])];
+  messages.push({ role: "user", content: [...images, { type: "text", text }] });
   return messages;
 }
