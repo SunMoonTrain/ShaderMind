@@ -32,6 +32,8 @@ export interface EditorSettings {
   aiEffort: AiEffort;
   /** 单次回复的 max_tokens */
   aiMaxTokens: number;
+  /** 任务预算：告诉模型能用多少 token，它会收着用、保证写出代码；代价是想得少一些（用户实测效果变差），默认关 */
+  aiTaskBudget: boolean;
   /** 上下文里保留最近几轮对话（只存「用户说了什么 + 一句话说明」，不存旧代码） */
   aiHistoryTurns: number;
   /** 修改块对不上时，回传原因让模型重给的次数 */
@@ -109,6 +111,7 @@ export const DEFAULT_SETTINGS: EditorSettings = {
   aiUpgradeModel: "claude-opus-5-5",
   aiEffort: "high",
   aiMaxTokens: 32000,
+  aiTaskBudget: false,
   aiHistoryTurns: 6,
   aiPatchRetries: 1,
   aiFixAttempts: 3,
@@ -271,6 +274,7 @@ export function sanitizeSettings(value: unknown): EditorSettings {
     aiUpgradeModel: typeof r.aiUpgradeModel === "string" && r.aiUpgradeModel.trim() ? r.aiUpgradeModel.trim() : d.aiUpgradeModel,
     aiEffort: AI_EFFORTS.includes(r.aiEffort as AiEffort) ? (r.aiEffort as AiEffort) : d.aiEffort,
     aiMaxTokens: Math.round(clampNum(r.aiMaxTokens, AI_MAX_TOKENS_RANGE.min, AI_MAX_TOKENS_RANGE.max, d.aiMaxTokens)),
+    aiTaskBudget: bool(r.aiTaskBudget, d.aiTaskBudget),
     aiHistoryTurns: Math.round(clampNum(r.aiHistoryTurns, AI_HISTORY_RANGE.min, AI_HISTORY_RANGE.max, d.aiHistoryTurns)),
     aiPatchRetries: Math.round(clampNum(r.aiPatchRetries, AI_PATCH_RETRY_RANGE.min, AI_PATCH_RETRY_RANGE.max, d.aiPatchRetries)),
     aiFixAttempts: Math.round(clampNum(r.aiFixAttempts, AI_FIX_RANGE.min, AI_FIX_RANGE.max, d.aiFixAttempts)),

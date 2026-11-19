@@ -516,6 +516,13 @@ export class SettingsPanel {
     );
     sec.append(
       this.row(
+        "任务预算",
+        "把单次回复上限的 90% 作为预算告诉模型，它看得到还剩多少，会收着用、保证在上限内写出代码。适合思考强度开到「最高」时光思考就用完上限、什么都没写出来的情况；代价是想得少一些，效果可能变差。只对 Fable、Opus、Haiku 生效（Sonnet 5.5 不支持）",
+        this.toggle(s.aiTaskBudget, (v) => this.change({ aiTaskBudget: v })),
+      ),
+    );
+    sec.append(
+      this.row(
         "保留对话轮数",
         "最多带这么多轮，只带每轮的要求和一句话说明，不带旧代码；满了一次去掉前面一半（开头不变，对话的缓存才读得到）。0 = 每次都不带历史",
         this.slider(s.aiHistoryTurns, AI_HISTORY_RANGE.min, AI_HISTORY_RANGE.max, 1, (v) => `${v} 轮`, (v) => this.change({ aiHistoryTurns: v })),

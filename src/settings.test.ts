@@ -104,3 +104,10 @@ describe("单次回复上限", () => {
     expect(sanitizeSettings({ aiMaxTokens: 200000 }).aiMaxTokens).toBe(128000);
   });
 });
+
+describe("任务预算开关", () => {
+  it("默认关，旧配置里没有这一项时也是关", () => {
+    expect(sanitizeSettings({}).aiTaskBudget).toBe(false);
+    expect(sanitizeSettings({ aiTaskBudget: true }).aiTaskBudget).toBe(true);
+  });
+});

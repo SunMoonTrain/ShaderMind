@@ -592,7 +592,7 @@ export function interpretTranslation(message: Message, target: UnityTarget, cour
   if (message.stop_reason === "max_tokens") {
     return {
       kind: "fail",
-      reason: `回复写到 ${message.usage.output_tokens.toLocaleString("en-US")} token 超过了「单次回复上限」，被截断了，没有翻译结果。可以在设置里调大后重发`,
+      reason: `回复写到 ${message.usage.output_tokens.toLocaleString("en-US")} token 超过了「单次回复上限」，被截断了，没有翻译结果。${message.content.some((b) => b.type === "tool_use") ? "可以在设置里调大后重发" : "模型还没开始写，思考就用完了上限：把标题栏的思考强度调低一档通常就能解决，也可以在设置里调大上限或打开「任务预算」"}`,
     };
   }
   const use = message.content.find((block) => block.type === "tool_use");

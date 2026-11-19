@@ -75,6 +75,13 @@ export function interpret(message: Message, source: string, allowed: readonly To
         reply: { role: "user", content: [{ type: "text", text: TRUNCATED_EDIT_FEEDBACK }] },
       };
     }
+    // 一个工具调用都没有：思考就把上限用完了。上限再调大也常常一样，降低思考强度更管用
+    if (!cut) {
+      return {
+        kind: "fail",
+        reason: `模型还没开始写代码，思考就${used}，用完了「单次回复上限」，这一步没有应用。把标题栏的思考强度调低一档（比如从「最高」调到「高」）通常就能解决；也可以在设置里调大上限，或者打开「任务预算」（模型会保证写出代码，但想得少一些）`,
+      };
+    }
     return { kind: "fail", reason: `回复${used} 超过了「单次回复上限」，被截断了，这一步没有应用。可以在设置里调大后重发` };
   }
 

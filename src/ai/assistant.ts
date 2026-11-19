@@ -316,7 +316,7 @@ export class Assistant {
         // 这一代模型不支持强制 tool_choice，靠提示词要求调用；一次只调一个工具
         tool_choice: { type: "auto", disable_parallel_tool_use: true },
         messages: settings.aiPromptCache ? withHistoryBreakpoint(messages, markedUpTo) : messages,
-      }, settings.aiEffort, abort.signal);
+      }, settings.aiEffort, abort.signal, settings.aiTaskBudget);
       usages.push(message.usage);
       view.usage(usages, settings.aiMaxCalls);
       return message;

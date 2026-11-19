@@ -403,7 +403,7 @@ export class AiPanel {
     this.modelSelect.addEventListener("change", () => options.onModelChange(this.modelSelect.value));
     this.effortSelect = el("select", "ai-select ai-effort");
     this.effortSelect.title =
-      "思考强度：越高想得越久、越费 token，复杂效果更容易一次做对。「默认」不指定，用模型自己的默认值（Sonnet 5.5 是高，Opus 5.5 和 Haiku 5.5 是中）";
+      "思考强度：越高想得越久、越费 token，复杂效果更容易一次做对。「默认」不指定，用模型自己的默认值（Sonnet 5.5 是高，Opus 5.5 和 Haiku 5.5 是中）。「最高」非常费 token，Fable 5.2 开到最高可能光思考就用完单次回复上限，一般用「高」就够";
     for (const effort of AI_EFFORTS) {
       const option = el("option", "", effort ? `思考：${AI_EFFORT_LABELS[effort]}` : "思考：默认");
       option.value = effort;

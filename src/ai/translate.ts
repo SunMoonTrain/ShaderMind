@@ -94,7 +94,7 @@ export async function translateToUnity(job: TranslateJob, view: TranslateView): 
         tools: [WRITE_UNITY_SHADER_TOOL],
         tool_choice: { type: "auto", disable_parallel_tool_use: true },
         messages: settings.aiPromptCache ? withHistoryBreakpoint(messages) : messages,
-      }, settings.aiEffort, job.signal);
+      }, settings.aiEffort, job.signal, settings.aiTaskBudget);
       usages.push(message.usage);
       view.usage(usages, settings.aiMaxCalls);
       const outcome = interpretTranslation(message, target, course);

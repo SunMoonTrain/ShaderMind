@@ -106,10 +106,18 @@ describe("interpret：回复被截断", () => {
     expect(outcome.reply.content).toEqual([{ type: "text", text: expect.stringContaining("write_shader") }]);
   });
 
-  it("整段也放不下、只写了思考、自检被截断：同样的上限再来一次也一样，停下提示调大", () => {
+  it("只写了思考、还没开始写代码：停下，建议调低思考强度", () => {
+    const outcome = interpret(cut([thinking]), CODE, firstStepTools("edit"));
+    expect(outcome.kind).toBe("fail");
+    if (outcome.kind === "fail") {
+      expect(outcome.reason).toContain("模型还没开始写代码，思考就写到 16,000 token");
+      expect(outcome.reason).toContain("思考强度调低一档");
+    }
+  });
+
+  it("整段也放不下、自检被截断：同样的上限再来一次也一样，停下提示调大", () => {
     for (const [content, allowed] of [
       [[partial("write_shader")], firstStepTools("edit")],
-      [[thinking], firstStepTools("edit")],
       [[partial("check_frame")], CHECK_STEP_TOOLS],
     ] as const) {
       const outcome = interpret(cut([...content]), CODE, allowed);

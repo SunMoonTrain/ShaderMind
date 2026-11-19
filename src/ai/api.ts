@@ -37,16 +37,23 @@ export function deleteKey(): Promise<void> {
  * 发一次请求；HTTP 错误、网络错误、没设密钥都以字符串形式 reject。
  * effort 为空时不传 output_config.effort，用模型自己的默认值。一次请求里的各次调用要用同一个值：中途换了，对话的缓存会失效
  */
-export function createMessage(params: MessageParams, effort = "", signal?: AbortSignal): Promise<Message> {
+export function createMessage(params: MessageParams, effort = "", signal?: AbortSignal, taskBudget = false): Promise<Message> {
+  const budget = taskBudget ? taskBudgetFor(params.model, params.max_tokens) : null;
+  const outputConfig = {
+    ...params.output_config,
+    ...(effort ? { effort: effort as "low" } : {}),
+    ...(budget ? { task_budget: { type: "tokens" as const, total: budget } } : {}),
+  };
   const body: MessageParams = {
     ...params,
     fallbacks: "default",
-    ...(effort ? { output_config: { ...params.output_config, effort: effort as "low" } } : {}),
+    ...(Object.keys(outputConfig).length ? { output_config: outputConfig } : {}),
   };
-  if (!signal) return invoke<Message>("ai_messages", { body, betas: [FALLBACK_BETA] });
+  const betas = budget ? [FALLBACK_BETA, TASK_BUDGET_BETA] : [FALLBACK_BETA];
+  if (!signal) return invoke<Message>("ai_messages", { body, betas });
   if (signal.aborted) return Promise.reject(new Cancelled());
   const requestId = crypto.randomUUID();
-  const request = invoke<Message>("ai_messages", { body, betas: [FALLBACK_BETA], requestId }).catch((err) => {
+  const request = invoke<Message>("ai_messages", { body, betas, requestId }).catch((err) => {
     throw err === CANCELLED ? new Cancelled() : err;
   });
   // 点了停止：界面马上停下，同时让 Rust 那边断开连接（不等它确认）
@@ -62,6 +69,22 @@ export function createMessage(params: MessageParams, effort = "", signal?: Abort
   });
   return Promise.race([request, stopped]);
 }
+
+/**
+ * 任务预算（设置里打开才用）：告诉模型这次最多能用多少 token（思考 + 工具调用 + 回复），模型看得到倒计时，会自己收着用、在用完前写完。
+ * max_tokens 是硬上限，模型自己不知道：思考强度开得高时（尤其 Fable 5.2 的「最高」）可能光思考就写满，一行代码都没写出来。
+ * 预算取 max_tokens 的 90%，给写代码留出余量；API 要求至少 20000，上限设得太小时不传。
+ * 只发给支持的模型（Claude Sonnet 5 和更早的模型不支持，填了别的模型名也不传）。
+ * Sonnet 5.5 也不传：被拒绝时服务端回退到 Sonnet 5，Sonnet 5 不支持任务预算；它默认思考强度也不至于写满上限。
+ */
+export function taskBudgetFor(model: string, maxTokens: number): number | null {
+  if (!TASK_BUDGET_MODELS.test(model)) return null;
+  const budget = Math.floor((maxTokens * 0.9) / 1000) * 1000;
+  return budget >= 20000 ? budget : null;
+}
+
+const TASK_BUDGET_MODELS = /^claude-(fable-5(-[12])?|mythos-5(-[12])?|opus-5(-5)?|opus-4-[78]|haiku-5-5)$/;
+const TASK_BUDGET_BETA = "task-budgets-2026-03-13";
 
 /** Rust 侧停掉的请求 reject 的内容（见 lib.rs 的 AI_CANCELLED） */
 const CANCELLED = "__cancelled__";
