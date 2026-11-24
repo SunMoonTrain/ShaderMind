@@ -1,11 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="-1 -1 2 2">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-0.86 -0.86 1.72 1.72">
   <!-- 由 scripts/render-icon.mjs 生成，不要手改 -->
   <defs>
-    <clipPath id="tile"><rect x="-1" y="-1" width="2" height="2" rx="0.45"/></clipPath>
-    <radialGradient id="sea" gradientUnits="userSpaceOnUse" cx="0" cy="-0.05" r="1.35">
-      <stop offset="0" stop-color="#0c2152"/>
-      <stop offset="1" stop-color="#040a1e"/>
-    </radialGradient>
     <filter id="glow" x="-1" y="-1" width="2" height="2" filterUnits="userSpaceOnUse">
       <feGaussianBlur stdDeviation="0.1"/>
     </filter>
@@ -46,8 +41,7 @@
       <stop offset="1" stop-color="#c241ff"/>
     </linearGradient>
   </defs>
-  <g clip-path="url(#tile)" fill="none" stroke-linecap="round" stroke-linejoin="round">
-    <rect x="-1" y="-1" width="2" height="2" fill="url(#sea)"/>
+  <g fill="none" stroke-linecap="round" stroke-linejoin="round">
     <g filter="url(#glow)" opacity="0.9">
       <use href="#k0" stroke="url(#g0)" stroke-width="0.19"/>
       <use href="#k1" stroke="url(#g1)" stroke-width="0.19"/>

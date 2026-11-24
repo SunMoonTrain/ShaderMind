@@ -14,6 +14,7 @@
 //
 // 预览单张：node scripts/render-icon.mjs out.png 256        （加 --mac 看 macOS 留白的那张）
 //           node scripts/render-icon.mjs --style=split out.png 256
+// 只重新生成标题栏的 SVG：node scripts/render-icon.mjs --svg
 import { execSync } from "node:child_process";
 import { rmSync, writeFileSync } from "node:fs";
 import { deflateSync } from "node:zlib";
@@ -409,8 +410,11 @@ const KNOT_SVG_CORE = 0.065; // 白芯的宽度
 const KNOT_SVG_GLOW = 0.1; // 光晕的模糊半径
 const KNOT_SVG_STEP = 4; // 每隔几个采样点取一个
 
+// 标题栏上不画底色方块，只画线和光晕，直接融进工具栏背景；没有方块占地方，视野收紧一点让结大一些
+const KNOT_SVG_VIEW = 0.86; // viewBox 的半边长（结的外沿 0.66 加半个线宽，光晕的边缘淡到看不出才被裁掉）
+
 /**
- * 绳结版的 SVG（标题栏用）：铺满画布的圆角方形，y 朝下。
+ * 绳结版的 SVG（标题栏用）：透明底，y 朝下。
  * 把线按「在前 / 在后」切成几段（z 变号的地方断开），先画整条线，再把在前的几段重画一遍，交叉处就是前面盖住后面；
  * 每段的描边是一条从段首颜色到段尾颜色的渐变。光晕是同一批线条模糊后垫在最下面。
  */
@@ -458,21 +462,15 @@ function svgKnot() {
   const front = order.filter((j) => depth(runs[j]) > 0);
   const BUTT = ` stroke-linecap="butt"`;
   return [
-    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-1 -1 2 2">`,
+    `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${-KNOT_SVG_VIEW} ${-KNOT_SVG_VIEW} ${2 * KNOT_SVG_VIEW} ${2 * KNOT_SVG_VIEW}">`,
     `  <!-- 由 scripts/render-icon.mjs 生成，不要手改 -->`,
     `  <defs>`,
-    `    <clipPath id="tile"><rect x="-1" y="-1" width="2" height="2" rx="${SPLIT_RADIUS}"/></clipPath>`,
-    `    <radialGradient id="sea" gradientUnits="userSpaceOnUse" cx="0" cy="-0.05" r="1.35">`,
-    `      <stop offset="0" stop-color="${hex(KNOT_BG_CENTER)}"/>`,
-    `      <stop offset="1" stop-color="${hex(KNOT_BG_EDGE)}"/>`,
-    `    </radialGradient>`,
     `    <filter id="glow" x="-1" y="-1" width="2" height="2" filterUnits="userSpaceOnUse">`,
     `      <feGaussianBlur stdDeviation="${KNOT_SVG_GLOW}"/>`,
     `    </filter>`,
     ...defs,
     `  </defs>`,
-    `  <g clip-path="url(#tile)" fill="none" stroke-linecap="round" stroke-linejoin="round">`,
-    `    <rect x="-1" y="-1" width="2" height="2" fill="url(#sea)"/>`,
+    `  <g fill="none" stroke-linecap="round" stroke-linejoin="round">`,
     `    <g filter="url(#glow)" opacity="0.9">`,
     ...order.map((j) => `      ${stroke(j)}`),
     `    </g>`,
@@ -763,7 +761,13 @@ const draw = (size, forMac = false) => {
   return encodePng(size, render(size, shade.samples ?? samplesFor(size), shade));
 };
 
-if (args[0]) {
+if (process.argv.includes("--svg")) {
+  // 只重新生成标题栏的 SVG
+  const svg = { knot: svgKnot, split: svgSplit, a: svgA }[styleName];
+  if (!svg) throw new Error(`${styleName} 没有矢量版`);
+  writeFileSync("src/assets/app-icon.svg", svg());
+  console.log("wrote src/assets/app-icon.svg");
+} else if (args[0]) {
   // 预览单张
   const size = Number(args[1] ?? 256);
   writeFileSync(args[0], draw(size, mac));
