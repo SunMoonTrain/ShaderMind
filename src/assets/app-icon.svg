@@ -1,12 +1,27 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="-1 -1 2 2">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
   <!-- 由 scripts/render-icon.mjs 生成，不要手改 -->
-  <polygon points="-0.06291,-0.18985 0,-0.98 0.06291,-0.18985" fill="#ff771f"/>
-  <polygon points="0.08976,-0.17873 0.48083,-0.48083 0.17873,-0.08976" fill="#dd2d58"/>
-  <polygon points="0.18985,-0.06291 0.98,0 0.18985,0.06291" fill="#8c1cb0"/>
-  <polygon points="0.17873,0.08976 0.48083,0.48083 0.08976,0.17873" fill="#3b4cf2"/>
-  <polygon points="0.06291,0.18985 0,0.98 -0.06291,0.18985" fill="#1aa2f9"/>
-  <polygon points="-0.08976,0.17873 -0.48083,0.48083 -0.17873,0.08976" fill="#3bebc0"/>
-  <polygon points="-0.18985,0.06291 -0.98,0 -0.18985,-0.06291" fill="#8cfd69"/>
-  <polygon points="-0.17873,-0.08976 -0.48083,-0.48083 -0.08976,-0.17873" fill="#ddcd26"/>
-  <circle r="0.15" fill="#ffffff"/>
+  <defs>
+    <clipPath id="tile"><rect width="16" height="16" rx="3.6"/></clipPath>
+    <linearGradient id="editor" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2c2e39"/>
+      <stop offset="1" stop-color="#191a21"/>
+    </linearGradient>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#7a5cff"/>
+      <stop offset="1" stop-color="#3d9bff"/>
+    </linearGradient>
+    <radialGradient id="ball" gradientUnits="userSpaceOnUse" cx="11.1" cy="7" r="4">
+      <stop offset="0" stop-color="#fff3c4"/>
+      <stop offset="0.5" stop-color="#ffb23e"/>
+      <stop offset="1" stop-color="#ff5d6c"/>
+    </radialGradient>
+  </defs>
+  <g clip-path="url(#tile)">
+    <rect width="8" height="16" fill="url(#editor)"/>
+    <rect x="8" width="8" height="16" fill="url(#sky)"/>
+    <circle cx="12" cy="8" r="2.5" fill="url(#ball)"/>
+    <rect x="2" y="3" width="4" height="2" fill="#c586c0"/>
+    <rect x="3" y="7" width="4" height="2" fill="#9cdcfe"/>
+    <rect x="3" y="11" width="2" height="2" fill="#dcdcaa"/>
+  </g>
 </svg>
