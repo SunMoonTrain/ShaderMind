@@ -8,6 +8,7 @@
 // 一条命令导出全部：
 //   1. 先用 1024 的图跑一次 `tauri icon`，刷新 icns、Square*Logo 等其它平台的文件
 //      （绳结版和分屏版这一步用的是 macOS 留白的那张，icon.icns 因此和程序坞里其它图标一样大）；
+//      在 macOS 上，icon.icns 随后再按尺寸单独绘制、用 iconutil 重新打包；
 //   2. 再把 16 / 32 / 48 / 64 / 128 / 256 / 512 / 1024 每个尺寸单独按规格绘制，覆盖进 src-tauri/icons/，
 //      icon.ico 用单独绘制的 256 / 48 / 32 / 16 打包（256 在最前，见下方注释）—— 都不从大图缩小；
 //   3. 标题栏用的 src/assets/app-icon.svg（矢量，任何缩放都清晰）。
@@ -16,7 +17,7 @@
 //           node scripts/render-icon.mjs --style=split out.png 256
 // 只重新生成标题栏的 SVG：node scripts/render-icon.mjs --svg
 import { execSync } from "node:child_process";
-import { rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { deflateSync } from "node:zlib";
 
 const TAU = Math.PI * 2;
@@ -259,6 +260,13 @@ const KNOT_GLOW = [
   { spread: 0.2, gain: 0.38 }, // 外面的一层
 ];
 
+// 小图变「利」：圆角方形的边长（像素）在 KNOT_CRISP_FROM 以上原样，到 KNOT_CRISP_FULL 及以下完全生效
+const KNOT_CRISP_FROM = 600;
+const KNOT_CRISP_FULL = 100;
+const KNOT_CRISP_LINE = 1.0; // 线最多加粗这么多（倍数）
+const KNOT_CRISP_SPREAD = 0.55; // 光晕最多收窄这么多
+const KNOT_CRISP_GAIN = 0.35; // 光晕最多减弱这么多
+
 /** 结的空间曲线（三叶结），t 在 [0, 1) 走完一圈；返回 [x, y, z]，尺度随意（之后会归一化）。 */
 function knotCurve(t) {
   const a = TAU * t;
@@ -291,11 +299,14 @@ function makeKnot({ half, size }) {
   const pts = knotSegments();
   const N = pts.length;
   const pixel = 2 / (size * half); // 一个像素在 (u, v) 里的长度
-  // 小图上线不能细于大约两个像素，光晕也跟着放宽
-  const line = Math.max(KNOT_LINE, 0.95 * pixel);
-  const grow = line / KNOT_LINE;
+  // 越小越「利」：0 是大图原样，1 是最小的图。小图上光晕一大就看着像没对上焦，
+  // 所以线加粗、光晕收窄变淡，让线条的硬边成为主角
+  const crisp = clamp01((KNOT_CRISP_FROM - size * half) / (KNOT_CRISP_FROM - KNOT_CRISP_FULL));
+  // 线不能细于大约两个像素
+  const line = Math.max(KNOT_LINE * (1 + KNOT_CRISP_LINE * crisp), 0.95 * pixel);
   const glow = KNOT_GLOW.map(({ spread, gain }) => {
-    const s = spread * Math.sqrt(grow);
+    const s = spread * (1 - KNOT_CRISP_SPREAD * crisp);
+    gain *= 1 - KNOT_CRISP_GAIN * crisp;
     // 无限长直线上这个核的积分是 π s / 2，除掉它，线上的亮度就正好是 gain
     return { inv: 1 / (s * s), gain: gain / ((Math.PI * s) / 2) };
   });
@@ -783,6 +794,20 @@ if (process.argv.includes("--svg")) {
   execSync(`npx tauri icon ${ICONS}/1024x1024.png`, { stdio: "ignore" });
   rmSync(`${ICONS}/android`, { recursive: true, force: true });
   rmSync(`${ICONS}/ios`, { recursive: true, force: true });
+
+  //    icon.icns 再按尺寸单独绘制一遍覆盖掉：tauri icon 是把 1024 的图缩小，程序坞里的 128 / 256 线细、光晕糊。
+  //    打包用 macOS 自带的 iconutil，其它系统上没有它，就留着 tauri icon 缩出来的那份
+  if (process.platform === "darwin") {
+    const iconset = `${ICONS}/icon.iconset`;
+    rmSync(iconset, { recursive: true, force: true });
+    mkdirSync(iconset);
+    for (const pt of [16, 32, 128, 256, 512]) {
+      writeFileSync(`${iconset}/icon_${pt}x${pt}.png`, draw(pt, true));
+      writeFileSync(`${iconset}/icon_${pt}x${pt}@2x.png`, draw(pt * 2, true));
+    }
+    execSync(`iconutil -c icns -o ${ICONS}/icon.icns ${iconset}`);
+    rmSync(iconset, { recursive: true, force: true });
+  }
 
   // 2. 每个尺寸单独绘制的结果覆盖进去；tauri.conf.json 引用的 128x128@2x / icon.png 也用对应尺寸
   for (const [size, png] of pngs) writeFileSync(`${ICONS}/${size}x${size}.png`, png);
