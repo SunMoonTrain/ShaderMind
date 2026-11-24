@@ -416,18 +416,19 @@ function knotShadeFor(size, mac = false) {
 }
 
 // 标题栏的 SVG 只有 20 像素上下，线要画得比大图粗得多才看得清
-const KNOT_SVG_LINE = 0.19; // 线宽（viewBox 是 [-1, 1]）
-const KNOT_SVG_CORE = 0.065; // 白芯的宽度
-const KNOT_SVG_GLOW = 0.1; // 光晕的模糊半径
+// 标题栏上只有 20 像素（1 倍屏上就是 20 个物理像素），不画光晕：光晕和粗线会把结中间的孔填满，看着像没对上焦。
+// 线细到孔能透出来，又不至于在浅色工具栏上发虚
+const KNOT_SVG_LINE = 0.15; // 线宽（viewBox 是 [-1, 1]）
+const KNOT_SVG_CORE = 0.05; // 白芯的宽度
 const KNOT_SVG_STEP = 4; // 每隔几个采样点取一个
 
 // 标题栏上不画底色方块，只画线和光晕，直接融进工具栏背景；没有方块占地方，视野收紧一点让结大一些
-const KNOT_SVG_VIEW = 0.86; // viewBox 的半边长（结的外沿 0.66 加半个线宽，光晕的边缘淡到看不出才被裁掉）
+const KNOT_SVG_VIEW = 0.76; // viewBox 的半边长：结的外沿 0.66 加半个线宽，再留一点边
 
 /**
  * 绳结版的 SVG（标题栏用）：透明底，y 朝下。
  * 把线按「在前 / 在后」切成几段（z 变号的地方断开），先画整条线，再把在前的几段重画一遍，交叉处就是前面盖住后面；
- * 每段的描边是一条从段首颜色到段尾颜色的渐变。光晕是同一批线条模糊后垫在最下面。
+ * 每段的描边是一条从段首颜色到段尾颜色的渐变。
  */
 function svgKnot() {
   const hex = (rgb) => "#" + rgb.map((c) => Math.round(clamp01(c) * 255).toString(16).padStart(2, "0")).join("");
@@ -476,15 +477,9 @@ function svgKnot() {
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${-KNOT_SVG_VIEW} ${-KNOT_SVG_VIEW} ${2 * KNOT_SVG_VIEW} ${2 * KNOT_SVG_VIEW}">`,
     `  <!-- 由 scripts/render-icon.mjs 生成，不要手改 -->`,
     `  <defs>`,
-    `    <filter id="glow" x="-1" y="-1" width="2" height="2" filterUnits="userSpaceOnUse">`,
-    `      <feGaussianBlur stdDeviation="${KNOT_SVG_GLOW}"/>`,
-    `    </filter>`,
     ...defs,
     `  </defs>`,
     `  <g fill="none" stroke-linecap="round" stroke-linejoin="round">`,
-    `    <g filter="url(#glow)" opacity="0.9">`,
-    ...order.map((j) => `      ${stroke(j)}`),
-    `    </g>`,
     // 第一层：整条线，先全部的本色再全部的白芯，段与段用圆头相接，白芯是连续的
     ...order.map((j) => `    ${stroke(j)}`),
     ...cores(order.map((j) => core(j))),
