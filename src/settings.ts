@@ -21,7 +21,7 @@ export interface EditorSettings {
   /** 停止输入后多久重新编译（毫秒） */
   compileDelay: number;
 
-  // ---- AI 助手（API 密钥不在这里，存在 Windows 凭据管理器里）
+  // ---- AI 助手（API 密钥由系统凭据存储保存）
   /** 总开关：关闭时不显示助手面板、不发任何网络请求，其余行为和没有这个功能时一样 */
   aiEnabled: boolean;
   /** 主模型：修改、修复、自检都用它 */

@@ -21,9 +21,10 @@ tauri-plugin-window-state = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 base64 = "0.22"
-# AI 助手：API 密钥存 Windows 凭据管理器；HTTPS 走 rustls（ring 提供加密，证书校验用系统证书库），
+# AI 助手：API 密钥存 Windows 凭据管理器或 macOS 钥匙串。
+keyring = { version = "3", features = ["windows-native", "apple-native"] }
+# HTTPS 走 rustls（ring 提供加密，证书校验用系统证书库），
 # 不用 schannel —— 代理环境下 schannel 的吊销检查连不上 CRL 会直接失败
-keyring = { version = "3", features = ["windows-native"] }
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls-no-provider", "http2", "system-proxy"] }
 tokio = { version = "1", features = ["time", "sync", "macros"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }

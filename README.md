@@ -145,9 +145,9 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
 在 设置 → AI 助手 里打开开关（默认关闭；关闭时不显示面板、不发任何网络请求，其余行为和没有这个功能时完全一样），
 填入 Anthropic API 密钥后，编辑区下方出现助手面板：输入一句话，Enter 发送。
 
-- **密钥**存在 Windows 凭据管理器（普通凭据 `anthropic-api-key.ShaderMind`），不写进 `config.json`，
-  前端脚本也拿不到 —— 请求由 Rust 侧带上密钥转发到 Messages API。用别的 `identifier` 构建的副本（比如测试用的）
-  存在自己的条目 `anthropic-api-key.<identifier>` 里，不会读写正式版的密钥
+- **密钥**在 Windows 上保存在凭据管理器（普通凭据 `anthropic-api-key.ShaderMind`），在 macOS 上保存在登录钥匙串
+  （服务 `ShaderMind`，账户 `anthropic-api-key`）。配置文件不含密钥，由 Rust 读取并用于转发 Messages API 请求。
+  用其他 `identifier` 构建的副本会以自己的 `identifier` 作为服务名，使用独立的凭据条目。
 - 编辑器为空时，模型给出整段代码；已有代码时，默认用「查找-替换」修改块（`old` / `new` / 说明），
   只改需要改的几行，你手改过的地方不会被冲掉。例外是改动遍布整份代码的要求（翻译全部注释、统一格式）：
   修改块要把新旧代码各写一遍，输出翻倍还容易超上限，这时模型给整段代码，面板会报告除注释和空白外代码变没变、数值少了哪些多了哪些。
@@ -400,7 +400,7 @@ ShaderMind/
    ├─ icons/              应用图标，运行 node scripts/render-icon.mjs 重新生成
    └─ src/
       ├─ main.rs           入口
-      └─ lib.rs            命令：配置和课程进度的读写、图片读取、文本文件读写、列目录，存进 shader 库用的判断在不在 / 建文件夹 / 复制文件（不覆盖）；AI 助手的密钥存取（凭据管理器）与请求转发
+      └─ lib.rs            命令：配置和课程进度的读写、图片读取、文本文件读写、列目录，存进 shader 库用的判断在不在 / 建文件夹 / 复制文件（不覆盖）；AI 助手的密钥存取与请求转发
 ```
 
 ### 几个实现上的取舍
@@ -433,7 +433,7 @@ ShaderMind/
 %APPDATA%\com.shadermind.desktop\.window-state.json   窗口尺寸与位置
 ```
 
-删掉 `config.json` 即可恢复成初始的示例着色器。AI 助手的 API 密钥不在这里，在 Windows 凭据管理器里。
+删掉 `config.json` 即可恢复成初始的示例着色器。AI 助手的 API 密钥由系统凭据存储单独保存。
 
 ## 许可证
 

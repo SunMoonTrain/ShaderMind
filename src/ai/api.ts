@@ -2,7 +2,7 @@
  * AI 助手和 Rust 侧的接口。
  *
  * 请求体在前端组装，由 Rust 的 `ai_messages` 带上密钥转发到 Messages API：
- * 密钥只在 Windows 凭据管理器和 Rust 进程里，WebView 里的脚本拿不到。
+ * 保存后的密钥由 Rust 从系统凭据存储读取，WebView 里的脚本拿不到。
  * 这里只用 @anthropic-ai/sdk 的类型定义（import type，不打进包里），不用它发请求。
  */
 import { invoke } from "@tauri-apps/api/core";

@@ -197,7 +197,7 @@ fn same_file(a: &Path, b: &Path) -> bool {
 
 // ---------------------------------------------------------------- AI 助手
 
-/// 凭据管理器里的条目。keyring 在 Windows 上把目标名写成 "user.service"，
+/// 系统凭据存储里的条目。keyring 在 Windows 上把目标名写成 "user.service"，
 /// 正式版即「Windows 凭据 → 普通凭据」里的 `anthropic-api-key.ShaderMind`。
 const KEYRING_SERVICE: &str = "ShaderMind";
 const KEYRING_USER: &str = "anthropic-api-key";
@@ -212,7 +212,7 @@ const HTTP_RETRIES: u32 = 2;
 fn key_entry(app: &tauri::AppHandle) -> Result<keyring::Entry, String> {
     let identifier = &app.config().identifier;
     let service = if identifier == APP_IDENTIFIER { KEYRING_SERVICE } else { identifier.as_str() };
-    keyring::Entry::new(service, KEYRING_USER).map_err(|e| format!("打开凭据管理器失败：{e}"))
+    keyring::Entry::new(service, KEYRING_USER).map_err(|e| format!("打开系统凭据存储失败：{e}"))
 }
 
 /// 只回答「有没有存」，密钥本身永远不交给前端。
@@ -233,7 +233,7 @@ fn ai_set_key(app: tauri::AppHandle, key: String) -> Result<(), String> {
     }
     key_entry(&app)?
         .set_password(key)
-        .map_err(|e| format!("写入凭据管理器失败：{e}"))
+        .map_err(|e| format!("写入系统凭据存储失败：{e}"))
 }
 
 #[tauri::command]

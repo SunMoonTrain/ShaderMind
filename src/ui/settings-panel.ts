@@ -89,7 +89,7 @@ export class SettingsPanel {
   private settings: EditorSettings = { ...DEFAULT_SETTINGS };
   private fontAvailability = new Map<string, boolean>();
   private restoreFocus: HTMLElement | null = null;
-  /** 凭据管理器里有没有存密钥；只在 AI 助手开启时去查 */
+  /** 系统凭据存储里有没有密钥，只在 AI 助手开启时去查 */
   private keyState: { saved: boolean | null; error: string } = { saved: null, error: "" };
 
   constructor(private readonly onChange: (change: Change) => void) {}
@@ -401,7 +401,7 @@ export class SettingsPanel {
     try {
       this.keyState = { saved: await keyStatus(), error: "" };
     } catch (err) {
-      this.keyState = { saved: null, error: `无法访问凭据管理器：${String(err)}` };
+      this.keyState = { saved: null, error: `无法访问系统凭据存储：${String(err)}` };
     }
     if (this.root) this.render();
   }
@@ -466,7 +466,7 @@ export class SettingsPanel {
     sec.append(
       this.row(
         "API 密钥",
-        "存在 Windows 凭据管理器（普通凭据 anthropic-api-key.ShaderMind），不写进配置文件，保存后不再显示",
+        "保存在系统凭据存储（Windows 凭据管理器或 macOS 钥匙串），保存后不再显示",
         this.keyControl(),
       ),
     );
