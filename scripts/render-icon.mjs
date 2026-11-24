@@ -411,7 +411,7 @@ const KNOT_SVG_STEP = 4; // 每隔几个采样点取一个
 
 /**
  * 绳结版的 SVG（标题栏用）：铺满画布的圆角方形，y 朝下。
- * 把线按「在前 / 在后」切成几段（z 变号的地方断开），先画在后的几段，再画在前的几段，交叉处自然是前面盖住后面；
+ * 把线按「在前 / 在后」切成几段（z 变号的地方断开），先画整条线，再把在前的几段重画一遍，交叉处就是前面盖住后面；
  * 每段的描边是一条从段首颜色到段尾颜色的渐变。光晕是同一批线条模糊后垫在最下面。
  */
 function svgKnot() {
@@ -450,7 +450,13 @@ function svgKnot() {
       `    </linearGradient>`,
     ];
   });
-  const stroke = (j, width) => `<use href="#k${j}" stroke="url(#g${j})" stroke-width="${width}"/>`;
+  const stroke = (j, cap = "") => `<use href="#k${j}" stroke="url(#g${j})" stroke-width="${KNOT_SVG_LINE}"${cap}/>`;
+  const core = (j, cap = "") => `<use href="#k${j}" stroke="#ffffff" stroke-width="${KNOT_SVG_CORE}"${cap}/>`;
+  // 白芯的透明度加在整组上：段与段的圆头相叠的地方不会叠成两倍亮
+  const cores = (lines) => [`    <g opacity="0.55">`, ...lines.map((line) => `      ${line}`), `    </g>`];
+  const order = runs.map((_, j) => j);
+  const front = order.filter((j) => depth(runs[j]) > 0);
+  const BUTT = ` stroke-linecap="butt"`;
   return [
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="-1 -1 2 2">`,
     `  <!-- 由 scripts/render-icon.mjs 生成，不要手改 -->`,
@@ -468,12 +474,15 @@ function svgKnot() {
     `  <g clip-path="url(#tile)" fill="none" stroke-linecap="round" stroke-linejoin="round">`,
     `    <rect x="-1" y="-1" width="2" height="2" fill="url(#sea)"/>`,
     `    <g filter="url(#glow)" opacity="0.9">`,
-    ...runs.map((_, j) => `      ${stroke(j, KNOT_SVG_LINE)}`),
+    ...order.map((j) => `      ${stroke(j)}`),
     `    </g>`,
-    ...runs.flatMap((_, j) => [
-      `    ${stroke(j, KNOT_SVG_LINE)}`,
-      `    <use href="#k${j}" stroke="#ffffff" stroke-opacity="0.55" stroke-width="${KNOT_SVG_CORE}"/>`,
-    ]),
+    // 第一层：整条线，先全部的本色再全部的白芯，段与段用圆头相接，白芯是连续的
+    ...order.map((j) => `    ${stroke(j)}`),
+    ...cores(order.map((j) => core(j))),
+    // 第二层：只把在前的几段再画一遍，盖住交叉处在后那股的白芯；
+    // 用平头，段的两端（远离交叉）正好和下面一样，不会盖到相邻那段的白芯
+    ...front.map((j) => `    ${stroke(j, BUTT)}`),
+    ...cores(front.map((j) => core(j, BUTT))),
     `  </g>`,
     `</svg>`,
     "",

@@ -1,27 +1,82 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-1 -1 2 2">
   <!-- 由 scripts/render-icon.mjs 生成，不要手改 -->
   <defs>
-    <clipPath id="tile"><rect width="16" height="16" rx="3.6"/></clipPath>
-    <linearGradient id="editor" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#2c2e39"/>
-      <stop offset="1" stop-color="#191a21"/>
-    </linearGradient>
-    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#7a5cff"/>
-      <stop offset="1" stop-color="#3d9bff"/>
-    </linearGradient>
-    <radialGradient id="ball" gradientUnits="userSpaceOnUse" cx="11.1" cy="7" r="4">
-      <stop offset="0" stop-color="#fff3c4"/>
-      <stop offset="0.5" stop-color="#ffb23e"/>
-      <stop offset="1" stop-color="#ff5d6c"/>
+    <clipPath id="tile"><rect x="-1" y="-1" width="2" height="2" rx="0.45"/></clipPath>
+    <radialGradient id="sea" gradientUnits="userSpaceOnUse" cx="0" cy="-0.05" r="1.35">
+      <stop offset="0" stop-color="#0c2152"/>
+      <stop offset="1" stop-color="#040a1e"/>
     </radialGradient>
+    <filter id="glow" x="-1" y="-1" width="2" height="2" filterUnits="userSpaceOnUse">
+      <feGaussianBlur stdDeviation="0.1"/>
+    </filter>
+    <path id="k0" d="M-0.1994,-0.1488 L-0.2206,-0.1007 L-0.2379,-0.0515 L-0.2514,-0.0018 L-0.2609,0.0481 L-0.2663,0.0975 L-0.2678,0.1461 L-0.2652,0.1933 L-0.2588,0.2388 L-0.2486,0.2819 L-0.2349,0.3224 L-0.2178,0.3598 L-0.1977,0.3937 L-0.1748,0.4238 L-0.1496,0.4498 L-0.1222,0.4714 L-0.0931,0.4885 L-0.0628,0.5008 L-0.0316,0.5082 L0,0.5107 L0.0316,0.5082"/>
+    <linearGradient id="g0" gradientUnits="userSpaceOnUse" x1="-0.1994" y1="-0.1488" x2="0.0316" y2="0.5082">
+      <stop offset="0" stop-color="#d43dff"/>
+      <stop offset="0.5" stop-color="#ff26df"/>
+      <stop offset="1" stop-color="#ff1fc4"/>
+    </linearGradient>
+    <path id="k1" d="M0.1467,-0.2402 L0.1156,-0.2826 L0.0817,-0.3222 L0.0453,-0.3587 L0.0069,-0.3919 L-0.0332,-0.4213 L-0.0746,-0.4468 L-0.1168,-0.4682 L-0.1593,-0.4854 L-0.2018,-0.4981 L-0.2437,-0.5065 L-0.2846,-0.5104 L-0.324,-0.51 L-0.3615,-0.5052 L-0.3967,-0.4963 L-0.4291,-0.4834 L-0.4584,-0.4668 L-0.4842,-0.4467 L-0.5063,-0.4234 L-0.5242,-0.3973 L-0.5379,-0.3686"/>
+    <linearGradient id="g1" gradientUnits="userSpaceOnUse" x1="0.1467" y1="-0.2402" x2="-0.5379" y2="-0.3686">
+      <stop offset="0" stop-color="#c241ff"/>
+      <stop offset="0.5" stop-color="#654cff"/>
+      <stop offset="1" stop-color="#3d89ff"/>
+    </linearGradient>
+    <path id="k2" d="M0.0527,0.1052 L0.105,0.0995 L0.1563,0.0899 L0.2061,0.0767 L0.254,0.06 L0.2996,0.04 L0.3423,0.0169 L0.382,-0.0089 L0.4181,-0.0372 L0.4504,-0.0676 L0.4786,-0.0997 L0.5024,-0.1331 L0.5217,-0.1675 L0.5364,-0.2024 L0.5462,-0.2373 L0.5513,-0.2718 L0.5515,-0.3055 L0.547,-0.3379 L0.5379,-0.3686 L0.5242,-0.3973 L0.5063,-0.4234"/>
+    <linearGradient id="g2" gradientUnits="userSpaceOnUse" x1="0.0527" y1="0.1052" x2="0.5063" y2="-0.4234">
+      <stop offset="0" stop-color="#1fe5ff"/>
+      <stop offset="0.5" stop-color="#2ac1ff"/>
+      <stop offset="1" stop-color="#417aff"/>
+    </linearGradient>
+    <path id="k3" d="M-0.5379,-0.3686 L-0.547,-0.3379 L-0.5515,-0.3055 L-0.5513,-0.2718 L-0.5462,-0.2373 L-0.5364,-0.2024 L-0.5217,-0.1675 L-0.5024,-0.1331 L-0.4786,-0.0997 L-0.4504,-0.0676 L-0.4181,-0.0372 L-0.382,-0.0089 L-0.3423,0.0169 L-0.2996,0.04 L-0.254,0.06 L-0.2061,0.0767 L-0.1563,0.0899 L-0.105,0.0995 L-0.0527,0.1052 L0,0.1072 L0.0527,0.1052"/>
+    <linearGradient id="g3" gradientUnits="userSpaceOnUse" x1="-0.5379" y1="-0.3686" x2="0.0527" y2="0.1052">
+      <stop offset="0" stop-color="#3d89ff"/>
+      <stop offset="0.5" stop-color="#26ccff"/>
+      <stop offset="1" stop-color="#1fe5ff"/>
+    </linearGradient>
+    <path id="k4" d="M0.5063,-0.4234 L0.4842,-0.4467 L0.4584,-0.4668 L0.4291,-0.4834 L0.3967,-0.4963 L0.3615,-0.5052 L0.324,-0.51 L0.2846,-0.5104 L0.2437,-0.5065 L0.2018,-0.4981 L0.1593,-0.4854 L0.1168,-0.4682 L0.0746,-0.4468 L0.0332,-0.4213 L-0.0069,-0.3919 L-0.0453,-0.3587 L-0.0817,-0.3222 L-0.1156,-0.2826 L-0.1467,-0.2402 L-0.1747,-0.1955 L-0.1994,-0.1488"/>
+    <linearGradient id="g4" gradientUnits="userSpaceOnUse" x1="0.5063" y1="-0.4234" x2="-0.1994" y2="-0.1488">
+      <stop offset="0" stop-color="#417aff"/>
+      <stop offset="0.5" stop-color="#794cff"/>
+      <stop offset="1" stop-color="#d43dff"/>
+    </linearGradient>
+    <path id="k5" d="M0.0316,0.5082 L0.0628,0.5008 L0.0931,0.4885 L0.1222,0.4714 L0.1496,0.4498 L0.1748,0.4238 L0.1977,0.3937 L0.2178,0.3598 L0.2349,0.3224 L0.2486,0.2819 L0.2588,0.2388 L0.2652,0.1933 L0.2678,0.1461 L0.2663,0.0975 L0.2609,0.0481 L0.2514,-0.0018 L0.2379,-0.0515 L0.2206,-0.1007 L0.1994,-0.1488 L0.1747,-0.1955 L0.1467,-0.2402"/>
+    <linearGradient id="g5" gradientUnits="userSpaceOnUse" x1="0.0316" y1="0.5082" x2="0.1467" y2="-0.2402">
+      <stop offset="0" stop-color="#ff1fc4"/>
+      <stop offset="0.5" stop-color="#ff2aeb"/>
+      <stop offset="1" stop-color="#c241ff"/>
+    </linearGradient>
   </defs>
-  <g clip-path="url(#tile)">
-    <rect width="8" height="16" fill="url(#editor)"/>
-    <rect x="8" width="8" height="16" fill="url(#sky)"/>
-    <circle cx="12" cy="8" r="2.5" fill="url(#ball)"/>
-    <rect x="2" y="3" width="4" height="2" fill="#c586c0"/>
-    <rect x="3" y="7" width="4" height="2" fill="#9cdcfe"/>
-    <rect x="3" y="11" width="2" height="2" fill="#dcdcaa"/>
+  <g clip-path="url(#tile)" fill="none" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="-1" y="-1" width="2" height="2" fill="url(#sea)"/>
+    <g filter="url(#glow)" opacity="0.9">
+      <use href="#k0" stroke="url(#g0)" stroke-width="0.19"/>
+      <use href="#k1" stroke="url(#g1)" stroke-width="0.19"/>
+      <use href="#k2" stroke="url(#g2)" stroke-width="0.19"/>
+      <use href="#k3" stroke="url(#g3)" stroke-width="0.19"/>
+      <use href="#k4" stroke="url(#g4)" stroke-width="0.19"/>
+      <use href="#k5" stroke="url(#g5)" stroke-width="0.19"/>
+    </g>
+    <use href="#k0" stroke="url(#g0)" stroke-width="0.19"/>
+    <use href="#k1" stroke="url(#g1)" stroke-width="0.19"/>
+    <use href="#k2" stroke="url(#g2)" stroke-width="0.19"/>
+    <use href="#k3" stroke="url(#g3)" stroke-width="0.19"/>
+    <use href="#k4" stroke="url(#g4)" stroke-width="0.19"/>
+    <use href="#k5" stroke="url(#g5)" stroke-width="0.19"/>
+    <g opacity="0.55">
+      <use href="#k0" stroke="#ffffff" stroke-width="0.065"/>
+      <use href="#k1" stroke="#ffffff" stroke-width="0.065"/>
+      <use href="#k2" stroke="#ffffff" stroke-width="0.065"/>
+      <use href="#k3" stroke="#ffffff" stroke-width="0.065"/>
+      <use href="#k4" stroke="#ffffff" stroke-width="0.065"/>
+      <use href="#k5" stroke="#ffffff" stroke-width="0.065"/>
+    </g>
+    <use href="#k3" stroke="url(#g3)" stroke-width="0.19" stroke-linecap="butt"/>
+    <use href="#k4" stroke="url(#g4)" stroke-width="0.19" stroke-linecap="butt"/>
+    <use href="#k5" stroke="url(#g5)" stroke-width="0.19" stroke-linecap="butt"/>
+    <g opacity="0.55">
+      <use href="#k3" stroke="#ffffff" stroke-width="0.065" stroke-linecap="butt"/>
+      <use href="#k4" stroke="#ffffff" stroke-width="0.065" stroke-linecap="butt"/>
+      <use href="#k5" stroke="#ffffff" stroke-width="0.065" stroke-linecap="butt"/>
+    </g>
   </g>
 </svg>
