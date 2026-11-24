@@ -1480,7 +1480,8 @@ async function main(): Promise<void> {
   // 关窗时先拦下来把状态写完再真正销毁，否则 IPC 可能来不及跑完
   try {
     const appWindow = getCurrentWindow();
-    setupWindowControls(appWindow);
+    if (IS_MAC) document.documentElement.classList.add("platform-mac");
+    else setupWindowControls(appWindow);
     appWindow
       .onCloseRequested(async (event) => {
         event.preventDefault();
@@ -1492,6 +1493,9 @@ async function main(): Promise<void> {
     console.warn("不在 Tauri 环境中", err);
   }
 }
+
+/** macOS 用系统红绿灯（tauri.macos.conf.json 里开了 Overlay 标题栏），不画自己的窗口按钮 */
+const IS_MAC = /Mac/.test(navigator.platform || navigator.userAgent);
 
 /** 自绘标题栏的最小化 / 最大化 / 关闭按钮；最大化按钮随窗口状态切换图标。 */
 function setupWindowControls(appWindow: ReturnType<typeof getCurrentWindow>): void {

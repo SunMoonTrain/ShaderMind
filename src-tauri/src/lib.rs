@@ -10,6 +10,9 @@ use tauri::Manager;
 use tokio::sync::Notify;
 use tauri_plugin_window_state::StateFlags;
 
+#[cfg(target_os = "macos")]
+mod macos_titlebar;
+
 const CONFIG_FILE: &str = "config.json";
 /// 课程模式的进度，放在 config.json 旁边
 const PROGRESS_FILE: &str = "progress.json";
@@ -435,6 +438,8 @@ pub fn run() {
         // 窗口平时由前端在主题就绪后显示；前端加载失败时靠这里兜底，否则窗口永远不出来
         .setup(|app| {
             if let Some(window) = app.get_webview_window("main") {
+                #[cfg(target_os = "macos")]
+                macos_titlebar::install(&window);
                 std::thread::spawn(move || {
                     std::thread::sleep(WINDOW_SHOW_FALLBACK);
                     let _ = window.show();

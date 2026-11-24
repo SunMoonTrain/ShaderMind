@@ -144,6 +144,9 @@ kbd {
 .win-btn:active { background: color-mix(in srgb, var(--ui-hover) 60%, var(--ui-border)); }
 .win-btn.win-close:hover { background: #c42b1c; color: #fff; }
 .win-btn.win-close:active { background: #b22a1b; color: #fff; }
+/* macOS：用系统红绿灯（叠在工具栏左上角），隐藏自绘按钮，左边给红绿灯让位 */
+.platform-mac .window-controls { display: none; }
+.platform-mac .toolbar { padding: 0 8px 0 94px; }
 /* 右上角多了窗口按钮，窄到放不下文字时只留图标 */
 @media (max-width: 900px) { .tool span { display: none; } .tool { padding: 0 7px; } }
 
