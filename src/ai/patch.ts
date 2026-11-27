@@ -106,3 +106,20 @@ export function describeFailure(failure: EditFailure): string {
       return `第 ${n} 块：和第 ${(failure.other ?? 0) + 1} 块改的是同一段代码（范围重叠）`;
   }
 }
+
+/**
+ * 把一次已经算好的修改（changes 相对 base）套到 current 上：等待回复期间用户改了代码时用。
+ * 每处修改改掉的原文当成修改块的 old，按同样的规则（恰好出现一次、不重叠）在 current 里定位；
+ * 用户改到了模型要改的地方、或者原文不再唯一时返回 null，不猜。applied 和 changes 一一对应（applyEdits 按位置排好的顺序）。
+ */
+export function rebaseChanges(
+  base: string,
+  changes: Change[],
+  applied: AppliedEdit[],
+  current: string,
+): { code: string; changes: Change[]; applied: AppliedEdit[] } | null {
+  if (!changes.length) return null;
+  const edits = changes.map((c, i) => ({ old: base.slice(c.from, c.to), new: c.insert, explain: applied[i]?.explain ?? "" }));
+  const result = applyEdits(current, edits);
+  return result.ok ? { code: result.code, changes: result.changes, applied: result.applied } : null;
+}

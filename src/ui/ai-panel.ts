@@ -54,6 +54,18 @@ export interface AppliedInfo {
   retry(markUndone: (undone: boolean) => void): string | null;
 }
 
+/** 回来了但没有自动应用的结果 */
+export interface PendingInfo {
+  summary: string;
+  /** 为什么没有自动应用 */
+  reason: string;
+  /** 编辑器现在的代码 → 这次的结果 */
+  diff: DiffResult;
+  code: string;
+  /** 手动应用；返回 null 表示应用了，否则是不能应用的原因 */
+  apply(): string | null;
+}
+
 /** 一次翻译的结果：说明、要注意的事、代码，可以复制或保存 */
 export interface TranslatedInfo {
   summary: string;
@@ -259,6 +271,53 @@ export class RequestView {
         else details.querySelector(".ai-undo-note")?.remove();
       }),
     );
+    details.append(bar, renderDiff(info.diff));
+
+    this.root.insertBefore(details, this.usageEl);
+    this.changed();
+  }
+
+  /**
+   * 结果回来了但没有自动应用（等待期间编辑器里的代码改过了，模型的修改又套不上去）：结果留在这里，
+   * 差异是相对编辑器现在的代码；可以手动应用（整段替换，Ctrl+Z 一步撤回）或复制。
+   */
+  pending(info: PendingInfo, retry?: () => void): void {
+    this.end("ai-reply partial", info.summary);
+    this.statusEl.after(el("div", "ai-line ai-note warn", info.reason));
+    const details = el("div", "ai-details");
+    if (this.usageTotal) details.append(el("div", "ai-line ai-usage", this.usageTotal));
+
+    const bar = el("div", "ai-diff-bar");
+    bar.append(el("span", "ai-diff-stat", `相对现在的代码 +${info.diff.added} −${info.diff.removed} 行`));
+    const report = (text: string, kind: "info" | "warn" = "info") => {
+      details.querySelector(".ai-pending-note")?.remove();
+      bar.after(el("div", `ai-line ai-note ${kind} ai-pending-note`, text));
+      this.changed();
+    };
+    const apply = el("button", "ai-link", "应用到编辑器");
+    apply.title = "用这次的结果整段替换编辑器里现在的代码（Ctrl+Z 可以一步撤回）；不做编译修复和截帧自检";
+    apply.addEventListener("click", () => {
+      const problem = info.apply();
+      if (problem) return report(problem, "warn");
+      apply.disabled = true;
+      apply.textContent = "已应用";
+      report("已应用到编辑器，Ctrl+Z 可以撤回；这次没有自动修编译错误，也没有截帧自检");
+    });
+    const copy = el("button", "ai-link", "复制代码");
+    copy.addEventListener("click", () => {
+      navigator.clipboard.writeText(info.code).then(
+        () => report("已复制到剪贴板"),
+        (err) => report(`复制失败：${String(err)}`, "warn"),
+      );
+    });
+    const toggle = el("button", "ai-link", "收起差异");
+    toggle.addEventListener("click", () => {
+      const collapsed = this.root.classList.toggle("diff-collapsed");
+      toggle.textContent = collapsed ? "显示差异" : "收起差异";
+      this.changed();
+    });
+    bar.append(apply, copy, toggle);
+    if (retry) bar.append(retryLink(retry));
     details.append(bar, renderDiff(info.diff));
 
     this.root.insertBefore(details, this.usageEl);

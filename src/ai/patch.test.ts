@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { diffLines } from "./diff";
-import { applyEdits, describeFailure } from "./patch";
+import { applyEdits, describeFailure, rebaseChanges } from "./patch";
 
 const SOURCE = `const float SPEED = 1.0;
 void mainImage(out vec4 fragColor, in vec2 fragCoord) {
@@ -112,5 +112,36 @@ describe("diffLines", () => {
 
   it("相同内容没有差异块", () => {
     expect(diffLines(SOURCE, SOURCE)).toEqual({ hunks: [], added: 0, removed: 0 });
+  });
+});
+
+describe("rebaseChanges", () => {
+  const base = "float a = 1.0;\nfloat b = 2.0;\nfloat c = 3.0;\n";
+  const edits = [
+    { old: "float a = 1.0;", new: "float a = 5.0;", explain: "改 a" },
+    { old: "float c = 3.0;", new: "float c = 7.0;", explain: "改 c" },
+  ];
+  const patched = applyEdits(base, edits);
+  if (!patched.ok) throw new Error("前提不成立");
+
+  it("用户改的是别处：套到现在的代码上，说明跟着走，行号按现在的代码算", () => {
+    const current = "// 用户加的注释\nfloat a = 1.0;\nfloat b = 9.0;\nfloat c = 3.0;\n";
+    const result = rebaseChanges(base, patched.changes, patched.applied, current);
+    expect(result?.code).toBe("// 用户加的注释\nfloat a = 5.0;\nfloat b = 9.0;\nfloat c = 7.0;\n");
+    expect(result?.applied.map((a) => [a.line, a.explain])).toEqual([[2, "改 a"], [4, "改 c"]]);
+  });
+
+  it("用户改到了模型要改的那一处：不猜，返回 null", () => {
+    const current = "float a = 1.5;\nfloat b = 2.0;\nfloat c = 3.0;\n";
+    expect(rebaseChanges(base, patched.changes, patched.applied, current)).toBeNull();
+  });
+
+  it("原文在现在的代码里不唯一：返回 null", () => {
+    const current = base + "float a = 1.0;\n";
+    expect(rebaseChanges(base, patched.changes, patched.applied, current)).toBeNull();
+  });
+
+  it("没有修改：返回 null", () => {
+    expect(rebaseChanges(base, [], [], base)).toBeNull();
   });
 });

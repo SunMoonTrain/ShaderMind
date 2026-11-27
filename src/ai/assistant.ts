@@ -1,11 +1,11 @@
 import type { ShaderDiagnostic } from "../glsl";
 import type { FilterMode, WrapMode } from "../renderer";
 import type { EditorSettings } from "../settings";
-import { AiPanel } from "../ui/ai-panel";
+import { AiPanel, type RequestView } from "../ui/ai-panel";
 import { retryModelFor } from "../settings";
 import { Cancelled, createMessage, errorText, type ContentBlockParam, type Message, type Usage } from "./api";
 import { describeChange, diffLines, sameCode } from "./diff";
-import type { AppliedEdit, Change } from "./patch";
+import { rebaseChanges, type AppliedEdit, type Change } from "./patch";
 import { atSeconds, describeStats, firstVisibleFrame } from "./precheck";
 import {
   CHECK_STEP_TOOLS,
@@ -344,6 +344,8 @@ export class Assistant {
     let expected = snapshot;
     /** 编辑器此刻应该是的内容；和它不一样说明用户在等待期间改过，不能再往上改。只有再试的第一步和 expected 不同 */
     let shown = from ? from.result : snapshot;
+    /** 第一步应用之前编辑器里的代码：一般就是 snapshot；等待期间用户改了代码、模型的修改块套到改过的代码上时是改过之后的。撤销回到它，差异相对它算 */
+    let base = snapshot;
     /** 模型最近一次看到的完整代码：发请求时的代码、它自己整段写的、报错或预检打回时发给它的。自检时只发这之后改了什么 */
     let seen = snapshot;
     /** 第一步应用成功后才有值：之后再出问题，编辑器里已经是改过的代码 */
@@ -388,21 +390,21 @@ export class Assistant {
       // 再试的结果换掉了上一次的：那一条显示成已撤销，这一条的撤销回到上一次的结果
       const superseded = from && expected !== from.result ? from : undefined;
       superseded?.markUndone(true);
-      if (expected === snapshot) {
+      if (expected === base) {
         return failed ? view.fail(failed.message, retry) : view.done(`${first.summary}（代码没有变化）`, retry);
       }
-      const version: Version = { before: superseded ? superseded.result : snapshot, after: expected, request };
+      const version: Version = { before: superseded ? superseded.result : base, after: expected, request };
       view.applied({
         summary: first.summary,
         explains,
         // 差异和说明都是模型相对它看到的代码做的，再试时也是相对改之前的代码，不是相对上一次的结果
-        diff: diffLines(snapshot, expected),
+        diff: diffLines(base, expected),
         failed: failed?.message,
         notice:
           from && !superseded
             ? { text: "结果和上一次一样，编辑器里的代码没有变", warn: false }
-            : describeChange(snapshot, expected, mode === "edit" && !first.changes),
-        retry: (markUndone) => this.retryAttempt(request, attach, references, { base: snapshot, result: expected, errors, frame, markUndone }),
+            : describeChange(base, expected, mode === "edit" && !first.changes),
+        retry: (markUndone) => this.retryAttempt(request, attach, references, { base, result: expected, errors, frame, markUndone }),
         undo: () => {
           const problem = this.undo(version);
           if (!problem) superseded?.markUndone(false);
@@ -417,10 +419,20 @@ export class Assistant {
     };
 
     try {
-      const firstDone = await step(snapshot, firstStepTools(mode), `正在请求 ${model}…`);
+      let firstDone = await step(snapshot, firstStepTools(mode), `正在请求 ${model}…`);
       // 再试时模型没有改（它认为改之前的代码就满足要求）：不退回去，上一次的结果留着
       if (from && firstDone.code === snapshot) {
         return view.done(`${firstDone.summary}（模型没有改，编辑器里还是上一次的结果）`, retry);
+      }
+      const current = this.host.getSource();
+      if (!this.destroyed && current !== shown) {
+        // 等待期间编辑器里的代码改过了（自己改了，或者换了标签页）。回复可能花了几万 token，不能直接扔掉：
+        // 修改块改的地方用户没动过，就套到现在的代码上照常往下走；套不上（整段重写、改到了同一处、再试）就把结果留在日志里让用户决定
+        const rebased = from || !firstDone.changes ? null : rebaseChanges(snapshot, firstDone.changes, firstDone.applied, current);
+        if (!rebased) return this.offer(view, request, firstDone, current, retry);
+        view.note("等待回复期间编辑器里的代码改过了；模型改的几处你没有动过，已经套到现在的代码上", "warn");
+        firstDone = { ...firstDone, ...rebased };
+        base = expected = shown = current;
       }
       apply(firstDone);
       first = firstDone;
@@ -481,7 +493,7 @@ export class Assistant {
       const checkTimes = [...new Set([settings.aiCaptureTime, ...settings.aiCaptureBackupTimes])];
       let checkFailed: string | null = null;
       let rejected = 0;
-      for (let round = 0; settings.aiSelfCheckRounds > 0 && !sameCode(snapshot, expected); ) {
+      for (let round = 0; settings.aiSelfCheckRounds > 0 && !sameCode(base, expected); ) {
         const checked = firstVisibleFrame(checkTimes, (time) => this.host.captureFrame(time), settings.aiFlatThreshold);
         if (!checked) {
           // 截不到帧是因为显卡重置了（比如这次改出来的循环太重）：自检没做成，照实说
@@ -582,5 +594,26 @@ export class Assistant {
       this.busy = false;
       this.panel.setBusy(false);
     }
+  }
+
+  /** 第一步的结果回来时编辑器已经改过、又套不上：不自动应用，结果留在日志里，可以手动整段应用或复制 */
+  private offer(view: RequestView, request: string, done: Done, current: string, retry: () => void): void {
+    view.pending(
+      {
+        summary: done.summary,
+        reason: done.changes
+          ? "等待回复期间编辑器里的代码改过了（或者换了标签页），模型要改的地方对不上现在的代码，这次的结果没有自动应用"
+          : "等待回复期间编辑器里的代码改过了（或者换了标签页），模型整段重写的结果会盖掉你的改动，这次没有自动应用",
+        diff: diffLines(current, done.code),
+        code: done.code,
+        apply: () => {
+          if (this.busy) return "还有请求在进行，等它结束再应用";
+          this.host.replaceSource(done.code);
+          this.remember({ request, summary: `${done.summary}（等待期间我改过代码，这次是我手动整段应用的，没有编译检查和自检）` });
+          return null;
+        },
+      },
+      retry,
+    );
   }
 }
