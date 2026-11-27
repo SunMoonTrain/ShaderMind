@@ -12,6 +12,7 @@ use tauri_plugin_window_state::StateFlags;
 
 #[cfg(target_os = "macos")]
 mod macos_titlebar;
+mod file_open;
 
 const CONFIG_FILE: &str = "config.json";
 /// 课程模式的进度，放在 config.json 旁边
@@ -469,7 +470,19 @@ fn http_client() -> Result<&'static reqwest::Client, String> {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // 双击着色器文件冷启动时，文件路径在命令行参数里；先排队，等前端加载完来取
+    let cwd = std::env::current_dir().unwrap_or_default();
+    let initial_opens = file_open::shader_paths_from_args(std::env::args_os(), &cwd, |p| p.is_file());
+
     tauri::Builder::default()
+        // 必须第一个注册：应用已经开着时再启动（比如又双击了一个文件），
+        // 第二个进程到这里就把参数转给第一个进程然后退出，不会再开一个窗口
+        .plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
+            let paths = file_open::shader_paths_from_args(argv, Path::new(&cwd), |p| p.is_file());
+            file_open::deliver(app, paths);
+            file_open::focus_main(app);
+        }))
+        .manage(file_open::PendingOpens::new(initial_opens))
         // 记住窗口的尺寸与位置。不记 DECORATIONS：标题栏是自己画的，
         // 否则旧版本存下的 decorated: true 会把系统标题栏恢复回来。
         // 不记 VISIBLE：插件恢复时会立刻显示窗口，抢在前端应用主题之前
@@ -508,10 +521,19 @@ pub fn run() {
             ai_set_key,
             ai_delete_key,
             ai_messages,
-            ai_cancel
+            ai_cancel,
+            file_open::take_pending_opens
         ])
-        .run(tauri::generate_context!())
-        .expect("启动 ShaderMind 失败");
+        .build(tauri::generate_context!())
+        .expect("启动 ShaderMind 失败")
+        .run(|_app, _event| {
+            // macOS 双击文件不走命令行参数，系统发 Opened 事件（冷启动和已开着时都是）
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Opened { urls } = _event {
+                file_open::deliver(_app, file_open::shader_paths_from_urls(&urls));
+                file_open::focus_main(_app);
+            }
+        });
 }
 
 #[cfg(test)]

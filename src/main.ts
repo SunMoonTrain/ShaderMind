@@ -27,6 +27,7 @@ import {
 } from "./config";
 import type { CourseView } from "./course/view";
 import { createEditor, cursorInfo, type CursorInfo } from "./editor";
+import { connectFileOpens, tauriFileOpenBridge } from "./file-open";
 import { THEMES, applyThemeVariables, findTheme, type ThemeDef } from "./editor/themes";
 import type { FormulaTarget, FormulaView } from "./formula/view";
 import { DEFAULT_SHADER, type ShaderDiagnostic } from "./glsl";
@@ -1471,6 +1472,14 @@ async function main(): Promise<void> {
     registerDragDrop().catch((err) => console.warn("拖放事件注册失败", err));
   } catch (err) {
     console.warn("拖放事件注册失败", err);
+  }
+  // 双击 .glsl 等文件打开（冷启动带的、加载期间收到的、应用开着时又双击的）：按标签打开，开着的换过去。
+  // 课程模式里先退回自由模式，否则新标签开在背后看不见
+  if (inTauri) {
+    connectFileOpens(tauriFileOpenBridge, async (paths) => {
+      exitCourse();
+      await openFiles(paths);
+    }).catch((err) => console.warn("文件打开请求注册失败", err));
   }
   window.addEventListener("beforeunload", () => {
     void saveConfig(snapshot());
