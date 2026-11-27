@@ -18,6 +18,7 @@ import { ChannelPanel, IMAGE_EXTENSIONS } from "./channels";
 import {
   baseName,
   loadConfig,
+  listDir,
   loadImageDataUrl,
   readTextFile,
   renameFile,
@@ -27,6 +28,7 @@ import {
 } from "./config";
 import type { CourseView } from "./course/view";
 import { createEditor, cursorInfo, type CursorInfo } from "./editor";
+import { EXPLORER_WIDTH, SHADER_EXTENSIONS, clampWidth } from "./explorer";
 import { connectFileOpens, tauriFileOpenBridge } from "./file-open";
 import { THEMES, applyThemeVariables, findTheme, type ThemeDef } from "./editor/themes";
 import type { FormulaTarget, FormulaView } from "./formula/view";
@@ -35,6 +37,7 @@ import { CHANNEL_COUNT, Renderer, type FrameStats } from "./renderer";
 import { FONT_SIZE_RANGE, sanitizeSettings, type EditorSettings } from "./settings";
 import { gpuLostHint } from "./ui/gpu-lost";
 import { icon } from "./ui/icons";
+import { ExplorerPanel } from "./ui/explorer-panel";
 import { CommandPalette, type PaletteCommand } from "./ui/palette";
 import { SettingsPanel } from "./ui/settings-panel";
 import {
@@ -49,12 +52,14 @@ import {
 } from "./tabs";
 
 const CONFIG_DEBOUNCE_MS = 600;
-const GLSL_EXTENSIONS = ["glsl", "frag", "fs", "fsh", "txt"];
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 
 const el = {
   paneEditor: $("pane-editor"),
+  explorer: $("explorer"),
+  explorerResizer: $("explorer-resizer"),
+  btnExplorer: $<HTMLButtonElement>("btn-explorer"),
   editor: $("editor"),
   problems: $("problems"),
   problemsCount: $("problems-count"),
@@ -160,6 +165,9 @@ async function setWindowBackground(theme: ThemeDef): Promise<void> {
 
 async function main(): Promise<void> {
   const config = await loadConfig();
+  // 浏览器里打开 dev server（没有 Tauri）时，文件浏览侧边栏用一棵假的目录树，方便看布局；正式打包里没有这段
+  const explorerDemo =
+    import.meta.env.DEV && !("__TAURI_INTERNALS__" in window) ? await import("./ui/explorer-demo") : null;
   let settings: EditorSettings = config.settings;
   const theme = findTheme(settings.theme);
   applyThemeVariables(theme);
@@ -189,6 +197,10 @@ async function main(): Promise<void> {
   let formulaOpen = config.formulaOpen;
   let formulaRect = config.formulaRect;
   let formulaPanelTab = config.formulaPanelTab;
+  let explorerOpen = config.explorerOpen;
+  let explorerWidth = config.explorerWidth;
+  /** 文件浏览侧边栏：在工作区那段创建，比编辑器晚 */
+  let explorer: ExplorerPanel | null = null;
   /** 是否编译成功过：决定出错时预览区的提示文字 */
   let everCompiled = false;
   let firstErrorLine: number | null = null;
@@ -253,6 +265,9 @@ async function main(): Promise<void> {
       formulaRect,
       formulaPanelTab,
       settings,
+      explorerOpen,
+      explorerWidth,
+      explorerDir: explorer?.currentDir ?? config.explorerDir,
     };
   }
 
@@ -520,7 +535,8 @@ async function main(): Promise<void> {
   const inTauri = "__TAURI_INTERNALS__" in window;
   let courseLoading = false;
   let courseButton: HTMLButtonElement | null = null;
-  const fileButtons = [el.btnOpen, el.btnSave, el.btnSaveAs];
+  /** 课程模式里禁用：课程盖住了整个工作区，侧边栏跟着藏起来 */
+  const fileButtons = [el.btnOpen, el.btnSave, el.btnSaveAs, el.btnExplorer];
 
   /** 工具栏上的「课程」按钮：开关打开时才有，开关关闭时界面上什么都不多 */
   function syncCourseButton(): void {
@@ -720,6 +736,7 @@ async function main(): Promise<void> {
     for (const tab of tabs) syncTabEl(tab);
     const name = tabName(active);
     el.sbPath.textContent = active.path ?? "";
+    explorer?.follow(active.path);
     el.ccText.textContent = `${name}${active.dirty ? " ●" : ""} — ShaderMind`;
     try {
       void getCurrentWindow().setTitle(`${active.dirty ? "● " : ""}${name} — ShaderMind`);
@@ -794,7 +811,7 @@ async function main(): Promise<void> {
     const selected = await open({
       multiple: true,
       directory: false,
-      filters: [{ name: "GLSL 片段着色器", extensions: GLSL_EXTENSIONS }],
+      filters: [{ name: "GLSL 片段着色器", extensions: SHADER_EXTENSIONS }],
     });
     if (selected) await openFiles(Array.isArray(selected) ? selected : [selected]);
   }
@@ -806,7 +823,7 @@ async function main(): Promise<void> {
     if (forceDialog || !target) {
       const chosen = await save({
         defaultPath: target ?? "shader.glsl",
-        filters: [{ name: "GLSL 片段着色器", extensions: GLSL_EXTENSIONS }],
+        filters: [{ name: "GLSL 片段着色器", extensions: SHADER_EXTENSIONS }],
       });
       if (typeof chosen !== "string") return;
       const other = findOpenTab(chosen);
@@ -1076,6 +1093,22 @@ async function main(): Promise<void> {
     { id: "file.saveAs", category: "文件", title: "另存为…", keys: "Ctrl+Shift+S", aliases: "save as", run: () => void saveShader(true) },
     { id: "file.rename", category: "文件", title: "重命名当前文件…", keys: "F2", aliases: "rename", run: () => startRename(active) },
     { id: "file.close", category: "文件", title: "关闭当前标签", keys: "Ctrl+W", aliases: "close tab", run: () => void closeTab(active) },
+    {
+      id: "file.explorer",
+      category: "视图",
+      title: explorerOpen ? "收起文件浏览侧边栏" : "展开文件浏览侧边栏",
+      keys: "Ctrl+B",
+      aliases: "explorer sidebar files folder",
+      run: () => setExplorerOpen(!explorerOpen),
+    },
+    {
+      id: "file.searchFiles",
+      category: "文件",
+      title: "在当前文件夹里搜索文件名…",
+      keys: "Ctrl+Shift+F",
+      aliases: "search find files folder explorer",
+      run: searchFiles,
+    },
     { id: "file.nextTab", category: "文件", title: "下一个标签", keys: "Ctrl+Tab", aliases: "next tab", run: () => cycleTab(1) },
     { id: "file.prevTab", category: "文件", title: "上一个标签", keys: "Ctrl+Shift+Tab", aliases: "previous tab", run: () => cycleTab(-1) },
     ...tabs.map((tab, i) => ({
@@ -1229,8 +1262,29 @@ async function main(): Promise<void> {
     if (mod && key === "o") {
       event.preventDefault();
       if (!courseActive) void openShader();
+      return;
+    }
+    // 和 VS Code 一样 Ctrl+B 收起 / 展开侧边栏
+    if (mod && key === "b" && !event.shiftKey && !event.altKey) {
+      event.preventDefault();
+      if (!courseActive) setExplorerOpen(!explorerOpen);
     }
   });
+
+  // Ctrl+Shift+F：在当前文件夹里按名字搜（侧边栏收着就先展开）。
+  // 要在捕获阶段拦：CodeMirror 找不到 Shift-Mod-f 时会退回 Mod-f，冒泡到 window 之前编辑器的查找框已经弹出来了
+  window.addEventListener(
+    "keydown",
+    (event) => {
+      const mod = event.ctrlKey || event.metaKey;
+      if (!mod || !event.shiftKey || event.altKey || event.key.toLowerCase() !== "f") return;
+      if (courseActive || palette.isOpen || settingsPanel.isOpen) return;
+      event.preventDefault();
+      event.stopPropagation();
+      searchFiles();
+    },
+    true,
+  );
 
   // Ctrl+滚轮：在编辑区缩放字号，其它地方仅阻止整页缩放
   window.addEventListener(
@@ -1350,20 +1404,99 @@ async function main(): Promise<void> {
 
   // ------------------------------------------------------------ 分隔条
 
+  /** 编辑区比例是去掉侧边栏之后剩下宽度里的比例：展开 / 收起侧边栏时预览区不会被挤得忽大忽小 */
+  function applyLayout(): void {
+    const side = explorerOpen ? explorerWidth + 1 : 0;
+    el.workspace.style.setProperty("--explorer-w", `${explorerOpen ? explorerWidth : 0}px`);
+    el.workspace.style.setProperty("--explorer-gap", explorerOpen ? "1px" : "0px");
+    el.workspace.style.setProperty("--editor-w", `calc((100% - ${side}px) * ${editorRatio})`);
+  }
+
   function applyRatio(ratio: number): void {
     editorRatio = Math.min(Math.max(ratio, 0.15), 0.85);
-    el.workspace.style.setProperty("--editor-w", `${editorRatio * 100}%`);
+    applyLayout();
   }
+
+  function setExplorerOpen(open: boolean): void {
+    explorerOpen = open;
+    el.explorer.hidden = !open;
+    el.explorerResizer.hidden = !open;
+    el.btnExplorer.classList.toggle("active", open);
+    el.btnExplorer.setAttribute("aria-pressed", String(open));
+    applyLayout();
+    explorer?.setVisible(open);
+    // 收起时焦点在侧边栏里的话还给编辑器，不然键盘输入落空
+    if (!open && document.activeElement && el.explorer.contains(document.activeElement)) editor.focus();
+    scheduleSave();
+  }
+
+  explorer = new ExplorerPanel(
+    el.explorer,
+    {
+      listDir: explorerDemo ? explorerDemo.demoListDir : listDir,
+      openFile: (path) => void openFiles([path]),
+      activePath: () => active.path,
+      chooseDir: async () => {
+        try {
+          const dir = await open({ directory: true, multiple: false, defaultPath: explorer?.currentDir ?? undefined });
+          return typeof dir === "string" ? dir : null;
+        } catch (err) {
+          console.warn("选择文件夹失败", err);
+          return null;
+        }
+      },
+      dirChanged: () => scheduleSave(),
+      collapse: () => setExplorerOpen(false),
+      focusEditor: () => editor.focus(),
+    },
+    active.path ? null : (config.explorerDir ?? explorerDemo?.DEMO_ROOT ?? null),
+  );
+  el.btnExplorer.addEventListener("click", () => setExplorerOpen(!explorerOpen));
+
+  function searchFiles(): void {
+    if (!explorerOpen) setExplorerOpen(true);
+    explorer?.focusSearch();
+  }
+  // 在别的程序里新建、删了文件，切回来时列表跟着变
+  window.addEventListener("focus", () => explorer?.refresh());
+
+  el.explorerResizer.addEventListener("pointerdown", (event) => {
+    event.preventDefault();
+    el.explorerResizer.setPointerCapture(event.pointerId);
+    el.explorerResizer.classList.add("dragging");
+    const left = el.workspace.getBoundingClientRect().left;
+    const onMove = (move: PointerEvent) => {
+      explorerWidth = clampWidth(move.clientX - left);
+      applyLayout();
+    };
+    const onUp = () => {
+      el.explorerResizer.classList.remove("dragging");
+      el.explorerResizer.removeEventListener("pointermove", onMove);
+      el.explorerResizer.removeEventListener("pointerup", onUp);
+      scheduleSave();
+    };
+    el.explorerResizer.addEventListener("pointermove", onMove);
+    el.explorerResizer.addEventListener("pointerup", onUp);
+  });
+  el.explorerResizer.addEventListener("dblclick", () => {
+    explorerWidth = EXPLORER_WIDTH.default;
+    applyLayout();
+    scheduleSave();
+  });
+
   applyRatio(editorRatio);
+  setExplorerOpen(explorerOpen);
 
   el.splitter.addEventListener("pointerdown", (event) => {
     event.preventDefault();
     el.splitter.setPointerCapture(event.pointerId);
     el.splitter.classList.add("dragging");
 
+    // 侧边栏右边才是编辑区和预览区分的那段宽度
     const onMove = (move: PointerEvent) => {
       const rect = el.workspace.getBoundingClientRect();
-      applyRatio((move.clientX - rect.left) / Math.max(rect.width, 1));
+      const left = el.paneEditor.getBoundingClientRect().left;
+      applyRatio((move.clientX - left) / Math.max(rect.right - left - 1, 1));
     };
     const onUp = () => {
       el.splitter.classList.remove("dragging");

@@ -21,6 +21,9 @@
         </div>
 
         <div class="tool-group">
+          <button class="tool icon-only" id="btn-explorer" data-icon="sidebar" title="文件浏览侧边栏 (Ctrl+B)" aria-pressed="false"></button>
+        </div>
+        <div class="tool-group">
           <button class="tool" id="btn-open" data-icon="folder" title="打开 (Ctrl+O)"><span>打开</span></button>
           <button class="tool" id="btn-save" data-icon="save" title="保存 (Ctrl+S)"><span>保存</span></button>
           <button class="tool" id="btn-save-as" data-icon="saveAs" title="另存为 (Ctrl+Shift+S)"><span>另存为</span></button>
@@ -49,6 +52,9 @@
       </header>
 
       <main class="workspace">
+        <aside class="explorer" id="explorer" aria-label="文件浏览" hidden></aside>
+        <div class="explorer-resizer" id="explorer-resizer" title="拖动调整宽度，双击恢复默认" hidden></div>
+
         <section class="pane pane-editor" id="pane-editor">
           <div class="tabs">
             <div class="tabs-fill"></div>

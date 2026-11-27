@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type { UnityTarget } from "./ai/unity";
 import { CHANNEL_COUNT, type FilterMode, type WrapMode } from "./renderer";
 import { DEFAULT_SHADER } from "./glsl";
+import { sanitizeExplorer, type DirEntry, type ExplorerConfig } from "./explorer";
 import { sanitizeTabs, type TabConfig } from "./tabs";
 import { AI_PANEL_RATIO, DEFAULT_SETTINGS, sanitizeSettings, type EditorSettings, type FormulaRect, type FormulaTab } from "./settings";
 
@@ -12,7 +13,8 @@ export interface ChannelConfig {
   filter: FilterMode;
 }
 
-export interface AppConfig {
+/** 文件浏览侧边栏的字段（展开没有、宽度、上次浏览的文件夹）见 ExplorerConfig */
+export interface AppConfig extends ExplorerConfig {
   /** 编辑器中的着色器源码（即使没保存成文件也能恢复现场）。 */
   source: string;
   /** 最近一次打开 / 保存的 .glsl 路径。 */
@@ -60,6 +62,7 @@ export function defaultConfig(): AppConfig {
     formulaRect: null,
     formulaPanelTab: "graph",
     settings: { ...DEFAULT_SETTINGS },
+    ...sanitizeExplorer({}),
   };
 }
 
@@ -142,6 +145,7 @@ function sanitize(value: unknown): AppConfig {
     formulaRect: sanitizeRect(raw.formulaRect),
     formulaPanelTab: raw.formulaPanelTab === "rows" ? "rows" : "graph",
     settings: sanitizeSettings(raw.settings),
+    ...sanitizeExplorer(raw),
   };
 }
 
@@ -173,6 +177,11 @@ export function readTextFile(path: string): Promise<string> {
 
 export function writeTextFile(path: string, contents: string): Promise<void> {
   return invoke("write_text_file", { path, contents });
+}
+
+/** 列出文件夹里的条目（文件浏览侧边栏用），Rust 侧按名字排好了，显示顺序由 explorer.ts 的 toItems 再排 */
+export function listDir(path: string): Promise<DirEntry[]> {
+  return invoke<DirEntry[]>("list_dir", { path });
 }
 
 /** 文件或文件夹在不在（课程「存进 shader 库」挑不重名的名字用） */

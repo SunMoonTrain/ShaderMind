@@ -31,6 +31,12 @@ const PATHS: Record<string, string> = {
   formula: '<path d="M18 7V4.5H6.5L13 12l-6.5 7.5H18V17"/>',
   // 课程模式：台阶
   course: '<path d="M3.5 19.5h4.5v-4.5h4.5v-4.5H17V6h3.5"/>',
+  // 文件浏览侧边栏
+  sidebar: '<rect x="3.5" y="4.5" width="17" height="15" rx="2"/><path d="M9.5 4.5v15"/>',
+  arrowUp: '<path d="M12 19V5"/><path d="M6 11l6-6 6 6"/>',
+  refresh: '<path d="M19.5 12a7.5 7.5 0 1 1-2.2-5.3L19.5 9"/><path d="M19.5 4v5H14.5"/>',
+  folderOpen: '<path d="M3 6.5A1.5 1.5 0 0 1 4.5 5H9l2 2h7.5A1.5 1.5 0 0 1 20 8.5V10"/><path d="M3 6.5v11A1.5 1.5 0 0 0 4.5 19h13l3.3-7.6A1 1 0 0 0 19.9 10H7.6a1 1 0 0 0-.9.6L3 19"/>',
+  filePlain: '<path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/>',
 };
 
 export function icon(name: keyof typeof PATHS | string, size = 16): string {
