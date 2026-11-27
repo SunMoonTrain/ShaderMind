@@ -40,9 +40,6 @@
           <span class="cc-keys"><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>P</kbd></span>
         </button>
 
-        <!-- 着色器语言版本：放在标题栏，不占标签栏的位置；也是拖动区域 -->
-        <span class="lang-badge" title="着色器语言：GLSL ES 3.00（WebGL 2）" data-tauri-drag-region>GLSL ES 3.00</span>
-
         <div class="tool-group right">
           <button class="tool icon-only" id="btn-settings" data-icon="settings" title="设置 (Ctrl+,)"></button>
         </div>
@@ -105,6 +102,8 @@
       <footer class="channels" id="channels"></footer>
 
       <div class="statusbar">
+        <!-- 着色器语言版本：放在状态栏最左边，不占标签栏和标题栏的位置 -->
+        <span class="sb-item sb-lang" title="着色器语言：GLSL ES 3.00（WebGL 2）">GLSL ES 3.00</span>
         <button class="sb-item sb-problems" id="sb-problems" title="问题">
           <span data-icon="error"></span><span id="sb-errors">0</span>
           <span data-icon="warning"></span><span id="sb-warnings">0</span>

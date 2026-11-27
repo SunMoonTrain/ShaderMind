@@ -159,9 +159,6 @@ kbd {
 .platform-mac .toolbar { padding: 0 8px 0 94px; }
 /* 右上角多了窗口按钮，窄到放不下文字时只留图标 */
 @media (max-width: 900px) { .tool span { display: none; } .tool { padding: 0 7px; } }
-/* 再窄就把语言版本徽标也收起来，给命令中心留位置 */
-@media (max-width: 720px) { .lang-badge { display: none; } }
-
 /* ================================================================ 工作区 */
 
 /* 列：侧边栏 | 侧边栏分隔条 | 编辑区 | 分隔条 | 预览。侧边栏收起时前两列宽度为 0，各列显式定位，藏起来的元素不会让后面的错位 */
@@ -453,18 +450,6 @@ button.explorer-row.active:hover { background: color-mix(in srgb, var(--ui-accen
   pointer-events: none;
 }
 .tabs-fill { flex: 1; }
-/* 标题栏上的语言版本徽标 */
-.lang-badge {
-  flex: none;
-  margin-right: 2px;
-  padding: 1px 7px;
-  line-height: 16px;
-  font-size: 11px;
-  color: var(--ui-fg-dim);
-  border: 1px solid var(--ui-border);
-  border-radius: 10px;
-  white-space: nowrap;
-}
 
 /* 预览 */
 .canvas-wrap {
@@ -1114,6 +1099,8 @@ button.sb-item:hover { background: var(--ui-hover); color: var(--ui-fg); }
 .sb-path { overflow: hidden; text-overflow: ellipsis; min-width: 0; flex-shrink: 1; }
 .sb-problems.has-errors { color: var(--ui-err); }
 .sb-item[hidden] { display: none; }
+/* 语言版本：最左边，和后面的问题计数之间隔一条线 */
+.sb-lang { flex: none; cursor: default; border-right: 1px solid var(--ui-border); margin: 4px 2px 4px 0; padding-left: 4px; }
 .sb-cursor-readout { white-space: pre; color: var(--ui-fg); }
 
 /* ================================================================ 浮层通用 */
