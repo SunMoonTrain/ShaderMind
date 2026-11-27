@@ -737,7 +737,11 @@ async function main(): Promise<void> {
     const name = tabName(active);
     el.sbPath.textContent = active.path ?? "";
     explorer?.follow(active.path);
-    el.ccText.textContent = `${name}${active.dirty ? " ●" : ""} — ShaderMind`;
+    // 未保存的点用 CSS 画：文字「●」跟着字体走，在中文字体里又大又粗
+    const dirtyDot = document.createElement("span");
+    dirtyDot.className = "cc-dirty";
+    dirtyDot.title = "有未保存的改动";
+    el.ccText.replaceChildren(name, ...(active.dirty ? [dirtyDot] : []), " — ShaderMind");
     try {
       void getCurrentWindow().setTitle(`${active.dirty ? "● " : ""}${name} — ShaderMind`);
     } catch {

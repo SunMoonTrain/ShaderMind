@@ -40,6 +40,9 @@
           <span class="cc-keys"><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>P</kbd></span>
         </button>
 
+        <!-- 着色器语言版本：放在标题栏，不占标签栏的位置；也是拖动区域 -->
+        <span class="lang-badge" title="着色器语言：GLSL ES 3.00（WebGL 2）" data-tauri-drag-region>GLSL ES 3.00</span>
+
         <div class="tool-group right">
           <button class="tool icon-only" id="btn-settings" data-icon="settings" title="设置 (Ctrl+,)"></button>
         </div>
@@ -58,7 +61,6 @@
         <section class="pane pane-editor" id="pane-editor">
           <div class="tabs">
             <div class="tabs-fill"></div>
-            <span class="tab-lang">GLSL ES 3.00</span>
           </div>
           <div id="editor"></div>
           <div class="problems" id="problems" hidden>
