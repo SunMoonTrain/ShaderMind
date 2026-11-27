@@ -47,6 +47,9 @@
         "role": "Editor",
         "mimeType": "text/x-glsl"
       }
-    ]
+    ],
+    "windows": {
+      "wix": { "language": "zh-CN" }
+    }
   }
 }
