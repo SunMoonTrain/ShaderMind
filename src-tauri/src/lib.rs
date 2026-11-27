@@ -17,6 +17,9 @@ const CONFIG_FILE: &str = "config.json";
 /// 课程模式的进度，放在 config.json 旁边
 const PROGRESS_FILE: &str = "progress.json";
 const WINDOW_SHOW_FALLBACK: Duration = Duration::from_secs(5);
+/// AI 助手的原始响应存在日志目录的这个子目录里，只留最近这么多条
+const AI_RESPONSE_DIR: &str = "ai-responses";
+const AI_RESPONSE_KEEP: usize = 30;
 
 fn app_file(app: &tauri::AppHandle, name: &str) -> Result<PathBuf, String> {
     let dir = app
@@ -365,6 +368,7 @@ async fn send_messages(
             .text()
             .await
             .map_err(|e| format!("读取回复失败：{}", error_chain(&e)))?;
+        save_raw_response(&app, &text);
         let parsed = serde_json::from_str::<serde_json::Value>(&text);
         if !status.is_success() {
             let message = parsed
@@ -400,6 +404,46 @@ async fn send_messages(
         }
         return Ok(value);
     }
+}
+
+/// 把一次响应的原文存进日志目录（Windows 上是 %LOCALAPPDATA%\<应用标识>\logs\ai-responses）。
+/// 前端拿到结果后可能因为各种原因没用上（比如等待期间编辑器改过了），几万 token 的回复不能只活在内存里。
+/// 文件名是收到的毫秒时间戳，按名字排序就是先后；存失败不影响这次请求。
+fn save_raw_response(app: &tauri::AppHandle, text: &str) {
+    let result = app
+        .path()
+        .app_log_dir()
+        .map_err(|e| e.to_string())
+        .and_then(|dir| write_rotated(&dir.join(AI_RESPONSE_DIR), text, AI_RESPONSE_KEEP).map_err(|e| e.to_string()));
+    if let Err(e) = result {
+        eprintln!("[ai] 保存原始响应失败：{e}");
+    }
+}
+
+/// 在 dir 里写一个 <毫秒时间戳>.json，再删掉最旧的，只留 keep 个 .json
+fn write_rotated(dir: &Path, text: &str, keep: usize) -> std::io::Result<PathBuf> {
+    fs::create_dir_all(dir)?;
+    let millis = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0);
+    // 同一毫秒收到两条（几乎不会）时往后挪，不覆盖
+    let mut stamp = millis;
+    let path = loop {
+        let path = dir.join(format!("{stamp:015}.json"));
+        if !path.exists() {
+            break path;
+        }
+        stamp += 1;
+    };
+    fs::write(&path, text)?;
+    let mut files: Vec<PathBuf> = fs::read_dir(dir)?
+        .filter_map(|entry| entry.ok().map(|e| e.path()))
+        .filter(|p| p.extension().is_some_and(|ext| ext == "json"))
+        .collect();
+    files.sort();
+    let excess = files.len().saturating_sub(keep);
+    for old in &files[..excess] {
+        let _ = fs::remove_file(old);
+    }
+    Ok(path)
 }
 
 /// 第 n 次重试前等待：有 retry-after 就按它（最多 20 秒），否则 1s、2s……
@@ -468,4 +512,24 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("启动 ShaderMind 失败");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn write_rotated_keeps_newest() {
+        let dir = std::env::temp_dir().join(format!("shadermind-rotate-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let mut written = Vec::new();
+        for i in 0..5 {
+            written.push(write_rotated(&dir, &format!("{{\"n\":{i}}}"), 3).unwrap());
+        }
+        let mut left: Vec<PathBuf> = fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).collect();
+        left.sort();
+        assert_eq!(left, written[2..].to_vec());
+        assert_eq!(fs::read_to_string(&left[2]).unwrap(), "{\"n\":4}");
+        fs::remove_dir_all(&dir).unwrap();
+    }
 }
