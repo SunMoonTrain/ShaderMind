@@ -483,6 +483,57 @@ button.explorer-row.active:hover { background: color-mix(in srgb, var(--ui-accen
 }
 .tabs-fill { flex: 1; }
 
+/* 在定义处 F12：用法列表 */
+.usages-panel {
+  position: fixed;
+  z-index: 1000;
+  display: flex;
+  flex-direction: column;
+  width: min(640px, calc(100vw - 8px));
+  max-height: 320px;
+  background: var(--ui-panel);
+  border: 1px solid var(--ui-border);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px var(--ui-shadow);
+  font-family: var(--ui-font);
+  overflow: hidden;
+  animation: fade .08s ease-out;
+}
+.usages-header {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--ui-border);
+}
+.usages-title { font-size: 13px; font-weight: 600; color: var(--ui-fg); }
+.usages-count { margin-left: auto; font-size: 12px; color: var(--ui-fg-dim); }
+.usages-list { flex: 1; min-height: 0; overflow-y: auto; padding: 4px; outline: none; }
+.usages-row {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  height: 24px;
+  padding: 0 8px;
+  line-height: 24px;
+  border-radius: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.usages-row.selected { background: color-mix(in srgb, var(--ui-accent) 30%, transparent); }
+.usages-pos { flex: none; min-width: 64px; font-size: 12px; font-style: italic; color: var(--ui-fg-dim); }
+.usages-code {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-family: var(--usages-code-font, monospace);
+  font-size: 12.5px;
+  color: var(--ui-fg);
+}
+.usages-code b { font-weight: 700; color: var(--ui-accent-text); }
+.usages-empty { padding: 6px 8px; font-size: 12.5px; color: var(--ui-fg-dim); }
+
 /* 右键菜单（标签、文件浏览侧边栏） */
 .context-menu {
   position: fixed;

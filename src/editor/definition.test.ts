@@ -1,6 +1,6 @@
 import { EditorState } from "@codemirror/state";
 import { describe, expect, it } from "vitest";
-import { findDefinition } from "./definition";
+import { findDefinition, findUsages } from "./definition";
 
 const SRC = `#define PI 3.14159
 float d = 1.0; // 全局 d
@@ -68,5 +68,36 @@ describe("findDefinition", () => {
     expect(findDefinition(state, at("length"))).toBeNull();
     expect(findDefinition(state, at("vUV"))).toBeNull();
     expect(findDefinition(state, at("xy, k") + 1)).toBeNull();
+  });
+});
+
+describe("findUsages", () => {
+  const usages = (word: string, n = 1) => {
+    const def = findDefinition(state, at(word, n))!;
+    return findUsages(state, def).map((u) => `${u.line}:${u.col}`);
+  };
+
+  it("函数：所有调用处，不含定义本身", () => {
+    expect(usages("sdCircle")).toEqual(["17:13"]);
+  });
+
+  it("全局变量：被同名局部变量遮住的不算，注释里的不算", () => {
+    // 第 2 行注释里的「全局 d」、other() 里的局部 d 都不算
+    expect(usages("d = 1")).toEqual(["17:32"]);
+  });
+
+  it("局部变量只算自己作用域里的", () => {
+    expect(usages("d = p")).toEqual(["12:10"]);
+  });
+
+  it("参数", () => {
+    expect(usages("p,")).toEqual(["7:17"]);
+    expect(usages("r)")).toEqual(["7:22"]);
+  });
+
+  it("宏、循环变量、分量访问不算用法", () => {
+    expect(usages("PI")).toEqual(["17:26"]);
+    expect(usages("i = 0")).toEqual(["18:19", "18:26", "18:44"]);
+    expect(usages("uv =")).toEqual(["17:22", "19:20"]);
   });
 });
