@@ -181,7 +181,7 @@ fn copy_file(from: String, to: String) -> Result<(), String> {
     fs::copy(&from, &to).map(|_| ()).map_err(|e| format!("复制 {from} 失败：{e}"))
 }
 
-/// 重命名文件（编辑器里的标签改名）；目标已经在了就报错，不覆盖。
+/// 重命名或移动文件、文件夹（标签改名、侧边栏改名和拖进子文件夹）；目标已经在了就报错，不覆盖。
 /// 目标和原文件是同一个文件时（Windows 上只改大小写，比如 a.glsl → A.glsl）照常改名。
 /// 先查再改之间别的程序抢先建了同名文件的话，fs::rename 在 Windows 上会覆盖它；编辑器里手动改名的场景不考虑这种竞争。
 #[tauri::command]
@@ -192,6 +192,39 @@ fn rename_file(from: String, to: String) -> Result<(), String> {
         return Err(format!("「{name}」已经在了，没有覆盖"));
     }
     fs::rename(src, dst).map_err(|e| format!("重命名 {from} 失败：{e}"))
+}
+
+/// 在系统文件管理器里显示（Windows 资源管理器 / macOS 访达），打开它所在的文件夹并选中它。
+#[tauri::command]
+fn reveal_in_file_manager(path: String) -> Result<(), String> {
+    let target = Path::new(&path);
+    if !target.try_exists().map_err(|e| format!("{e}"))? {
+        return Err(format!("{path} 不在了"));
+    }
+    reveal(target).map_err(|e| format!("打不开文件管理器：{e}"))
+}
+
+#[cfg(target_os = "windows")]
+fn reveal(target: &Path) -> std::io::Result<()> {
+    use std::os::windows::process::CommandExt;
+    // explorer 要的是 /select,"路径" 这种写法，整段被引号包起来的话它不认；Windows 路径里不会有引号。
+    // explorer 成功时退出码也不是 0，所以只管启动，不看退出码
+    std::process::Command::new("explorer")
+        .raw_arg(format!("/select,\"{}\"", target.display()))
+        .spawn()
+        .map(|_| ())
+}
+
+#[cfg(target_os = "macos")]
+fn reveal(target: &Path) -> std::io::Result<()> {
+    std::process::Command::new("open").arg("-R").arg(target).spawn().map(|_| ())
+}
+
+#[cfg(not(any(target_os = "windows", target_os = "macos")))]
+fn reveal(target: &Path) -> std::io::Result<()> {
+    // 各家文件管理器选中文件的方式不统一：打开所在的文件夹
+    let dir = target.parent().unwrap_or(target);
+    std::process::Command::new("xdg-open").arg(dir).spawn().map(|_| ())
 }
 
 /// 两个路径指向的是不是同一个文件（都解析成真实路径再比）
@@ -517,6 +550,7 @@ pub fn run() {
             create_dir,
             copy_file,
             rename_file,
+            reveal_in_file_manager,
             ai_key_status,
             ai_set_key,
             ai_delete_key,

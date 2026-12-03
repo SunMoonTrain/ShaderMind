@@ -9,7 +9,9 @@ import {
   dirLabel,
   dirOf,
   joinPath,
+  moveError,
   parentDir,
+  remapPath,
   searchIndex,
   toItems,
   walkDir,
@@ -18,7 +20,8 @@ import {
   type IndexEntry,
   type NameMatch,
 } from "../explorer";
-import { samePath } from "../tabs";
+import { fileNameError, renamedPath, samePath, stemSelection } from "../tabs";
+import { REVEAL_LABEL, copyPath, showContextMenu, type MenuEntry } from "./context-menu";
 import { icon } from "./icons";
 
 export interface ExplorerHost {
@@ -35,7 +38,19 @@ export interface ExplorerHost {
   collapse(): void;
   /** 搜索框里按 Esc（已经是空的时）：焦点还给编辑器 */
   focusEditor(): void;
+  /**
+   * 改名或移动文件、文件夹（from、to 都是完整路径）；打开着的标签路径跟着改。
+   * 目标已经在了等原因失败时抛出给用户看的原因。
+   */
+  movePath(from: string, to: string): Promise<void>;
+  /** 在资源管理器里显示并选中 */
+  reveal(path: string): void;
 }
+
+/** 按下后移动超过这么多像素才算开始拖，免得点一下手抖就成了拖动 */
+const DRAG_THRESHOLD = 4;
+/** 拖到列表上下边缘这么近时自动滚动 */
+const DRAG_SCROLL_EDGE = 24;
 
 const OTHER_TIP = `不是着色器文件，不能在这里打开（能打开的：${SHADER_EXTENSIONS.map((e) => "." + e).join(" ")}）`;
 /** 打字时等这么久再搜，免得每个字母都重排一次 */
@@ -72,6 +87,12 @@ export class ExplorerPanel {
   private searchToken = 0;
   private searchTimer = 0;
   private renderQueued = false;
+
+  /** 拖完松手后浏览器还会补一个 click：吞掉它，不然落点那个文件夹会被点进去 */
+  private suppressClick = false;
+  /** 正在改名的那一行（换成了输入框）；收起时换回原来的行 */
+  private renaming: { row: HTMLElement; edit: HTMLElement; input: HTMLInputElement; busy: boolean } | null = null;
+  private statusTimer = 0;
 
   private readonly title: HTMLElement;
   private readonly upButton: HTMLButtonElement;
@@ -118,10 +139,16 @@ export class ExplorerPanel {
       else if (act === "collapse") host.collapse();
     });
     this.list.addEventListener("click", (event) => {
+      if (this.suppressClick) {
+        this.suppressClick = false;
+        return;
+      }
       const row = (event.target as HTMLElement).closest<HTMLElement>(".explorer-row");
-      if (row) this.activateRow(row);
+      if (row && !row.classList.contains("renaming")) this.activateRow(row);
     });
     this.list.addEventListener("keydown", (event) => this.onListKey(event));
+    this.list.addEventListener("contextmenu", (event) => this.onContextMenu(event));
+    this.list.addEventListener("mousedown", (event) => this.onRowMouseDown(event));
     this.searchInput.addEventListener("input", () => this.onQueryInput());
     this.searchInput.addEventListener("keydown", (event) => this.onSearchKey(event));
     this.clearButton.addEventListener("click", () => {
@@ -176,7 +203,8 @@ export class ExplorerPanel {
    * 搜索的索引留着不重建：每次切回窗口都把子文件夹重扫一遍、结果列表闪一下不值得；要最新的结果点刷新按钮
    */
   refresh(): void {
-    if (this.visible && this.dir) void this.load();
+    // 正在改名时不重列：列表一换输入框就没了
+    if (this.visible && this.dir && !this.renaming) void this.load();
   }
 
   focus(): void {
@@ -469,6 +497,27 @@ export class ExplorerPanel {
 
   /** 上下键在能点的行之间移动（最上面再往上回到搜索框），Backspace / Alt+↑ 回上一级 */
   private onListKey(event: KeyboardEvent): void {
+    // 改名输入框里的键归输入框
+    if ((event.target as HTMLElement).closest(".explorer-rename")) return;
+    if (event.key === "F2") {
+      const row = (event.target as HTMLElement).closest<HTMLElement>(".explorer-row");
+      if (row && this.canEdit(row)) {
+        event.preventDefault();
+        // 不让 main.ts 的 F2（重命名当前标签）也接到
+        event.stopPropagation();
+        this.startRename(row);
+      }
+      return;
+    }
+    if ((event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) && event.target instanceof HTMLElement) {
+      const row = event.target.closest<HTMLElement>(".explorer-row");
+      if (row) {
+        event.preventDefault();
+        const rect = row.getBoundingClientRect();
+        this.openRowMenu(row, rect.left + 24, rect.bottom);
+      }
+      return;
+    }
     if (event.key === "Backspace" || (event.altKey && event.key === "ArrowUp")) {
       event.preventDefault();
       this.goUp();
@@ -492,5 +541,245 @@ export class ExplorerPanel {
     const next =
       event.key === "Home" ? 0 : event.key === "End" ? rows.length - 1 : Math.min(Math.max(at + (event.key === "ArrowDown" ? 1 : -1), 0), rows.length - 1);
     rows[next].focus();
+  }
+
+  // ------------------------------------------------------------ 右键菜单
+
+  /** 能改名、能拖的行：「..」不行 */
+  private canEdit(row: HTMLElement): boolean {
+    return !!row.dataset.path && row.dataset.name !== "..";
+  }
+
+  private onContextMenu(event: MouseEvent): void {
+    event.preventDefault();
+    const row = (event.target as HTMLElement).closest<HTMLElement>(".explorer-row");
+    if (row?.classList.contains("renaming")) return;
+    if (row && this.canEdit(row)) {
+      this.openRowMenu(row, event.clientX, event.clientY);
+      return;
+    }
+    // 空白处、「..」：对当前文件夹
+    const dir = this.dir;
+    if (!dir) return;
+    showContextMenu(event.clientX, event.clientY, [
+      { label: REVEAL_LABEL, run: () => this.host.reveal(dir) },
+      { label: "复制文件夹路径", run: () => copyPath(dir) },
+      "-",
+      { label: "刷新", run: () => this.reload() },
+    ]);
+  }
+
+  private openRowMenu(row: HTMLElement, x: number, y: number): void {
+    const path = row.dataset.path!;
+    const kind = row.dataset.kind;
+    const entries: MenuEntry[] = [];
+    if (kind === "shader") entries.push({ label: "打开", run: () => this.host.openFile(path) });
+    else if (kind === "dir") entries.push({ label: "打开文件夹", run: () => this.activateRow(row) });
+    entries.push(
+      { label: "重命名…", keys: "F2", run: () => this.startRename(row) },
+      "-",
+      { label: REVEAL_LABEL, run: () => this.host.reveal(path) },
+      { label: "复制路径", run: () => copyPath(path) },
+    );
+    showContextMenu(x, y, entries);
+  }
+
+  /** 状态栏上临时显示一句（改名、移动失败的原因），几秒后换回原来的内容 */
+  private flash(message: string): void {
+    clearTimeout(this.statusTimer);
+    this.status.textContent = message;
+    this.status.hidden = false;
+    this.status.classList.add("warn");
+    this.statusTimer = window.setTimeout(() => {
+      if (this.searching) this.renderResults();
+      else this.status.hidden = true;
+    }, 4000);
+  }
+
+  /**
+   * 改名、移动，成功返回 null，失败返回原因。当前标签的「跟随」记录先换成新路径：
+   * 宿主改完标签路径会叫 follow，不换的话侧边栏会被拽进当前文件新的文件夹
+   */
+  private async movePath(from: string, to: string): Promise<string | null> {
+    const followed = this.followed;
+    if (followed) this.followed = remapPath(followed, from, to) ?? followed;
+    try {
+      await this.host.movePath(from, to);
+      return null;
+    } catch (err) {
+      this.followed = followed;
+      // Rust 侧给的是字符串；前端自己抛的是 Error，去掉「Error: 」前缀
+      return err instanceof Error ? err.message : String(err);
+    }
+  }
+
+  // ------------------------------------------------------------ 改名
+
+  /** 行里的名字换成输入框（文件默认选中扩展名前面那段）；回车确认，Esc 取消，点别处也算确认 */
+  private startRename(row: HTMLElement): void {
+    this.cancelRename();
+    const path = row.dataset.path!;
+    const name = row.dataset.name!;
+    const isDir = row.dataset.kind === "dir";
+    // 输入框不能放进 button 里（点、按空格会触发 button）：整行换成一个 div
+    const edit = document.createElement("div");
+    edit.className = `${row.className} renaming`;
+    edit.setAttribute("role", "listitem");
+    edit.dataset.path = path;
+    edit.append(row.querySelector(".explorer-icon")!.cloneNode(true));
+    const input = document.createElement("input");
+    input.className = "explorer-rename";
+    input.value = name;
+    input.spellcheck = false;
+    input.setAttribute("aria-label", "新名字");
+    edit.append(input);
+    row.replaceWith(edit);
+    this.renaming = { row, edit, input, busy: false };
+    input.focus();
+    input.setSelectionRange(...(isDir ? ([0, name.length] as [number, number]) : stemSelection(name)));
+
+    input.addEventListener("keydown", (event) => {
+      event.stopPropagation();
+      if (event.key === "Enter") {
+        event.preventDefault();
+        void this.commitRename(false);
+      } else if (event.key === "Escape") {
+        event.preventDefault();
+        this.cancelRename(true);
+      }
+    });
+    input.addEventListener("input", () => {
+      input.classList.remove("invalid");
+      input.title = "";
+    });
+    input.addEventListener("mousedown", (event) => event.stopPropagation());
+    input.addEventListener("click", (event) => event.stopPropagation());
+    input.addEventListener("contextmenu", (event) => event.stopPropagation());
+    input.addEventListener("blur", () => void this.commitRename(true));
+  }
+
+  /** 收起输入框，换回原来的行 */
+  private cancelRename(focusRow = false): void {
+    const current = this.renaming;
+    if (!current) return;
+    this.renaming = null;
+    if (current.edit.isConnected) current.edit.replaceWith(current.row);
+    if (focusRow) current.row.focus();
+  }
+
+  private async commitRename(fromBlur: boolean): Promise<void> {
+    const current = this.renaming;
+    if (!current || current.busy) return;
+    const { row, input } = current;
+    const from = row.dataset.path!;
+    const newName = input.value;
+    if (newName === row.dataset.name) return this.cancelRename(!fromBlur);
+
+    const fail = (message: string) => {
+      if (fromBlur) {
+        this.cancelRename();
+        this.flash(`没有重命名：${message}`);
+      } else {
+        input.classList.add("invalid");
+        input.title = message;
+        this.flash(message);
+        input.focus();
+      }
+    };
+    const invalid = fileNameError(newName);
+    if (invalid) return fail(invalid);
+    const parent = parentDir(from);
+    if (!parent) return fail("不能重命名根目录");
+    // 文件没写扩展名时沿用原来的（和标签改名一样）；文件夹照写的来
+    const to = row.dataset.kind === "dir" ? joinPath(parent, newName) : renamedPath(from, newName);
+
+    current.busy = true;
+    const error = await this.movePath(from, to);
+    if (error) {
+      current.busy = false;
+      if (this.renaming === current) fail(error);
+      else this.flash(`没有重命名：${error}`);
+      return;
+    }
+    if (this.renaming === current) this.renaming = null;
+    // 新名字在列表里的位置可能变了：重列，滚到改好的那个
+    this.indexDir = null;
+    await this.load(to.slice(Math.max(to.lastIndexOf("\\"), to.lastIndexOf("/")) + 1));
+    if (!fromBlur) this.list.querySelector<HTMLElement>(`button.explorer-row[data-path="${CSS.escape(to)}"]`)?.focus();
+  }
+
+  // ------------------------------------------------------------ 拖到文件夹里
+
+  /**
+   * 按住文件或文件夹拖到另一个文件夹（包括「..」）上松手：移进去。
+   * 用鼠标事件自己做，不用 HTML5 拖放：Tauri 开着拖文件进窗口（dragDropEnabled）时，Windows 上页面里的 HTML5 拖放不触发。
+   */
+  private onRowMouseDown(event: MouseEvent): void {
+    if (event.button !== 0 || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return;
+    const row = (event.target as HTMLElement).closest<HTMLElement>(".explorer-row");
+    if (!row || !this.canEdit(row) || row.classList.contains("renaming")) return;
+    const from = row.dataset.path!;
+    const startX = event.clientX;
+    const startY = event.clientY;
+    let ghost: HTMLElement | null = null;
+    let target: HTMLElement | null = null;
+
+    const setTarget = (next: HTMLElement | null) => {
+      if (next === target) return;
+      target?.classList.remove("drop-target");
+      target = next;
+      target?.classList.add("drop-target");
+    };
+    const onMove = (e: MouseEvent) => {
+      if (!ghost) {
+        if (Math.hypot(e.clientX - startX, e.clientY - startY) < DRAG_THRESHOLD) return;
+        ghost = document.createElement("div");
+        ghost.className = "explorer-drag-ghost";
+        ghost.textContent = row.dataset.name!;
+        document.body.append(ghost);
+        this.list.classList.add("dragging-file");
+      }
+      ghost.style.left = `${e.clientX + 12}px`;
+      ghost.style.top = `${e.clientY + 8}px`;
+      const rect = this.list.getBoundingClientRect();
+      if (e.clientY < rect.top + DRAG_SCROLL_EDGE) this.list.scrollTop -= 8;
+      else if (e.clientY > rect.bottom - DRAG_SCROLL_EDGE) this.list.scrollTop += 8;
+      const over = document.elementFromPoint(e.clientX, e.clientY)?.closest<HTMLElement>("button.explorer-row");
+      const ok = over && this.list.contains(over) && over !== row && over.dataset.kind === "dir" && !moveError(from, over.dataset.path!);
+      setTarget(ok ? over : null);
+    };
+    const finish = (drop: boolean) => {
+      window.removeEventListener("mousemove", onMove, true);
+      window.removeEventListener("mouseup", onUp, true);
+      window.removeEventListener("keydown", onKey, true);
+      window.removeEventListener("blur", onBlur);
+      const dest = drop ? target?.dataset.path : undefined;
+      setTarget(null);
+      this.list.classList.remove("dragging-file");
+      if (ghost) {
+        ghost.remove();
+        // 松手处的 click 不算点击
+        this.suppressClick = true;
+        setTimeout(() => (this.suppressClick = false), 0);
+      }
+      if (dest) {
+        void this.movePath(from, joinPath(dest, row.dataset.name!)).then((error) => {
+          if (error) this.flash(`没有移动：${error}`);
+          else this.reload();
+        });
+      }
+    };
+    const onUp = () => finish(true);
+    const onBlur = () => finish(false);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape" || !ghost) return;
+      e.preventDefault();
+      e.stopPropagation();
+      finish(false);
+    };
+    window.addEventListener("mousemove", onMove, true);
+    window.addEventListener("mouseup", onUp, true);
+    window.addEventListener("keydown", onKey, true);
+    window.addEventListener("blur", onBlur);
   }
 }

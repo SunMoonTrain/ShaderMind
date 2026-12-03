@@ -32,6 +32,32 @@ const TREE: Record<string, DirEntry[]> = {
   [`${DEMO_ROOT}\\textures`]: [],
 };
 
+const findKey = (path: string) => Object.keys(TREE).find((k) => k.toLowerCase() === path.replace(/[\\/]+$/, "").toLowerCase());
+const split = (path: string) => {
+  const cut = path.lastIndexOf("\\");
+  return [path.slice(0, cut), path.slice(cut + 1)] as const;
+};
+
+/** 假目录树里的改名、移动（试侧边栏的改名和拖放用）；目标已经在了就失败，和 Rust 侧一样 */
+export async function demoRename(from: string, to: string): Promise<void> {
+  const [fromDir, fromName] = split(from);
+  const [toDir, toName] = split(to);
+  const src = TREE[findKey(fromDir) ?? ""];
+  const dst = TREE[findKey(toDir) ?? ""];
+  const entry = src?.find((e) => e.name.toLowerCase() === fromName.toLowerCase());
+  if (!src || !dst || !entry) throw new Error(`（浏览器预览）找不到 ${from}`);
+  if (dst.some((e) => e !== entry && e.name.toLowerCase() === toName.toLowerCase())) throw new Error(`「${toName}」已经在了，没有覆盖`);
+  src.splice(src.indexOf(entry), 1);
+  dst.push({ ...entry, name: toName });
+  // 文件夹：底下的子树跟着换前缀
+  for (const key of Object.keys(TREE)) {
+    if (key.toLowerCase() === from.toLowerCase() || key.toLowerCase().startsWith(from.toLowerCase() + "\\")) {
+      TREE[to + key.slice(from.length)] = TREE[key];
+      delete TREE[key];
+    }
+  }
+}
+
 export async function demoListDir(path: string): Promise<DirEntry[]> {
   const key = Object.keys(TREE).find((k) => k.toLowerCase() === path.replace(/[\\/]+$/, "").toLowerCase());
   if (key) return TREE[key];

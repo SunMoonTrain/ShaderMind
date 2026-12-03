@@ -204,6 +204,11 @@ export function renameFile(from: string, to: string): Promise<void> {
   return invoke("rename_file", { from, to });
 }
 
+/** 在资源管理器（macOS 上是访达）里显示并选中这个文件或文件夹 */
+export function revealInFileManager(path: string): Promise<void> {
+  return invoke("reveal_in_file_manager", { path });
+}
+
 /** 把路径压成用于标题栏 / 槽位说明的短名字。 */
 export function baseName(path: string): string {
   const parts = path.split(/[\\/]/);

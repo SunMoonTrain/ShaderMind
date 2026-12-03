@@ -22,6 +22,7 @@ import {
   loadImageDataUrl,
   readTextFile,
   renameFile,
+  revealInFileManager,
   saveConfig,
   writeTextFile,
   type AppConfig,
@@ -29,7 +30,7 @@ import {
 import type { CourseView } from "./course/view";
 import { createEditor, cursorInfo, type CursorInfo } from "./editor";
 import { goToDefinition, navigateBack, navigateForward } from "./editor/definition";
-import { EXPLORER_WIDTH, SHADER_EXTENSIONS, clampWidth } from "./explorer";
+import { EXPLORER_WIDTH, SHADER_EXTENSIONS, clampWidth, remapPath } from "./explorer";
 import { connectFileOpens, tauriFileOpenBridge } from "./file-open";
 import { THEMES, applyThemeVariables, findTheme, type ThemeDef } from "./editor/themes";
 import type { FormulaTarget, FormulaView } from "./formula/view";
@@ -37,6 +38,7 @@ import { DEFAULT_SHADER, type ShaderDiagnostic } from "./glsl";
 import { CHANNEL_COUNT, Renderer, type FrameStats } from "./renderer";
 import { FONT_SIZE_RANGE, sanitizeSettings, type EditorSettings } from "./settings";
 import { compilingHint } from "./ui/compiling";
+import { REVEAL_LABEL, copyPath, showContextMenu } from "./ui/context-menu";
 import { gpuLostHint } from "./ui/gpu-lost";
 import { icon } from "./ui/icons";
 import { ExplorerPanel } from "./ui/explorer-panel";
@@ -741,6 +743,10 @@ async function main(): Promise<void> {
     node.addEventListener("dblclick", (event) => {
       if (!(event.target as HTMLElement).closest(".tab-rename, .tab-close")) startRename(tab);
     });
+    node.addEventListener("contextmenu", (event) => {
+      event.preventDefault();
+      if (!(event.target as HTMLElement).closest(".tab-rename")) openTabMenu(tab, event.clientX, event.clientY);
+    });
     close.addEventListener("mousedown", (event) => event.preventDefault());
     close.addEventListener("click", (event) => {
       event.stopPropagation();
@@ -1071,8 +1077,56 @@ async function main(): Promise<void> {
     if (renaming === current) cancelRename();
     hideRenameTip();
     updateFileLabel();
+    // 侧边栏正列着这个文件夹的话，换成新名字
+    explorer?.refresh();
     scheduleSave();
     if (!fromBlur) editor.focus();
+  }
+
+  /**
+   * 改名或移动文件、文件夹（侧边栏用）：打开着的标签路径跟着改（移动文件夹时，里面的文件也是）。
+   * 失败时抛出原因，标签不动。
+   */
+  async function movePath(from: string, to: string): Promise<void> {
+    const moved = tabs.filter((t) => t.path !== null && remapPath(t.path, from, to) !== null);
+    for (const tab of moved) {
+      const next = remapPath(tab.path!, from, to)!;
+      // 新路径已经在别的标签里开着（那个文件之前被删了、标签还留着）：不改，免得两个标签指着同一个文件
+      if (tabs.some((t) => !moved.includes(t) && t.path !== null && samePath(t.path, next))) {
+        throw new Error(`「${baseName(next)}」已经在另一个标签里打开了`);
+      }
+    }
+    await (explorerDemo ? explorerDemo.demoRename : renameFile)(from, to);
+    for (const tab of moved) tab.path = remapPath(tab.path!, from, to);
+    if (moved.length) {
+      updateFileLabel();
+      scheduleSave();
+    }
+  }
+
+  function reveal(path: string): void {
+    if (explorerDemo) return reportFileError(REVEAL_LABEL, "浏览器预览里打不开资源管理器");
+    revealInFileManager(path).catch((err) => reportFileError(REVEAL_LABEL, err));
+  }
+
+  /** 关掉除 keep 以外的标签；有未保存改动的照常一个个问 */
+  async function closeOtherTabs(keep: Tab): Promise<void> {
+    activate(keep);
+    for (const tab of tabs.filter((t) => t !== keep)) await closeTab(tab);
+  }
+
+  function openTabMenu(tab: Tab, x: number, y: number): void {
+    if (courseActive) return;
+    const saved = tab.path !== null;
+    showContextMenu(x, y, [
+      { label: saved ? "重命名…" : "另存为…", keys: saved ? "F2" : undefined, run: () => startRename(tab) },
+      "-",
+      { label: REVEAL_LABEL, disabled: !saved, run: () => tab.path && reveal(tab.path) },
+      { label: "复制路径", disabled: !saved, run: () => tab.path && copyPath(tab.path) },
+      "-",
+      { label: "关闭", keys: tab === active ? "Ctrl+W" : undefined, run: () => void closeTab(tab) },
+      { label: "关闭其他标签", disabled: tabs.length < 2, run: () => void closeOtherTabs(tab) },
+    ]);
   }
 
   // ------------------------------------------------------------ 播放控制
@@ -1492,6 +1546,8 @@ async function main(): Promise<void> {
       dirChanged: () => scheduleSave(),
       collapse: () => setExplorerOpen(false),
       focusEditor: () => editor.focus(),
+      movePath,
+      reveal,
     },
     active.path ? null : (config.explorerDir ?? explorerDemo?.DEMO_ROOT ?? null),
   );

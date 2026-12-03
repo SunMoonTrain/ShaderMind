@@ -72,6 +72,34 @@ export function joinPath(dir: string, name: string): string {
   return /[\\/]$/.test(dir) ? dir + name : dir + sep + name;
 }
 
+/** 比较用：斜杠统一成反斜杠、去掉末尾分隔符、不分大小写（和 tabs.ts 的 samePath 同一套规则） */
+const normPath = (p: string) => p.replace(/\//g, "\\").replace(/\\+$/, "").toLowerCase();
+
+/** path 就是 dir，或者在 dir 里面（任意层） */
+export function isInside(path: string, dir: string): boolean {
+  const p = normPath(path);
+  const d = normPath(dir);
+  return p === d || p.startsWith(d + "\\");
+}
+
+/**
+ * from 改名或移动成 to 之后，path 变成什么：就是 from 本身，或者在 from 这个文件夹里面的，换掉前面那段；
+ * 不受影响的返回 null。（重命名、移动以后更新打开着的标签用）
+ */
+export function remapPath(path: string, from: string, to: string): string | null {
+  if (!isInside(path, from)) return null;
+  const rest = path.replace(/[\\/]+$/, "").slice(from.replace(/[\\/]+$/, "").length);
+  return to.replace(/[\\/]+$/, "") + rest;
+}
+
+/** 把 from（文件或文件夹）移进 dir 之前检查：能移返回 null，不能返回给用户看的原因 */
+export function moveError(from: string, dir: string): string | null {
+  const parent = parentDir(from);
+  if (parent && normPath(parent) === normPath(dir)) return "已经在这个文件夹里了";
+  if (isInside(dir, from)) return "不能把文件夹移到它自己里面";
+  return null;
+}
+
 /** 标题上显示的文件夹名：最后一段；根就显示根本身（「C:\」「/」） */
 export function dirLabel(path: string): string {
   const trimmed = trimTrailing(path);

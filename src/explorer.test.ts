@@ -4,11 +4,14 @@ import {
   EXPLORER_WIDTH,
   dirLabel,
   dirOf,
+  isInside,
   isRoot,
   isShaderFile,
   joinPath,
   matchName,
+  moveError,
   parentDir,
+  remapPath,
   sanitizeExplorer,
   searchIndex,
   toItems,
@@ -231,5 +234,30 @@ describe("walkDir", () => {
     await walkDir("/fx", async (p) => (calls++, list(p)), { onEntries: () => {}, cancelled: () => calls >= 1 });
     expect(calls).toBe(1);
     await expect(walkDir("/nope", list, { onEntries: () => {} })).rejects.toThrow("拒绝访问");
+  });
+});
+
+describe("移动、改名后的路径", () => {
+  // 反斜杠路径用 String.raw 写，省得双写
+  const w = String.raw;
+
+  it("isInside：本身和里面的都算，名字前缀相同的不算", () => {
+    expect(isInside(w`C:\a\b\c.glsl`, w`C:\a\b`)).toBe(true);
+    expect(isInside(w`C:\a\b`, "c:/A/b/")).toBe(true);
+    expect(isInside(w`C:\a\bc\x.glsl`, w`C:\a\b`)).toBe(false);
+  });
+
+  it("remapPath：文件本身、文件夹里的文件换前缀，别的不动", () => {
+    expect(remapPath(w`C:\s\a.glsl`, w`C:\s\a.glsl`, w`C:\s\noise\a.glsl`)).toBe(w`C:\s\noise\a.glsl`);
+    expect(remapPath(w`C:\s\noise\deep\f.glsl`, w`c:\S\noise`, w`C:\s\lib\noise`)).toBe(w`C:\s\lib\noise\deep\f.glsl`);
+    expect(remapPath(w`C:\s\noisy.glsl`, w`C:\s\noise`, w`C:\s\x`)).toBeNull();
+  });
+
+  it("moveError：已经在那个文件夹里、移进自己里面都不行", () => {
+    expect(moveError(w`C:\s\a.glsl`, w`C:\s\noise`)).toBeNull();
+    expect(moveError(w`C:\s\noise\a.glsl`, w`C:\s`)).toBeNull();
+    expect(moveError(w`C:\s\a.glsl`, "C:/s/")).toBe("已经在这个文件夹里了");
+    expect(moveError(w`C:\s\noise`, w`C:\s\noise\deep`)).toBe("不能把文件夹移到它自己里面");
+    expect(moveError(w`C:\s\noise`, w`C:\s\noise`)).toBe("不能把文件夹移到它自己里面");
   });
 });
