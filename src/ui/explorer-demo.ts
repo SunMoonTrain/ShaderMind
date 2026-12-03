@@ -58,6 +58,18 @@ export async function demoRename(from: string, to: string): Promise<void> {
   }
 }
 
+/** 假目录树里的删除（试侧边栏的删除用） */
+export async function demoDelete(path: string): Promise<void> {
+  const [dir, name] = split(path);
+  const list = TREE[findKey(dir) ?? ""];
+  const entry = list?.find((e) => e.name.toLowerCase() === name.toLowerCase());
+  if (!list || !entry) throw new Error(`（浏览器预览）${path} 已经不在了`);
+  list.splice(list.indexOf(entry), 1);
+  for (const key of Object.keys(TREE)) {
+    if (key.toLowerCase() === path.toLowerCase() || key.toLowerCase().startsWith(path.toLowerCase() + "\\")) delete TREE[key];
+  }
+}
+
 export async function demoListDir(path: string): Promise<DirEntry[]> {
   const key = Object.keys(TREE).find((k) => k.toLowerCase() === path.replace(/[\\/]+$/, "").toLowerCase());
   if (key) return TREE[key];

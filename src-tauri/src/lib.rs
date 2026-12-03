@@ -194,6 +194,15 @@ fn rename_file(from: String, to: String) -> Result<(), String> {
     fs::rename(src, dst).map_err(|e| format!("重命名 {from} 失败：{e}"))
 }
 
+/// 删除文件或文件夹（侧边栏的删除）：移到回收站（macOS 废纸篓），不直接删掉，删错了还能找回来。
+#[tauri::command]
+fn move_to_trash(path: String) -> Result<(), String> {
+    if !Path::new(&path).try_exists().map_err(|e| format!("{e}"))? {
+        return Err(format!("{path} 已经不在了"));
+    }
+    trash::delete(&path).map_err(|e| format!("删除 {path} 失败：{e}"))
+}
+
 /// 在系统文件管理器里显示（Windows 资源管理器 / macOS 访达），打开它所在的文件夹并选中它。
 #[tauri::command]
 fn reveal_in_file_manager(path: String) -> Result<(), String> {
@@ -551,6 +560,7 @@ pub fn run() {
             copy_file,
             rename_file,
             reveal_in_file_manager,
+            move_to_trash,
             ai_key_status,
             ai_set_key,
             ai_delete_key,

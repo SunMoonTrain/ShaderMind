@@ -30,6 +30,8 @@ tokio = { version = "1", features = ["time", "sync", "macros"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 # 双击着色器文件时应用已经开着：交给已有窗口打开，不再起第二个进程
 tauri-plugin-single-instance = "2"
+# 侧边栏删除文件：移到回收站（macOS 废纸篓），删错了能找回来
+trash = "5.2.3"
 
 # macOS：把系统红绿灯摆进自绘工具栏（见 src/macos_titlebar.rs）
 [target.'cfg(target_os = "macos")'.dependencies]

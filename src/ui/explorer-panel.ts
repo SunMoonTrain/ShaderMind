@@ -45,6 +45,11 @@ export interface ExplorerHost {
   movePath(from: string, to: string): Promise<void>;
   /** 在资源管理器里显示并选中 */
   reveal(path: string): void;
+  /**
+   * 删除（移到回收站）：宿主先问用户，打开着的标签跟着处理。删了返回 true，用户取消返回 false；
+   * 删不了时抛出原因。
+   */
+  deletePath(path: string, isDir: boolean): Promise<boolean>;
 }
 
 /** 按下后移动超过这么多像素才算开始拖，免得点一下手抖就成了拖动 */
@@ -509,6 +514,15 @@ export class ExplorerPanel {
       }
       return;
     }
+    if (event.key === "Delete" && !event.ctrlKey && !event.altKey && !event.metaKey) {
+      const row = (event.target as HTMLElement).closest<HTMLElement>(".explorer-row");
+      if (row && this.canEdit(row)) {
+        event.preventDefault();
+        event.stopPropagation();
+        void this.deleteRow(row);
+      }
+      return;
+    }
     if ((event.key === "ContextMenu" || (event.shiftKey && event.key === "F10")) && event.target instanceof HTMLElement) {
       const row = event.target.closest<HTMLElement>(".explorer-row");
       if (row) {
@@ -580,8 +594,35 @@ export class ExplorerPanel {
       "-",
       { label: REVEAL_LABEL, run: () => this.host.reveal(path) },
       { label: "复制路径", run: () => copyPath(path) },
+      "-",
+      { label: "删除", keys: "Delete", run: () => void this.deleteRow(row) },
     );
     showContextMenu(x, y, entries);
+  }
+
+  /** 删除（移到回收站），删完重列，焦点放在原来位置上的那一行 */
+  private async deleteRow(row: HTMLElement): Promise<void> {
+    const path = row.dataset.path!;
+    const rows = [...this.list.querySelectorAll<HTMLElement>("button.explorer-row")];
+    const at = rows.indexOf(row);
+    const hadFocus = this.list.contains(document.activeElement);
+    let deleted: boolean;
+    try {
+      deleted = await this.host.deletePath(path, row.dataset.kind === "dir");
+    } catch (err) {
+      this.flash(`没有删除：${err instanceof Error ? err.message : String(err)}`);
+      return;
+    }
+    if (!deleted) {
+      if (hadFocus) row.focus();
+      return;
+    }
+    this.indexDir = null;
+    await this.load();
+    if (hadFocus) {
+      const next = [...this.list.querySelectorAll<HTMLElement>("button.explorer-row")];
+      (next[Math.min(at, next.length - 1)] ?? this.list).focus();
+    }
   }
 
   /** 状态栏上临时显示一句（改名、移动失败的原因），几秒后换回原来的内容 */

@@ -22,6 +22,7 @@ import {
   loadImageDataUrl,
   readTextFile,
   renameFile,
+  moveToTrash,
   revealInFileManager,
   saveConfig,
   writeTextFile,
@@ -30,7 +31,7 @@ import {
 import type { CourseView } from "./course/view";
 import { createEditor, cursorInfo, type CursorInfo } from "./editor";
 import { goToDefinition, navigateBack, navigateForward } from "./editor/definition";
-import { EXPLORER_WIDTH, SHADER_EXTENSIONS, clampWidth, remapPath } from "./explorer";
+import { EXPLORER_WIDTH, SHADER_EXTENSIONS, clampWidth, isInside, remapPath } from "./explorer";
 import { connectFileOpens, tauriFileOpenBridge } from "./file-open";
 import { THEMES, applyThemeVariables, findTheme, type ThemeDef } from "./editor/themes";
 import type { FormulaTarget, FormulaView } from "./formula/view";
@@ -1104,6 +1105,32 @@ async function main(): Promise<void> {
     }
   }
 
+  /**
+   * 删除文件或文件夹（侧边栏）：先问，再移到回收站。打开着的标签：没改动的关掉；有未保存改动的留着，
+   * 内容还在编辑器里，存一下就回来了。用户取消返回 false。
+   */
+  async function deletePath(path: string, isDir: boolean): Promise<boolean> {
+    if (courseActive) return false;
+    const affected = tabs.filter((t) => t.path !== null && isInside(t.path, path));
+    const dirty = affected.filter((t) => t.dirty);
+    const trash = IS_MAC ? "废纸篓" : "回收站";
+    const lines = [isDir ? `把文件夹「${baseName(path)}」和里面的所有内容移到${trash}？` : `把「${baseName(path)}」移到${trash}？`];
+    if (dirty.length) lines.push(`有 ${dirty.length} 个打开着的标签有未保存的改动，会留着不关，需要的话再存一次。`);
+    else if (affected.length) lines.push("打开着的标签会一起关掉。");
+    const message = lines.join("\n\n");
+    // 浏览器预览里没有 Tauri 的对话框
+    const yes = explorerDemo
+      ? window.confirm(message)
+      : await ask(message, { title: "删除", kind: "warning", okLabel: `移到${trash}`, cancelLabel: "取消" });
+    if (!yes) return false;
+    await (explorerDemo ? explorerDemo.demoDelete : moveToTrash)(path);
+    for (const tab of affected) {
+      // 等对话框期间可能被关掉、改了内容
+      if (tabs.includes(tab) && !tab.dirty) await closeTab(tab);
+    }
+    return true;
+  }
+
   function reveal(path: string): void {
     if (explorerDemo) return reportFileError(REVEAL_LABEL, "浏览器预览里打不开资源管理器");
     revealInFileManager(path).catch((err) => reportFileError(REVEAL_LABEL, err));
@@ -1548,6 +1575,7 @@ async function main(): Promise<void> {
       focusEditor: () => editor.focus(),
       movePath,
       reveal,
+      deletePath,
     },
     active.path ? null : (config.explorerDir ?? explorerDemo?.DEMO_ROOT ?? null),
   );

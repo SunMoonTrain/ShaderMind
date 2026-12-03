@@ -204,6 +204,11 @@ export function renameFile(from: string, to: string): Promise<void> {
   return invoke("rename_file", { from, to });
 }
 
+/** 删除文件或文件夹：移到回收站（macOS 上是废纸篓） */
+export function moveToTrash(path: string): Promise<void> {
+  return invoke("move_to_trash", { path });
+}
+
 /** 在资源管理器（macOS 上是访达）里显示并选中这个文件或文件夹 */
 export function revealInFileManager(path: string): Promise<void> {
   return invoke("reveal_in_file_manager", { path });
