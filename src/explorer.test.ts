@@ -15,6 +15,7 @@ import {
   sanitizeExplorer,
   searchIndex,
   toItems,
+  uniqueName,
   walkDir,
   type DirEntry,
   type IndexEntry,
@@ -259,5 +260,22 @@ describe("移动、改名后的路径", () => {
     expect(moveError(w`C:\s\a.glsl`, "C:/s/")).toBe("已经在这个文件夹里了");
     expect(moveError(w`C:\s\noise`, w`C:\s\noise\deep`)).toBe("不能把文件夹移到它自己里面");
     expect(moveError(w`C:\s\noise`, w`C:\s\noise`)).toBe("不能把文件夹移到它自己里面");
+  });
+});
+
+describe("uniqueName（同名时保留两者）", () => {
+  it("扩展名前加 (2)，被占了往上数，不分大小写", () => {
+    expect(uniqueName("wave.glsl", ["wave.glsl"])).toBe("wave (2).glsl");
+    expect(uniqueName("wave.glsl", ["wave.glsl", "WAVE (2).glsl"])).toBe("wave (3).glsl");
+  });
+
+  it("本来就带 (n) 的接着数，不叠成 (2) (2)", () => {
+    expect(uniqueName("wave (2).glsl", ["wave (2).glsl"])).toBe("wave (3).glsl");
+  });
+
+  it("文件夹、没有扩展名、点开头的名字", () => {
+    expect(uniqueName("lib.v2", ["lib.v2"], true)).toBe("lib.v2 (2)");
+    expect(uniqueName("README", ["README"])).toBe("README (2)");
+    expect(uniqueName(".env", [".env"])).toBe(".env (2)");
   });
 });

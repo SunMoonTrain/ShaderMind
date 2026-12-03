@@ -14,6 +14,7 @@ import {
   remapPath,
   searchIndex,
   toItems,
+  uniqueName,
   walkDir,
   type DirEntry,
   type ExplorerItem,
@@ -42,7 +43,12 @@ export interface ExplorerHost {
    * 改名或移动文件、文件夹（from、to 都是完整路径）；打开着的标签路径跟着改。
    * 目标已经在了等原因失败时抛出给用户看的原因。
    */
-  movePath(from: string, to: string): Promise<void>;
+  movePath(from: string, to: string, overwrite?: boolean): Promise<void>;
+  /**
+   * 拖进的文件夹里已经有同名的：问用户替换、保留两者还是取消。
+   * canReplace 为 false（任一边是文件夹）时没有「替换」
+   */
+  askMoveConflict(name: string, dir: string, canReplace: boolean): Promise<"replace" | "keep" | "cancel">;
   /** 在资源管理器里显示并选中 */
   reveal(path: string): void;
   /**
@@ -641,11 +647,11 @@ export class ExplorerPanel {
    * 改名、移动，成功返回 null，失败返回原因。当前标签的「跟随」记录先换成新路径：
    * 宿主改完标签路径会叫 follow，不换的话侧边栏会被拽进当前文件新的文件夹
    */
-  private async movePath(from: string, to: string): Promise<string | null> {
+  private async movePath(from: string, to: string, overwrite = false): Promise<string | null> {
     const followed = this.followed;
     if (followed) this.followed = remapPath(followed, from, to) ?? followed;
     try {
-      await this.host.movePath(from, to);
+      await this.host.movePath(from, to, overwrite);
       return null;
     } catch (err) {
       this.followed = followed;
@@ -751,6 +757,29 @@ export class ExplorerPanel {
 
   // ------------------------------------------------------------ 拖到文件夹里
 
+  /** 把 from（名字 name）移进 dir。那里已经有同名的就问：替换、保留两者（改名成「name (2)」）还是取消 */
+  private async dropInto(from: string, name: string, isDir: boolean, dir: string): Promise<void> {
+    let entries: DirEntry[];
+    try {
+      entries = await this.host.listDir(dir);
+    } catch (err) {
+      this.flash(`没有移动：${String(err)}`);
+      return;
+    }
+    let to = joinPath(dir, name);
+    let overwrite = false;
+    const clash = entries.find((e) => e.name.toLowerCase() === name.toLowerCase());
+    if (clash) {
+      const choice = await this.host.askMoveConflict(name, dirLabel(dir), !isDir && !clash.dir);
+      if (choice === "cancel") return;
+      if (choice === "replace") overwrite = true;
+      else to = joinPath(dir, uniqueName(name, entries.map((e) => e.name), isDir));
+    }
+    const error = await this.movePath(from, to, overwrite);
+    if (error) this.flash(`没有移动：${error}`);
+    else this.reload();
+  }
+
   /**
    * 按住文件或文件夹拖到另一个文件夹（包括「..」）上松手：移进去。
    * 用鼠标事件自己做，不用 HTML5 拖放：Tauri 开着拖文件进窗口（dragDropEnabled）时，Windows 上页面里的 HTML5 拖放不触发。
@@ -803,12 +832,7 @@ export class ExplorerPanel {
         this.suppressClick = true;
         setTimeout(() => (this.suppressClick = false), 0);
       }
-      if (dest) {
-        void this.movePath(from, joinPath(dest, row.dataset.name!)).then((error) => {
-          if (error) this.flash(`没有移动：${error}`);
-          else this.reload();
-        });
-      }
+      if (dest) void this.dropInto(from, row.dataset.name!, row.dataset.kind === "dir", dest);
     };
     const onUp = () => finish(true);
     const onBlur = () => finish(false);

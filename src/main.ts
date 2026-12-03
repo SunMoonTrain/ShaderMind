@@ -1088,21 +1088,51 @@ async function main(): Promise<void> {
    * 改名或移动文件、文件夹（侧边栏用）：打开着的标签路径跟着改（移动文件夹时，里面的文件也是）。
    * 失败时抛出原因，标签不动。
    */
-  async function movePath(from: string, to: string): Promise<void> {
+  async function movePath(from: string, to: string, overwrite = false): Promise<void> {
     const moved = tabs.filter((t) => t.path !== null && remapPath(t.path, from, to) !== null);
+    // 替换时，被替换的那个文件开着的标签：没改动的等移完关掉（文件已经换成别的了），有改动的不让替换
+    const replaced = overwrite ? tabs.filter((t) => !moved.includes(t) && t.path !== null && samePath(t.path, to)) : [];
+    if (replaced.some((t) => t.dirty)) {
+      throw new Error(`「${baseName(to)}」开着，还有未保存的改动：先保存或关掉再替换`);
+    }
     for (const tab of moved) {
       const next = remapPath(tab.path!, from, to)!;
       // 新路径已经在别的标签里开着（那个文件之前被删了、标签还留着）：不改，免得两个标签指着同一个文件
-      if (tabs.some((t) => !moved.includes(t) && t.path !== null && samePath(t.path, next))) {
+      if (tabs.some((t) => !moved.includes(t) && !replaced.includes(t) && t.path !== null && samePath(t.path, next))) {
         throw new Error(`「${baseName(next)}」已经在另一个标签里打开了`);
       }
     }
-    await (explorerDemo ? explorerDemo.demoRename : renameFile)(from, to);
+    await (explorerDemo ? explorerDemo.demoRename : renameFile)(from, to, overwrite);
+    for (const tab of replaced) if (tabs.includes(tab)) await closeTab(tab);
     for (const tab of moved) tab.path = remapPath(tab.path!, from, to);
     if (moved.length) {
       updateFileLabel();
       scheduleSave();
     }
+  }
+
+  /** 拖进的文件夹里有同名的：替换（原来的移到回收站）/ 保留两者 / 取消。任一边是文件夹时没有替换 */
+  async function askMoveConflict(name: string, dir: string, canReplace: boolean): Promise<"replace" | "keep" | "cancel"> {
+    const trash = IS_MAC ? "废纸篓" : "回收站";
+    const text =
+      `「${dir}」里已经有一个「${name}」了。\n\n` +
+      (canReplace ? `替换的话，原来那个会移到${trash}；保留两者的话，移过去的这个会改名。` : "同名的是文件夹，不能替换；保留两者的话，移过去的这个会改名。");
+    const REPLACE = "替换";
+    const KEEP = "保留两者";
+    if (explorerDemo) {
+      // 浏览器预览里没有 Tauri 的对话框：两个 confirm 凑合
+      if (canReplace && window.confirm(`${text}\n\n确定 = 替换`)) return "replace";
+      return window.confirm(`${text}\n\n确定 = 保留两者`) ? "keep" : "cancel";
+    }
+    const result = await message(text, {
+      title: "同名",
+      kind: "warning",
+      buttons: canReplace ? { yes: REPLACE, no: KEEP, cancel: "取消" } : { ok: KEEP, cancel: "取消" },
+    });
+    // 自定义按钮返回按钮上的字；以防某些平台返回的是 Yes / No / Ok，一起认
+    if (canReplace && (result === REPLACE || result === "Yes")) return "replace";
+    if (result === KEEP || (canReplace ? result === "No" : result === "Ok")) return "keep";
+    return "cancel";
   }
 
   /**
@@ -1574,6 +1604,7 @@ async function main(): Promise<void> {
       collapse: () => setExplorerOpen(false),
       focusEditor: () => editor.focus(),
       movePath,
+      askMoveConflict,
       reveal,
       deletePath,
     },

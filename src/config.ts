@@ -199,9 +199,12 @@ export function copyFile(from: string, to: string): Promise<void> {
   return invoke("copy_file", { from, to });
 }
 
-/** 重命名文件；目标已经在了就失败，不覆盖（只改大小写时照常改） */
-export function renameFile(from: string, to: string): Promise<void> {
-  return invoke("rename_file", { from, to });
+/**
+ * 重命名或移动文件、文件夹；目标已经在了就失败，不覆盖（只改大小写时照常改）。
+ * overwrite：目标是同名文件时，先把它移到回收站再改过去（两边都得是文件）
+ */
+export function renameFile(from: string, to: string, overwrite = false): Promise<void> {
+  return invoke("rename_file", { from, to, overwrite });
 }
 
 /** 删除文件或文件夹：移到回收站（macOS 上是废纸篓） */

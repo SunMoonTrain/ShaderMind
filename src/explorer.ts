@@ -100,6 +100,21 @@ export function moveError(from: string, dir: string): string | null {
   return null;
 }
 
+/**
+ * 「保留两者」时给移过去的那个起的新名字：和 Windows 资源管理器一样在扩展名前加「 (2)」「 (3)」……，
+ * 挑 taken 里没有的（不分大小写）。本来就带「 (n)」的接着往上数。文件夹不拆扩展名。
+ */
+export function uniqueName(name: string, taken: string[], isDir = false): string {
+  const used = new Set(taken.map((t) => t.toLowerCase()));
+  const dot = isDir ? -1 : name.lastIndexOf(".");
+  const ext = dot > 0 ? name.slice(dot) : "";
+  const stem = (dot > 0 ? name.slice(0, dot) : name).replace(/ \(\d+\)$/, "");
+  for (let n = 2; ; n++) {
+    const candidate = `${stem} (${n})${ext}`;
+    if (!used.has(candidate.toLowerCase())) return candidate;
+  }
+}
+
 /** 标题上显示的文件夹名：最后一段；根就显示根本身（「C:\」「/」） */
 export function dirLabel(path: string): string {
   const trimmed = trimTrailing(path);

@@ -184,12 +184,21 @@ fn copy_file(from: String, to: String) -> Result<(), String> {
 /// 重命名或移动文件、文件夹（标签改名、侧边栏改名和拖进子文件夹）；目标已经在了就报错，不覆盖。
 /// 目标和原文件是同一个文件时（Windows 上只改大小写，比如 a.glsl → A.glsl）照常改名。
 /// 先查再改之间别的程序抢先建了同名文件的话，fs::rename 在 Windows 上会覆盖它；编辑器里手动改名的场景不考虑这种竞争。
+///
+/// overwrite 为 true 时（侧边栏拖进文件夹、用户选了「替换」）：目标那个文件先移到回收站，再改过去。
+/// 只替换文件；任一边是文件夹时照样报错（合并文件夹不做）。
 #[tauri::command]
-fn rename_file(from: String, to: String) -> Result<(), String> {
+fn rename_file(from: String, to: String, overwrite: Option<bool>) -> Result<(), String> {
     let (src, dst) = (Path::new(&from), Path::new(&to));
     if dst.try_exists().map_err(|e| format!("{e}"))? && !same_file(src, dst) {
         let name = dst.file_name().map_or(to.clone(), |n| n.to_string_lossy().into_owned());
-        return Err(format!("「{name}」已经在了，没有覆盖"));
+        if !overwrite.unwrap_or(false) {
+            return Err(format!("「{name}」已经在了，没有覆盖"));
+        }
+        if src.is_dir() || dst.is_dir() {
+            return Err(format!("「{name}」是文件夹（或要移过去的是文件夹），不能替换"));
+        }
+        trash::delete(dst).map_err(|e| format!("替换前把原来的「{name}」移到回收站失败：{e}"))?;
     }
     fs::rename(src, dst).map_err(|e| format!("重命名 {from} 失败：{e}"))
 }

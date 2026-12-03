@@ -39,14 +39,19 @@ const split = (path: string) => {
 };
 
 /** 假目录树里的改名、移动（试侧边栏的改名和拖放用）；目标已经在了就失败，和 Rust 侧一样 */
-export async function demoRename(from: string, to: string): Promise<void> {
+export async function demoRename(from: string, to: string, overwrite = false): Promise<void> {
   const [fromDir, fromName] = split(from);
   const [toDir, toName] = split(to);
   const src = TREE[findKey(fromDir) ?? ""];
   const dst = TREE[findKey(toDir) ?? ""];
   const entry = src?.find((e) => e.name.toLowerCase() === fromName.toLowerCase());
   if (!src || !dst || !entry) throw new Error(`（浏览器预览）找不到 ${from}`);
-  if (dst.some((e) => e !== entry && e.name.toLowerCase() === toName.toLowerCase())) throw new Error(`「${toName}」已经在了，没有覆盖`);
+  const clash = dst.find((e) => e !== entry && e.name.toLowerCase() === toName.toLowerCase());
+  if (clash) {
+    if (!overwrite) throw new Error(`「${toName}」已经在了，没有覆盖`);
+    if (clash.dir || entry.dir) throw new Error(`「${toName}」是文件夹（或要移过去的是文件夹），不能替换`);
+    dst.splice(dst.indexOf(clash), 1);
+  }
   src.splice(src.indexOf(entry), 1);
   dst.push({ ...entry, name: toName });
   // 文件夹：底下的子树跟着换前缀
