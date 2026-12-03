@@ -21,6 +21,8 @@ interface FakeShader extends FakeObject {
 interface FakeProgram extends FakeObject {
   shaders: FakeShader[];
   linked: boolean;
+  /** 后台编译还要再问几次 COMPLETION_STATUS_KHR 才算编完 */
+  pollsLeft: number;
 }
 
 export interface FakeTexture extends FakeObject {
@@ -37,6 +39,7 @@ export class FakeGL {
   readonly VERTEX_SHADER = 0x8b31;
   readonly FRAGMENT_SHADER = 0x8b30;
   readonly COMPILE_STATUS = 0x8b81;
+  readonly COMPLETION_STATUS_KHR = 0x91b1;
   readonly LINK_STATUS = 0x8b82;
   readonly TEXTURE_2D = 0x0de1;
   readonly TEXTURE0 = 0x84c0;
@@ -70,6 +73,9 @@ export class FakeGL {
   /** 模拟「画的时候上下文丢了、isContextLost 还没变过来」：readPixels 一个字节也不写 */
   dropReadback = false;
   flipY = false;
+  /** 打开后提供 KHR_parallel_shader_compile：链接后要问 parallelPolls 次 COMPLETION_STATUS_KHR 才编完 */
+  parallel = false;
+  parallelPolls = 3;
   vao: FakeObject | null = null;
 
   private boundTexture: FakeTexture | null = null;
@@ -110,8 +116,10 @@ export class FakeGL {
     return this.lost;
   }
 
-  getExtension(name: string): { loseContext(): void; restoreContext(): boolean } | null {
-    if (this.lost || name !== "WEBGL_lose_context") return null;
+  getExtension(name: string): object | null {
+    if (this.lost) return null;
+    if (name === "KHR_parallel_shader_compile") return this.parallel ? { COMPLETION_STATUS_KHR: this.COMPLETION_STATUS_KHR } : null;
+    if (name !== "WEBGL_lose_context") return null;
     return { loseContext: () => this.loseContext(), restoreContext: () => this.restoreContext() };
   }
 
@@ -165,7 +173,7 @@ export class FakeGL {
   }
 
   createProgram(): FakeProgram | null {
-    return this.create<FakeProgram>({ shaders: [], linked: false });
+    return this.create<FakeProgram>({ shaders: [], linked: false, pollsLeft: 0 });
   }
 
   attachShader(program: FakeProgram | null, shader: FakeShader | null): void {
@@ -173,11 +181,15 @@ export class FakeGL {
   }
 
   linkProgram(program: FakeProgram | null): void {
-    if (this.usable(program, "linkProgram")) program.linked = program.shaders.length === 2 && program.shaders.every((s) => s.compiled);
+    if (!this.usable(program, "linkProgram")) return;
+    program.linked = program.shaders.length === 2 && program.shaders.every((s) => s.compiled);
+    program.pollsLeft = this.parallel ? this.parallelPolls : 0;
   }
 
-  getProgramParameter(program: FakeProgram | null, _pname: number): boolean | null {
-    return this.usable(program, "getProgramParameter") ? program.linked : null;
+  getProgramParameter(program: FakeProgram | null, pname: number): boolean | null {
+    if (!this.usable(program, "getProgramParameter")) return pname === this.COMPLETION_STATUS_KHR ? true : null;
+    if (pname === this.COMPLETION_STATUS_KHR) return program.pollsLeft-- <= 0;
+    return program.linked;
   }
 
   getProgramInfoLog(program: FakeProgram | null): string | null {

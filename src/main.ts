@@ -36,6 +36,7 @@ import type { FormulaTarget, FormulaView } from "./formula/view";
 import { DEFAULT_SHADER, type ShaderDiagnostic } from "./glsl";
 import { CHANNEL_COUNT, Renderer, type FrameStats } from "./renderer";
 import { FONT_SIZE_RANGE, sanitizeSettings, type EditorSettings } from "./settings";
+import { compilingHint } from "./ui/compiling";
 import { gpuLostHint } from "./ui/gpu-lost";
 import { icon } from "./ui/icons";
 import { ExplorerPanel } from "./ui/explorer-panel";
@@ -344,14 +345,49 @@ async function main(): Promise<void> {
     hydrateIcons(el.errors);
   }
 
-  function compileNow(): ShaderDiagnostic[] {
-    // 显卡上下文丢了编译不了：报错和公式视图先不动，恢复后 onContextChange 里再编
-    if (renderer.isContextLost()) return [];
-    const diagnostics = renderer.compile(editor.getSource());
+  function compiled(diagnostics: ShaderDiagnostic[]): void {
     if (!diagnostics.some((d) => d.severity === "error")) everCompiled = true;
     showDiagnostics(diagnostics);
     formula?.update();
+  }
+
+  // 后台编译超过这么久才弹「正在编译」，快的不闪一下
+  const COMPILING_HINT_DELAY = 300;
+  const compilingBox = compilingHint();
+  el.canvasWrap.append(compilingBox);
+  let compilingTimer = 0;
+  /** 每次编译加一：后台编译编完时号对不上，说明后面又编过，提示归后来的那次管 */
+  let compileTicket = 0;
+
+  function hideCompiling(): void {
+    clearTimeout(compilingTimer);
+    compilingBox.hidden = true;
+  }
+
+  function compileNow(): ShaderDiagnostic[] {
+    compileTicket++;
+    hideCompiling();
+    // 显卡上下文丢了编译不了：报错和公式视图先不动，恢复后 onContextChange 里再编
+    if (renderer.isContextLost()) return [];
+    const diagnostics = renderer.compile(editor.getSource());
+    compiled(diagnostics);
     return diagnostics;
+  }
+
+  /**
+   * 打开文件、换标签、启动时用：在后台编译，界面不卡；编得久就在预览上盖「正在编译」。
+   * 编完之前又编过别的（打字触发的编译、又换了标签），这次的结果丢掉。
+   */
+  function compileInBackground(): void {
+    const ticket = ++compileTicket;
+    hideCompiling();
+    if (renderer.isContextLost()) return;
+    compilingTimer = window.setTimeout(() => (compilingBox.hidden = false), COMPILING_HINT_DELAY);
+    void renderer.compileAsync(editor.getSource()).then((diagnostics) => {
+      if (ticket !== compileTicket) return;
+      hideCompiling();
+      if (diagnostics) compiled(diagnostics);
+    });
   }
 
   const scheduleCompile = debounce(compileNow, () => settings.compileDelay);
@@ -768,7 +804,7 @@ async function main(): Promise<void> {
     tab.scroll = undefined;
     updateFileLabel();
     revealActiveTab();
-    compileNow();
+    compileInBackground();
     scheduleSave();
   }
 
@@ -1603,7 +1639,7 @@ async function main(): Promise<void> {
   syncAssistant();
   syncFormula();
   syncCourseButton();
-  compileNow();
+  compileInBackground();
   renderer.start();
   editor.focus();
 

@@ -51,6 +51,13 @@ interface LinkedProgram {
   uniforms: Uniforms;
 }
 
+/** 已经发起、还没取结果的一次编译链接（见 startLink / finishLink） */
+interface PendingLink {
+  program: WebGLProgram;
+  stage: WebGLShader;
+  userLines: number;
+}
+
 /** 一个 program 是照哪段代码、哪种 alpha 处理编的：显卡上下文恢复后照着重新编译 */
 interface ProgramSource {
   source: string;
@@ -111,6 +118,12 @@ export class Renderer {
   private readonly gl: WebGL2RenderingContext;
   /** 内置的顶点着色器；显卡上下文丢了、还没重建时为 null */
   private vertexShader: WebGLShader | null = null;
+  /** KHR_parallel_shader_compile：有它才能在后台编译（compileAsync），没有就退回同步编译 */
+  private parallel: { readonly COMPLETION_STATUS_KHR: number } | null = null;
+  /** 每发起一次编译加一：后台编译编完时号对不上，说明后面又编过别的，结果作废 */
+  private compileGeneration = 0;
+  /** 第几个显卡上下文：后台编译到一半上下文丢了，旧对象不再碰 */
+  private contextEpoch = 0;
   private readonly channels: Channel[] = [];
 
   private program: WebGLProgram | null = null;
@@ -206,6 +219,8 @@ export class Renderer {
     if (vs === null) return null;
     if (typeof vs === "string") return "内置顶点着色器编译失败：" + vs;
     this.vertexShader = vs;
+    // 扩展对象跟着上下文走，恢复后要重新拿
+    this.parallel = gl.getExtension("KHR_parallel_shader_compile");
 
     // 绑定一个空 VAO；顶点数据完全由 gl_VertexID 生成，不需要任何属性。
     gl.bindVertexArray(gl.createVertexArray());
@@ -220,7 +235,10 @@ export class Renderer {
 
   /** 显卡上下文丢了：旧的 GL 对象跟着没了，不再用，也不再删（删别的上下文建的对象会报错） */
   private forget(): void {
+    this.contextEpoch++;
+    this.compileGeneration++;
     this.vertexShader = null;
+    this.parallel = null;
     this.program = null;
     this.uniforms = null;
     this.probe = null;
@@ -278,13 +296,59 @@ export class Renderer {
    * 显卡上下文丢了时什么也不做、返回空数组：画面和记下的代码都不动，宿主等 onContextChange 恢复后再编一遍。
    */
   compile(userSource: string): ShaderDiagnostic[] {
-    const linked = this.link(userSource, this.alphaMode);
+    this.compileGeneration++;
+    const alpha = this.alphaMode;
+    return this.adopt(this.link(userSource, alpha), userSource, alpha);
+  }
+
+  /**
+   * 和 compile 一样，但在后台编译：编译期间界面不卡，画面先照旧画上一份代码，编完再换上。
+   * 编完之前又 compile / compileAsync 过（或者显卡上下文丢了、渲染器拆了），这一次作废，返回 null，调用方什么也别做。
+   * 不支持 KHR_parallel_shader_compile 时退回同步编译。
+   */
+  compileAsync(userSource: string): Promise<ShaderDiagnostic[] | null> {
+    const gl = this.gl;
+    const ext = this.parallel;
+    if (!ext || !this.vertexShader || gl.isContextLost()) return Promise.resolve(this.compile(userSource));
+    const generation = ++this.compileGeneration;
+    const epoch = this.contextEpoch;
+    const alpha = this.alphaMode;
+    const pending = this.startLink(userSource, alpha);
+    if (!pending) return Promise.resolve([]);
+
+    return new Promise((resolve) => {
+      const poll = () => {
+        if (generation !== this.compileGeneration || this.disposed) {
+          if (epoch === this.contextEpoch && !gl.isContextLost()) {
+            gl.deleteShader(pending.stage);
+            gl.deleteProgram(pending.program);
+          }
+          resolve(null);
+          return;
+        }
+        // 用 setTimeout 不用 rAF：窗口最小化时 rAF 停了，编完的结果也要能接上
+        if (!gl.getProgramParameter(pending.program, ext.COMPLETION_STATUS_KHR)) {
+          setTimeout(poll, 16);
+          return;
+        }
+        resolve(this.adopt(this.finishLink(pending), userSource, alpha));
+      };
+      poll();
+    });
+  }
+
+  /** 编出来的 program 换上去；编不过原样返回诊断，上下文丢了（null）返回空数组 */
+  private adopt(
+    linked: LinkedProgram | ShaderDiagnostic[] | null,
+    userSource: string,
+    alpha: AlphaMode,
+  ): ShaderDiagnostic[] {
     if (!linked) return [];
     if (Array.isArray(linked)) return linked;
     if (this.program) this.gl.deleteProgram(this.program);
     this.program = linked.program;
     this.uniforms = linked.uniforms;
-    this.programSource = { source: userSource, alpha: this.alphaMode };
+    this.programSource = { source: userSource, alpha };
     return [];
   }
 
@@ -317,26 +381,21 @@ export class Renderer {
 
   /** 编译、链接一份用户代码。编不过返回诊断；显卡上下文丢了（之前就丢了，或者编到一半丢了）返回 null */
   private link(userSource: string, alpha: AlphaMode): LinkedProgram | ShaderDiagnostic[] | null {
+    const pending = this.startLink(userSource, alpha);
+    return pending && this.finishLink(pending);
+  }
+
+  /**
+   * 发起编译和链接，不等结果：中间不查任何状态，开着 KHR_parallel_shader_compile 时驱动就能在后台编。
+   * 显卡上下文丢了返回 null。
+   */
+  private startLink(userSource: string, alpha: AlphaMode): PendingLink | null {
     const gl = this.gl;
     if (!this.vertexShader || gl.isContextLost()) return null;
-    const userLines = userSource.split("\n").length;
-    const stage = this.compileStage(gl.FRAGMENT_SHADER, buildFragmentSource(userSource, alpha));
-    if (stage === null) return null;
-
-    if (typeof stage === "string") {
-      const diagnostics = parseShaderLog(stage, HEADER_LINES, userLines);
-      return diagnostics.length
-        ? diagnostics
-        : [
-            {
-              severity: "error",
-              line: null,
-              message: "片段着色器编译失败（驱动未给出原因）",
-              raw: stage,
-            },
-          ];
-    }
-
+    const stage = gl.createShader(gl.FRAGMENT_SHADER);
+    if (!stage) return null;
+    gl.shaderSource(stage, buildFragmentSource(userSource, alpha));
+    gl.compileShader(stage);
     // 上下文丢了时旧版浏览器会返回 null
     const program: WebGLProgram | null = gl.createProgram();
     if (!program) {
@@ -346,6 +405,29 @@ export class Renderer {
     gl.attachShader(program, this.vertexShader);
     gl.attachShader(program, stage);
     gl.linkProgram(program);
+    return { program, stage, userLines: userSource.split("\n").length };
+  }
+
+  /** 取编译、链接的结果（还没编完的话会等）。编不过返回诊断；显卡上下文丢了返回 null */
+  private finishLink({ program, stage, userLines }: PendingLink): LinkedProgram | ShaderDiagnostic[] | null {
+    const gl = this.gl;
+    if (!gl.getShaderParameter(stage, gl.COMPILE_STATUS)) {
+      const log = gl.getShaderInfoLog(stage) ?? "";
+      gl.deleteShader(stage);
+      gl.deleteProgram(program);
+      if (gl.isContextLost()) return null;
+      const diagnostics = parseShaderLog(log, HEADER_LINES, userLines);
+      return diagnostics.length
+        ? diagnostics
+        : [
+            {
+              severity: "error",
+              line: null,
+              message: "片段着色器编译失败（驱动未给出原因）",
+              raw: log,
+            },
+          ];
+    }
     gl.deleteShader(stage);
 
     if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {

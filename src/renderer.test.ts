@@ -202,3 +202,70 @@ describe("显卡上下文丢了", () => {
     expect(() => new Renderer(canvas as unknown as HTMLCanvasElement)).toThrow("当前环境不支持 WebGL2");
   });
 });
+
+describe("后台编译（compileAsync）", () => {
+  function setupParallel() {
+    const canvas = new FakeCanvas();
+    canvas.gl.parallel = true;
+    const renderer = new Renderer(canvas as unknown as HTMLCanvasElement);
+    return { gl: canvas.gl, renderer };
+  }
+
+  beforeEach(() => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }));
+  afterEach(() => vi.useRealTimers());
+
+  it("编完之前画面照旧画上一份，编完换上", async () => {
+    const { gl, renderer } = setupParallel();
+    renderer.compile(A);
+    renderer.start();
+    const result = renderer.compileAsync(B);
+    nextFrame(16);
+    expect(gl.draws.at(-1)).toContain("shader-a");
+    await vi.runAllTimersAsync();
+    expect(await result).toEqual([]);
+    nextFrame(32);
+    expect(gl.draws.at(-1)).toContain("shader-b");
+    expect(gl.misuse).toEqual([]);
+  });
+
+  it("编不过返回诊断，画面不动", async () => {
+    const { gl, renderer } = setupParallel();
+    renderer.compile(A);
+    renderer.start();
+    const result = renderer.compileAsync(BAD);
+    await vi.runAllTimersAsync();
+    expect((await result)?.length).toBeGreaterThan(0);
+    nextFrame(16);
+    expect(gl.draws.at(-1)).toContain("shader-a");
+  });
+
+  it("编完之前又编了别的：这次作废，返回 null，不会盖掉后来的", async () => {
+    const { gl, renderer } = setupParallel();
+    renderer.start();
+    const first = renderer.compileAsync(A);
+    expect(renderer.compile(B)).toEqual([]);
+    await vi.runAllTimersAsync();
+    expect(await first).toBeNull();
+    nextFrame(16);
+    expect(gl.draws.at(-1)).toContain("shader-b");
+    expect(gl.misuse).toEqual([]);
+  });
+
+  it("编到一半显卡上下文丢了：作废，不碰旧对象", async () => {
+    const { gl, renderer } = setupParallel();
+    const result = renderer.compileAsync(A);
+    gl.loseContext();
+    gl.restoreContext();
+    await vi.runAllTimersAsync();
+    expect(await result).toBeNull();
+    expect(gl.misuse).toEqual([]);
+  });
+
+  it("没有这个扩展时退回同步编译", async () => {
+    const { gl, renderer } = setup();
+    renderer.start();
+    expect(await renderer.compileAsync(A)).toEqual([]);
+    nextFrame(16);
+    expect(gl.draws.at(-1)).toContain("shader-a");
+  });
+});
