@@ -28,6 +28,7 @@ import {
 } from "./config";
 import type { CourseView } from "./course/view";
 import { createEditor, cursorInfo, type CursorInfo } from "./editor";
+import { goToDefinition, navigateBack, navigateForward } from "./editor/definition";
 import { EXPLORER_WIDTH, SHADER_EXTENSIONS, clampWidth } from "./explorer";
 import { connectFileOpens, tauriFileOpenBridge } from "./file-open";
 import { THEMES, applyThemeVariables, findTheme, type ThemeDef } from "./editor/themes";
@@ -1128,6 +1129,9 @@ async function main(): Promise<void> {
     { id: "edit.find", category: "编辑", title: "查找", keys: "Ctrl+F", aliases: "find search", run: inEditor(openSearchPanel) },
     { id: "edit.replace", category: "编辑", title: "替换", keys: "Ctrl+H", aliases: "replace", run: inEditor(openSearchPanel) },
     { id: "edit.gotoLine", category: "编辑", title: "跳转到行…", keys: "Ctrl+G", aliases: "goto line", run: inEditor(gotoLine) },
+    { id: "edit.definition", category: "编辑", title: "转到定义", keys: "F12", aliases: "go to definition symbol", run: inEditor(goToDefinition) },
+    { id: "edit.navBack", category: "编辑", title: "返回跳转前的位置", keys: "Alt+←", aliases: "go back navigate", run: inEditor(navigateBack) },
+    { id: "edit.navForward", category: "编辑", title: "前进到下一个位置", keys: "Alt+→", aliases: "go forward navigate", run: inEditor(navigateForward) },
     { id: "edit.comment", category: "编辑", title: "切换行注释", keys: "Ctrl+/", aliases: "comment", run: inEditor(toggleComment) },
     { id: "edit.selectAll", category: "编辑", title: "选中所有相同内容", keys: "Ctrl+Shift+L", aliases: "select occurrences", run: inEditor(selectSelectionMatches) },
     { id: "edit.complete", category: "编辑", title: "触发自动补全", keys: "Ctrl+Space", aliases: "suggest", run: inEditor(startCompletion) },

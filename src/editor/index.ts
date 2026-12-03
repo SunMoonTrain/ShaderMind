@@ -33,6 +33,7 @@ import { glslCompletionSource, glslHover } from "./completion";
 import { bracketColors, colorSwatches, fullHeightSelection, numberScrub, wrapIndent } from "./decorations";
 import { glsl } from "./glsl-language";
 import { valueSliders } from "./sliders";
+import { definitionNavigation } from "./definition";
 import { vscodeKeymap } from "./keymap";
 import { findTheme } from "./themes";
 
@@ -431,6 +432,7 @@ export function createEditor(options: EditorOptions): EditorHandle {
         glsl(),
         glslHover,
         numberScrub,
+        definitionNavigation,
         errorLineField,
         keymap.of(vscodeKeymap()),
         baseTheme,

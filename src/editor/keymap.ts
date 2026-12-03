@@ -20,6 +20,8 @@ import {
 import { EditorSelection, countColumn } from "@codemirror/state";
 import { type Command, type EditorView, type KeyBinding } from "@codemirror/view";
 
+import { goToDefinition, navigateBack, navigateForward } from "./definition";
+
 /** 在最上 / 最下的光标的上一行 / 下一行再加一个光标（VS Code 的 Ctrl+Alt+↑/↓）。 */
 function addCursorVertically(forward: boolean): Command {
   return (view: EditorView) => {
@@ -92,6 +94,11 @@ export function vscodeKeymap(): readonly KeyBinding[] {
     // 查找 / 跳转
     { key: "Mod-g", run: gotoLine, preventDefault: true },
     { key: "Mod-h", run: openSearchPanel, preventDefault: true },
+
+    // 转到定义 / 跳回来。要排在 defaultKeymap 前面：那里 Alt+←/→ 是按语法单元移动光标
+    { key: "F12", run: goToDefinition, preventDefault: true },
+    { key: "Alt-ArrowLeft", run: navigateBack, preventDefault: true },
+    { key: "Alt-ArrowRight", run: navigateForward, preventDefault: true },
 
     ...closeBracketsKeymap,
     ...searchKeymap,

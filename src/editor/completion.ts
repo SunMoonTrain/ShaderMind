@@ -82,7 +82,7 @@ interface UserSymbol {
 }
 
 /** 把注释替换成等长空白，保持偏移和行号不变。 */
-function stripComments(src: string): string {
+export function stripComments(src: string): string {
   return src.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, (m) => m.replace(/[^\n]/g, " "));
 }
 
@@ -128,6 +128,32 @@ export function collectUserSymbols(source: string): UserSymbol[] {
   cacheSource = source;
   cacheSymbols = [...seen.values()];
   return cacheSymbols;
+}
+
+/** 一处声明：name 在源码里的起止偏移（函数定义、#define、struct、变量和参数）。 */
+export interface Declaration {
+  name: string;
+  from: number;
+  to: number;
+}
+
+/**
+ * 列出源码里所有的声明（同名的都留着，按位置排好），跳转到定义用。
+ * 和 collectUserSymbols 用的是同一套正则，所以认得的东西一样。
+ */
+export function collectDeclarations(source: string): Declaration[] {
+  const src = stripComments(source);
+  const out: Declaration[] = [];
+  const push = (name: string, matchIndex: number, matchText: string, after: number) => {
+    const from = matchIndex + matchText.indexOf(name, after);
+    out.push({ name, from, to: from + name.length });
+  };
+  let m: RegExpExecArray | null;
+  for (FN_DEF.lastIndex = 0; (m = FN_DEF.exec(src)); ) push(m[2], m.index, m[0], m[1].length);
+  for (DEFINE.lastIndex = 0; (m = DEFINE.exec(src)); ) push(m[1], m.index, m[0], m[0].indexOf("define") + 6);
+  for (STRUCT.lastIndex = 0; (m = STRUCT.exec(src)); ) push(m[1], m.index, m[0], 6);
+  for (VAR_DECL.lastIndex = 0; (m = VAR_DECL.exec(src)); ) push(m[3], m.index, m[0], m[0].indexOf(m[2]) + m[2].length);
+  return out.sort((a, b) => a.from - b.from);
 }
 
 // ------------------------------------------------------------------ 补全
