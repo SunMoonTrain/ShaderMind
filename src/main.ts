@@ -42,6 +42,8 @@ import { CHANNEL_COUNT, Renderer, type FrameStats } from "./renderer";
 import { FONT_SIZE_RANGE, sanitizeSettings, type EditorSettings } from "./settings";
 import { compilingHint } from "./ui/compiling";
 import { REVEAL_LABEL, copyPath, showContextMenu } from "./ui/context-menu";
+import { chipHue, chipLetters } from "./ui/file-chip";
+import { installTooltips } from "./ui/tooltip";
 import { gpuLostHint } from "./ui/gpu-lost";
 import { icon } from "./ui/icons";
 import { ExplorerPanel } from "./ui/explorer-panel";
@@ -84,9 +86,11 @@ const el = {
   workspace: document.querySelector<HTMLElement>(".workspace")!,
   splitter: $("splitter"),
   channels: $("channels"),
-  btnOpen: $<HTMLButtonElement>("btn-open"),
-  btnSave: $<HTMLButtonElement>("btn-save"),
-  btnSaveAs: $<HTMLButtonElement>("btn-save-as"),
+  fileWidget: $<HTMLButtonElement>("file-widget"),
+  fileChip: $("file-chip"),
+  fileName: $("file-name"),
+  fileDirty: $("file-dirty"),
+  viewSwitch: $("view-switch"),
   btnPause: $<HTMLButtonElement>("btn-pause"),
   btnReset: $<HTMLButtonElement>("btn-reset"),
   btnPalette: $<HTMLButtonElement>("btn-palette"),
@@ -94,7 +98,6 @@ const el = {
   winMin: $<HTMLButtonElement>("win-min"),
   winMax: $<HTMLButtonElement>("win-max"),
   winClose: $<HTMLButtonElement>("win-close"),
-  ccText: $("cc-text"),
   tabs: document.querySelector<HTMLElement>(".tabs")!,
   sbProblems: $<HTMLButtonElement>("sb-problems"),
   sbErrors: $("sb-errors"),
@@ -180,6 +183,7 @@ async function main(): Promise<void> {
   applyTheme(findTheme(settings.theme));
   await setWindowBackground();
   hydrateIcons();
+  installTooltips();
 
   let renderer: Renderer;
   try {
@@ -478,26 +482,34 @@ async function main(): Promise<void> {
   let formulaLoading = false;
   let formulaButton: HTMLButtonElement | null = null;
 
-  /** 工具栏上的「公式」按钮：开关打开时才有，开关关闭时界面上什么都不多 */
+  /** 顶栏右边那组分段按钮里的一个（「公式」「课程」）：图标 + 短文字，开着时用主色底（.on） */
+  function viewSwitchButton(id: string, iconName: string, label: string, title: string, onClick: () => void): HTMLButtonElement {
+    const button = document.createElement("button");
+    button.id = id;
+    button.className = "seg";
+    button.title = title;
+    button.innerHTML = `${icon(iconName)}<span>${label}</span>`;
+    // 不抢焦点：点完还能接着在编辑器里打字
+    button.addEventListener("mousedown", (event) => event.preventDefault());
+    button.addEventListener("click", onClick);
+    return button;
+  }
+
+  /** 顶栏上的「公式」按钮：开关打开时才有，开关关闭时界面上什么都不多。两个按钮都没有时整组藏起来 */
   function syncFormulaButton(): void {
     if (!settings.formulaView) {
       formulaButton?.remove();
       formulaButton = null;
-      return;
+    } else {
+      if (!formulaButton) {
+        formulaButton = viewSwitchButton("btn-formula", "formula", "公式", "打开 / 关闭公式视图", () => setFormulaOpen(!formulaOpen));
+        // 「公式」总在「课程」前面
+        el.viewSwitch.prepend(formulaButton);
+      }
+      formulaButton.classList.toggle("on", formulaOpen);
+      formulaButton.setAttribute("aria-pressed", String(formulaOpen));
     }
-    if (!formulaButton) {
-      formulaButton = document.createElement("button");
-      formulaButton.id = "btn-formula";
-      formulaButton.className = "tool";
-      formulaButton.title = "打开 / 关闭公式视图";
-      formulaButton.innerHTML = `${icon("formula")}<span>公式</span>`;
-      // 不抢焦点：点完还能接着在编辑器里打字
-      formulaButton.addEventListener("mousedown", (event) => event.preventDefault());
-      formulaButton.addEventListener("click", () => setFormulaOpen(!formulaOpen));
-      el.btnSettings.before(formulaButton);
-    }
-    formulaButton.classList.toggle("active", formulaOpen);
-    formulaButton.setAttribute("aria-pressed", String(formulaOpen));
+    el.viewSwitch.hidden = el.viewSwitch.childElementCount === 0;
   }
 
   function setFormulaOpen(open: boolean): void {
@@ -576,28 +588,23 @@ async function main(): Promise<void> {
   const inTauri = "__TAURI_INTERNALS__" in window;
   let courseLoading = false;
   let courseButton: HTMLButtonElement | null = null;
-  /** 课程模式里禁用：课程盖住了整个工作区，侧边栏跟着藏起来 */
-  const fileButtons = [el.btnOpen, el.btnSave, el.btnSaveAs, el.btnExplorer];
+  /** 课程模式里禁用：课程盖住了整个工作区，侧边栏跟着藏起来（打开 / 保存 / 另存为在文件小部件的菜单里，那里也是禁用的） */
+  const fileButtons = [el.btnExplorer];
 
-  /** 工具栏上的「课程」按钮：开关打开时才有，开关关闭时界面上什么都不多 */
+  /** 顶栏上的「课程」按钮：开关打开时才有，开关关闭时界面上什么都不多 */
   function syncCourseButton(): void {
     if (!settings.courseMode) {
       courseButton?.remove();
       courseButton = null;
-      return;
+    } else {
+      if (!courseButton) {
+        courseButton = viewSwitchButton("btn-course", "course", "课程", "进入 / 退出课程模式", () => (courseActive ? exitCourse() : void enterCourse()));
+        el.viewSwitch.append(courseButton);
+      }
+      courseButton.classList.toggle("on", courseActive);
+      courseButton.setAttribute("aria-pressed", String(courseActive));
     }
-    if (!courseButton) {
-      courseButton = document.createElement("button");
-      courseButton.id = "btn-course";
-      courseButton.className = "tool";
-      courseButton.title = "进入 / 退出课程模式";
-      courseButton.innerHTML = `${icon("course")}<span>课程</span>`;
-      courseButton.addEventListener("mousedown", (event) => event.preventDefault());
-      courseButton.addEventListener("click", () => (courseActive ? exitCourse() : void enterCourse()));
-      el.btnSettings.before(courseButton);
-    }
-    courseButton.classList.toggle("active", courseActive);
-    courseButton.setAttribute("aria-pressed", String(courseActive));
+    el.viewSwitch.hidden = el.viewSwitch.childElementCount === 0;
   }
 
   /** 按开关挂上 / 拆掉课程模式。关闭时不加载课程的代码，也不扫描课程文件夹 */
@@ -650,6 +657,7 @@ async function main(): Promise<void> {
           onPauseChanged: updatePauseButton,
           onCompiled: () => formula?.update(),
           onLessonPageChange: () => syncFormula(),
+          onFileChange: updateFileWidget,
         });
       } catch (err) {
         reportFileError("加载课程模式", err);
@@ -667,6 +675,7 @@ async function main(): Promise<void> {
     syncFormula();
     syncCourseButton();
     updatePauseButton();
+    updateFileWidget();
     if (inTauri && !settings.courseDir) void chooseCourseDir();
   }
 
@@ -680,6 +689,7 @@ async function main(): Promise<void> {
     syncFormula();
     syncCourseButton();
     updatePauseButton();
+    updateFileWidget();
     showCursor(cursorInfo(editor.view.state));
     editor.focus();
   }
@@ -776,17 +786,60 @@ async function main(): Promise<void> {
     tabEls.get(active)?.scrollIntoView({ block: "nearest", inline: "nearest" });
   }
 
-  /** 当前文件变了（换了标签、改了名、保存了、第一次改动）：标签、状态栏、标题栏跟着变 */
+  /**
+   * 顶栏的文件小部件：彩色方块（名字前两个字母，颜色由名字哈希出来）+ 名字 + 未保存的点。
+   * 自由模式是当前标签的文件；课程模式里没有文件，显示的是课页上这道题（在课程地图上就写「课程地图」）。
+   */
+  function updateFileWidget(): void {
+    const lesson = courseActive ? (course?.fileLabel ?? null) : null;
+    const name = courseActive ? (lesson?.name ?? "课程地图") : tabName(active);
+    // 方块的字母和颜色：课页上跟着这一节走，换题不变色
+    const key = courseActive ? (lesson?.key ?? name) : name;
+    el.fileChip.textContent = chipLetters(key);
+    el.fileChip.style.setProperty("--file-hue", String(chipHue(key)));
+    el.fileName.textContent = name;
+    // 未保存的点用 CSS 画：文字「●」跟着字体走，在中文字体里又大又粗
+    el.fileDirty.hidden = courseActive || !active.dirty;
+    el.fileWidget.title = courseActive ? (lesson?.title ?? "课程模式") : (active.path ?? "尚未保存到文件");
+  }
+
+  /** 文件小部件的下拉菜单：打开、保存、另存为。课程模式里不打开、不保存文件（代码自动存进进度），三项都禁用 */
+  let fileMenuClosedAt = 0;
+  /** 这一下点击的 mousedown 刚把菜单关掉：菜单开着时点小部件是关，不要马上又打开 */
+  let fileMenuSwallowClick = false;
+  el.fileWidget.addEventListener("mousedown", () => {
+    // 菜单自己的监听挂在 window 的捕获阶段，比这里先跑：同一次按下里关的，时间差接近 0
+    fileMenuSwallowClick = performance.now() - fileMenuClosedAt < 30;
+  });
+  function openFileMenu(): void {
+    if (fileMenuSwallowClick) {
+      fileMenuSwallowClick = false;
+      return;
+    }
+    const rect = el.fileWidget.getBoundingClientRect();
+    el.fileWidget.setAttribute("aria-expanded", "true");
+    showContextMenu(
+      rect.left,
+      rect.bottom + 4,
+      [
+        { label: "打开…", keys: "Ctrl+O", disabled: courseActive, run: () => void openShader() },
+        { label: "保存", keys: "Ctrl+S", disabled: courseActive, run: () => void saveShader(false) },
+        { label: "另存为…", keys: "Ctrl+Shift+S", disabled: courseActive, run: () => void saveShader(true) },
+      ],
+      () => {
+        fileMenuClosedAt = performance.now();
+        el.fileWidget.setAttribute("aria-expanded", "false");
+      },
+    );
+  }
+
+  /** 当前文件变了（换了标签、改了名、保存了、第一次改动）：标签、状态栏、顶栏、窗口标题跟着变 */
   function updateFileLabel(): void {
     for (const tab of tabs) syncTabEl(tab);
     const name = tabName(active);
     el.sbPath.textContent = active.path ?? "";
     explorer?.follow(active.path);
-    // 未保存的点用 CSS 画：文字「●」跟着字体走，在中文字体里又大又粗
-    const dirtyDot = document.createElement("span");
-    dirtyDot.className = "cc-dirty";
-    dirtyDot.title = "有未保存的改动";
-    el.ccText.replaceChildren(name, ...(active.dirty ? [dirtyDot] : []), " — ShaderMind");
+    updateFileWidget();
     try {
       void getCurrentWindow().setTitle(`${active.dirty ? "● " : ""}${name} — ShaderMind`);
     } catch {
@@ -1329,9 +1382,7 @@ async function main(): Promise<void> {
 
   // ------------------------------------------------------------ 界面事件
 
-  el.btnOpen.addEventListener("click", () => void openShader());
-  el.btnSave.addEventListener("click", () => void saveShader(false));
-  el.btnSaveAs.addEventListener("click", () => void saveShader(true));
+  el.fileWidget.addEventListener("click", openFileMenu);
   el.btnPause.addEventListener("click", togglePause);
   el.btnReset.addEventListener("click", resetTime);
   el.btnPalette.addEventListener("click", () => palette.open());

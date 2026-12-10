@@ -94,8 +94,9 @@
   --win-close-active: #b22a1b;
   --win-close-fg: #ffffff;
 
-  /* 文件小部件的彩色方块：颜色由文件名哈希出色相（--file-hue），饱和度和亮度固定 */
-  --file-chip-bg: hsl(var(--file-hue, 210) 58% 46%);
+  /* 文件小部件的彩色方块：色相由文件名哈希出来（--file-hue，写在方块自己身上），饱和度和亮度固定 */
+  --file-chip-sat: 58%;
+  --file-chip-light: 46%;
   --file-chip-fg: #ffffff;
 }
 

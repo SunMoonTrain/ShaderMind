@@ -38,6 +38,7 @@ import {
   USE_LABELS,
   exerciseConfig,
   tagsLabel,
+  templateFile,
   toleranceFor,
   type ExerciseKey,
   type LessonTags,
@@ -77,6 +78,8 @@ export interface CourseHost {
   onCompiled(): void;
   /** 进了课页或回了地图：公式视图跟着出现或藏起来（见 formulaTarget） */
   onLessonPageChange(): void;
+  /** 换了题、进了课页或回了地图：顶栏的文件小部件跟着换（见 fileLabel） */
+  onFileChange(): void;
 }
 
 type Tab = "example" | ExerciseKey;
@@ -326,6 +329,21 @@ export class CourseView {
     return this.visible && this.onLessonPage ? this.formula : null;
   }
 
+  /**
+   * 顶栏文件小部件在课页上显示的：name 是「这一节 / 这道题的文件」，key 决定彩色方块的字母和颜色（一节一个，换题不变），
+   * title 是悬停提示。在课程地图上为 null。
+   */
+  get fileLabel(): { name: string; key: string; title: string } | null {
+    if (!this.onLessonPage || !this.lesson) return null;
+    const { entry } = this.lesson;
+    const file = this.tab === "example" ? "example.glsl" : templateFile(this.tab);
+    return {
+      name: `${entry.id}/${file}`,
+      key: entry.id,
+      title: `第 ${entry.level} 级 · 第 ${entry.index} 节「${entry.meta.title}」\n课程模式里代码自动存进进度，不用保存`,
+    };
+  }
+
   goToLine(line: number): void {
     this.editor.goToLine(line);
   }
@@ -460,6 +478,7 @@ export class CourseView {
     this.renderMap();
     // 地图上没有编辑器：公式浮窗藏起来，探针退出
     this.host.onLessonPageChange();
+    this.host.onFileChange();
   }
 
   /** keepScroll：只是换了筛选，地图停在原来滚到的地方 */
@@ -713,6 +732,7 @@ export class CourseView {
       code = saved;
     }
     this.tab = tab;
+    this.host.onFileChange();
     this.hintsShown = 0;
     this.verdict = null;
     this.result.textContent = "";

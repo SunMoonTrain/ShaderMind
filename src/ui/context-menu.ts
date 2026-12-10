@@ -1,5 +1,5 @@
 /**
- * 右键菜单（标签、文件浏览侧边栏用）。同一时间只开一个：点别处、按 Esc、窗口失焦、滚动时关掉。
+ * 右键菜单（标签、文件浏览侧边栏用），顶栏文件小部件的下拉菜单也是它。同一时间只开一个：点别处、按 Esc、窗口失焦、滚动时关掉。
  * 上下键选、回车执行，和系统菜单一样。
  */
 
@@ -28,8 +28,8 @@ export function closeContextMenu(): void {
   current?.close();
 }
 
-/** 在 (x, y) 处打开菜单（视口坐标）；放不下时往左、往上挪 */
-export function showContextMenu(x: number, y: number, entries: MenuEntry[]): void {
+/** 在 (x, y) 处打开菜单（视口坐标）；放不下时往左、往上挪。onClose：菜单关掉时调一次（下拉按钮用来还原自己的状态） */
+export function showContextMenu(x: number, y: number, entries: MenuEntry[], onClose?: () => void): void {
   closeContextMenu();
   const previousFocus = document.activeElement as HTMLElement | null;
   const menu = document.createElement("div");
@@ -112,6 +112,7 @@ export function showContextMenu(x: number, y: number, entries: MenuEntry[]): voi
     window.removeEventListener("blur", onDismiss);
     window.removeEventListener("resize", onDismiss);
     window.removeEventListener("wheel", onDismiss, true);
+    onClose?.();
     if (restoreFocus) previousFocus?.focus?.();
   }
 

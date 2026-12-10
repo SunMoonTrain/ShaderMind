@@ -72,80 +72,122 @@ kbd {
 ::-webkit-scrollbar-thumb:hover { background-color: color-mix(in srgb, var(--text-secondary) 45%, transparent); }
 ::-webkit-scrollbar-corner { background: transparent; }
 
-/* ================================================================ 工具栏 */
+/* ================================================================ 顶栏 */
 
+/* 兼作标题栏：空白处可拖动窗口。左、右两组各占一半宽，中间的搜索框才落在窗口正中 */
 .toolbar {
   display: flex;
   align-items: center;
-  gap: var(--space-6);
+  gap: var(--space-8);
   padding: 0 0 0 var(--space-12);
   background: var(--bg-base);
   user-select: none;
 }
-.brand {
+.topbar-left, .topbar-right {
+  flex: 1 1 0;
+  min-width: 0;
+  align-self: stretch;
   display: flex;
   align-items: center;
-  gap: var(--space-8);
-  margin-right: var(--space-10);
-  font-weight: 600;
-  letter-spacing: .2px;
+  gap: var(--space-6);
 }
+.topbar-right { justify-content: flex-end; }
 /* 和应用图标同一张图，都由 scripts/render-icon.mjs 生成 */
-.brand-mark { display: block; width: 20px; height: 20px; }
+.brand-mark { flex: none; display: block; width: 20px; height: 20px; margin-right: var(--space-4); }
 .tool-group { display: flex; gap: var(--space-2); }
-.tool-group.right { margin-left: 0; }
-.tool-sep { width: 1px; height: 18px; background: var(--border); margin: 0 var(--space-4); }
+
+/* 文件小部件：一个胶囊，里面是彩色方块 + 文件名 + 未保存的点 + 下拉箭头 */
+.file-widget {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-8);
+  min-width: 0;
+  height: var(--control-md);
+  padding: 0 var(--space-8) 0 var(--space-6);
+  border-radius: var(--radius-pill);
+  font-size: var(--fs-md);
+}
+.file-widget:hover, .file-widget[aria-expanded="true"] { background: var(--bg-hover); }
+/* 整个界面里只有它不是灰阶也不是主色：颜色由文件名哈希出来（--file-hue，main.ts 写） */
+.file-chip {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: var(--control-xs);
+  height: var(--control-xs);
+  border-radius: var(--radius-sm);
+  font: 600 var(--fs-2xs)/1 var(--font-ui);
+  color: var(--file-chip-fg);
+  background: hsl(var(--file-hue, 210) var(--file-chip-sat) var(--file-chip-light));
+}
+.file-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-dirty { flex: none; width: 6px; height: 6px; border-radius: var(--radius-round); background: var(--text-secondary); }
+.file-dirty[hidden] { display: none; }
+.file-caret { flex: none; color: var(--text-secondary); }
 
 .tool {
+  flex: none;
   display: inline-flex;
   align-items: center;
   gap: var(--space-6);
-  height: 28px;
-  padding: 0 var(--space-10);
+  height: var(--control-md);
+  padding: 0 var(--space-8);
   border-radius: var(--radius-md);
   color: var(--text-primary);
   font-size: var(--fs-md);
   white-space: nowrap;
 }
-.tool.icon-only { width: 30px; padding: 0; justify-content: center; }
-.tool:hover { background: var(--bg-hover); }
-.tool:active { background: color-mix(in srgb, var(--bg-hover) 60%, var(--border)); }
-.tool .icon { opacity: .9; }
-.tool.active { color: var(--accent-text); background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.tool.icon-only { width: var(--control-md); padding: 0; justify-content: center; color: var(--text-secondary); }
+.tool:hover { background: var(--bg-hover); color: var(--text-primary); }
+.tool:active { background: var(--bg-raised); }
+.tool.active { color: var(--text-primary); background: var(--bg-raised); }
 
+/* 搜索框：圆角胶囊，点开是命令面板 */
 .command-center {
   display: flex;
   align-items: center;
   gap: var(--space-8);
   flex: 0 1 420px;
-  min-width: 150px;
-  margin: 0 auto;
-  height: 26px;
-  padding: 0 var(--space-8);
-  border-radius: var(--radius-md);
-  background: var(--bg-raised);
+  min-width: 110px;
+  height: var(--control-md);
+  padding: 0 var(--space-10) 0 var(--space-12);
+  border-radius: var(--radius-pill);
+  background: var(--bg-card);
   border: 1px solid var(--border);
   color: var(--text-secondary);
   font-size: var(--fs-sm);
 }
-.command-center:hover { border-color: color-mix(in srgb, var(--text-secondary) 50%, var(--border)); color: var(--text-primary); }
-.cc-text { flex: 1; text-align: center; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.cc-dirty {
-  display: inline-block;
-  width: 5px;
-  height: 5px;
-  margin: 0 0 0 var(--space-6);
-  border-radius: var(--radius-round);
-  background: currentColor;
-  vertical-align: middle;
-  opacity: .8;
-}
+.command-center:hover { border-color: var(--border-strong); color: var(--text-primary); }
+.cc-text { flex: 1; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cc-keys { display: flex; gap: var(--space-2); }
 .cc-keys kbd { font-size: var(--fs-2xs); line-height: 15px; min-width: 16px; padding: 0 var(--space-4); }
-@media (max-width: 980px) { .command-center .cc-keys { display: none; } }
 
-/* 窗口按钮：贴住右上角、占满工具栏高度，和 Windows 自带的一致 */
-.window-controls { display: flex; align-self: stretch; margin-left: var(--space-6); }
+/* 「公式」「课程」：一组分段切换按钮，图标 + 短文字，开着的那个用主色底 */
+.view-switch {
+  flex: none;
+  display: flex;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  background: var(--bg-card);
+  border-radius: var(--radius-lg);
+}
+.view-switch[hidden] { display: none; }
+.seg {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-6);
+  height: var(--control-sm);
+  padding: 0 var(--space-10) 0 var(--space-8);
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+}
+.seg:hover { color: var(--text-primary); background: var(--bg-hover); }
+.seg.on, .seg.on:hover { color: var(--accent-fg); background: var(--accent); }
+
+/* 窗口按钮：贴住右上角、占满顶栏高度，和 Windows 自带的一致 */
+.window-controls { flex: none; display: flex; align-self: stretch; margin-left: var(--space-6); }
 .win-btn {
   display: flex;
   align-items: center;
@@ -155,14 +197,42 @@ kbd {
 }
 .win-btn .icon { width: 16px; height: 16px; }
 .win-btn:hover { background: var(--bg-hover); color: var(--text-primary); }
-.win-btn:active { background: color-mix(in srgb, var(--bg-hover) 60%, var(--border)); }
+.win-btn:active { background: var(--bg-raised); }
 .win-btn.win-close:hover { background: var(--win-close); color: var(--win-close-fg); }
 .win-btn.win-close:active { background: var(--win-close-active); color: var(--win-close-fg); }
-/* macOS：用系统红绿灯（叠在工具栏左上角），隐藏自绘按钮，左边给红绿灯让位 */
+/* macOS：用系统红绿灯（叠在顶栏左上角），隐藏自绘按钮，左边给红绿灯让位 */
 .platform-mac .window-controls { display: none; }
 .platform-mac .toolbar { padding: 0 var(--space-8) 0 94px; }
-/* 右上角多了窗口按钮，窄到放不下文字时只留图标 */
-@media (max-width: 900px) { .tool span { display: none; } .tool { padding: 0 var(--space-8); } }
+/* 窄到放不下时：先收快捷键和按钮上的文字，只留图标 */
+@media (max-width: 1000px) {
+  .command-center .cc-keys, .tool span, .seg span { display: none; }
+  .seg { padding: 0 var(--space-6); }
+}
+
+/* 悬停提示（ui/tooltip.ts）：名字 + 键帽样子的快捷键 */
+.tooltip {
+  position: fixed;
+  z-index: 2000;
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  max-width: 420px;
+  padding: var(--space-4) var(--space-8);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-ui);
+  color: var(--text-primary);
+  background: var(--bg-popup);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-sm);
+  white-space: pre-line;
+  word-break: break-word;
+  pointer-events: none;
+  animation: fade .1s ease-out;
+}
+.tooltip[hidden] { display: none; }
+.tooltip-keys { flex: none; display: flex; gap: var(--space-2); }
+
 /* ================================================================ 工作区 */
 
 /*
