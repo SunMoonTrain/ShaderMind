@@ -31,6 +31,7 @@ import {
 import type { CourseView } from "./course/view";
 import { createEditor, cursorInfo, type CursorInfo } from "./editor";
 import { goToDefinition, navigateBack, navigateForward } from "./editor/definition";
+import { showParameterHints } from "./editor/signature-help";
 import { EXPLORER_WIDTH, SHADER_EXTENSIONS, clampWidth, isInside, remapPath } from "./explorer";
 import { connectFileOpens, tauriFileOpenBridge } from "./file-open";
 import { THEMES, applyThemeVariables, findTheme, type ThemeDef } from "./editor/themes";
@@ -1282,6 +1283,7 @@ async function main(): Promise<void> {
     { id: "edit.comment", category: "编辑", title: "切换行注释", keys: "Ctrl+/", aliases: "comment", run: inEditor(toggleComment) },
     { id: "edit.selectAll", category: "编辑", title: "选中所有相同内容", keys: "Ctrl+Shift+L", aliases: "select occurrences", run: inEditor(selectSelectionMatches) },
     { id: "edit.complete", category: "编辑", title: "触发自动补全", keys: "Ctrl+Space", aliases: "suggest", run: inEditor(startCompletion) },
+    { id: "edit.parameterHints", category: "编辑", title: "显示参数提示", keys: "Ctrl+Shift+Space", aliases: "parameter hints signature help 参数", run: inEditor(showParameterHints) },
     { id: "edit.foldAll", category: "编辑", title: "折叠全部", aliases: "fold", run: inEditor(foldAll) },
     { id: "edit.unfoldAll", category: "编辑", title: "展开全部", aliases: "unfold", run: inEditor(unfoldAll) },
     { id: "edit.nextProblem", category: "编辑", title: "跳到下一个问题", keys: "F8", aliases: "error problem", run: inEditor(nextDiagnostic) },

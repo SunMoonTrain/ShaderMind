@@ -1694,6 +1694,13 @@ button.sb-item:hover { background: var(--ui-hover); color: var(--ui-fg); }
   line-height: 1.55;
 }
 .sm-kind { margin-top: 5px; font-size: 11px; color: var(--ui-fg-dim); }
+/* 参数提示：正在填的参数加粗，参数不够多的重载淡下去 */
+.sm-sig-help { padding: 6px 10px; }
+.sm-sig-help .sm-sig + .sm-sig { margin-top: 2px; }
+.sm-sig-help .sig-param { opacity: .75; }
+.sm-sig-help .sig-active { opacity: 1; font-weight: 700; }
+.sm-sig-help .sig-off { opacity: .45; }
+.sm-sig-help .sig-off .sig-active { font-weight: inherit; }
 
 /* ================================================================ 课程模式 */
 

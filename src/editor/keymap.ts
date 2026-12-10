@@ -21,6 +21,7 @@ import { EditorSelection, countColumn } from "@codemirror/state";
 import { type Command, type EditorView, type KeyBinding } from "@codemirror/view";
 
 import { goToDefinition, navigateBack, navigateForward } from "./definition";
+import { closeParameterHints, showParameterHints } from "./signature-help";
 
 /** 在最上 / 最下的光标的上一行 / 下一行再加一个光标（VS Code 的 Ctrl+Alt+↑/↓）。 */
 function addCursorVertically(forward: boolean): Command {
@@ -67,6 +68,10 @@ export function vscodeKeymap(): readonly KeyBinding[] {
     // 补全：Tab / Enter 都能接受
     { key: "Tab", run: acceptCompletion },
     ...completionKeymap,
+
+    // 参数提示：Esc 先让补全列表关（上面那组），没有补全列表时才收参数提示
+    { key: "Escape", run: closeParameterHints },
+    { key: "Mod-Shift-Space", run: showParameterHints, preventDefault: true },
 
     // 多光标
     { key: "Mod-d", run: selectNextOccurrence, preventDefault: true },
