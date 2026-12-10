@@ -12,6 +12,8 @@ interface SlotState {
   height: number;
   /** 路径存在但这次加载失败（文件被删/移动）时的说明。 */
   error: string | null;
+  /** 槽里现在的图：新接进来的渲染器（mirror）要补传一遍 */
+  image: HTMLImageElement | null;
 }
 
 interface SlotDom {
@@ -30,14 +32,17 @@ export class ChannelPanel {
   private readonly slots: SlotState[] = [];
   private readonly dom: SlotDom[] = [];
   private dragTarget: number | null = null;
+  /** 槽里的图和采样方式要送到的渲染器：预览的那个，加上后来接进来的（mirror） */
+  private readonly renderers: Renderer[];
 
   constructor(
     private readonly container: HTMLElement,
-    private readonly renderer: Renderer,
+    renderer: Renderer,
     private readonly onChange: () => void,
   ) {
+    this.renderers = [renderer];
     for (let i = 0; i < CHANNEL_COUNT; i++) {
-      this.slots.push({ path: null, wrap: "repeat", filter: "linear", width: 1, height: 1, error: null });
+      this.slots.push({ path: null, wrap: "repeat", filter: "linear", width: 1, height: 1, error: null, image: null });
       this.dom.push(this.buildSlot(i));
     }
     this.renderAll();
@@ -86,11 +91,20 @@ export class ChannelPanel {
     return dom;
   }
 
+  /** 再接一个渲染器：四个槽现在的图和采样方式马上给它一份，以后的改动也同步过去（后台渲染缩略图用的那个） */
+  mirror(renderer: Renderer): void {
+    this.renderers.push(renderer);
+    this.slots.forEach((slot, i) => {
+      if (slot.image) renderer.setChannelImage(i, slot.image, { wrap: slot.wrap, filter: slot.filter });
+      else renderer.setChannelParams(i, { wrap: slot.wrap, filter: slot.filter });
+    });
+  }
+
   // ---------------------------------------------------------------- 状态
 
   private setParams(index: number, params: Partial<Pick<SlotState, "wrap" | "filter">>): void {
     Object.assign(this.slots[index], params);
-    this.renderer.setChannelParams(index, params);
+    for (const renderer of this.renderers) renderer.setChannelParams(index, params);
     this.renderSlot(index);
     this.onChange();
   }
@@ -113,7 +127,8 @@ export class ChannelPanel {
       image.src = dataUrl;
       await image.decode();
 
-      this.renderer.setChannelImage(index, image, { wrap: slot.wrap, filter: slot.filter });
+      for (const renderer of this.renderers) renderer.setChannelImage(index, image, { wrap: slot.wrap, filter: slot.filter });
+      slot.image = image;
       slot.path = path;
       slot.width = image.naturalWidth;
       slot.height = image.naturalHeight;
@@ -123,7 +138,8 @@ export class ChannelPanel {
     } catch (err) {
       slot.path = path;
       slot.error = String(err);
-      this.renderer.clearChannel(index);
+      slot.image = null;
+      for (const renderer of this.renderers) renderer.clearChannel(index);
       this.dom[index].thumb.innerHTML = '<span class="hint">加载失败</span>';
     }
     this.renderSlot(index);
@@ -136,8 +152,11 @@ export class ChannelPanel {
     slot.error = null;
     slot.width = 1;
     slot.height = 1;
-    this.renderer.clearChannel(index);
-    this.renderer.setChannelParams(index, { wrap: slot.wrap, filter: slot.filter });
+    slot.image = null;
+    for (const renderer of this.renderers) {
+      renderer.clearChannel(index);
+      renderer.setChannelParams(index, { wrap: slot.wrap, filter: slot.filter });
+    }
     this.dom[index].thumb.innerHTML = '<span class="hint">点击或拖入<br>图片</span>';
     this.renderSlot(index);
     this.onChange();
@@ -150,7 +169,7 @@ export class ChannelPanel {
       if (!entry) continue;
       this.slots[i].wrap = entry.wrap;
       this.slots[i].filter = entry.filter;
-      this.renderer.setChannelParams(i, { wrap: entry.wrap, filter: entry.filter });
+      for (const renderer of this.renderers) renderer.setChannelParams(i, { wrap: entry.wrap, filter: entry.filter });
       await this.loadInto(i, entry.path);
     }
     this.renderAll();

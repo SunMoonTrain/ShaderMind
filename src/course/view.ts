@@ -17,6 +17,7 @@ import { CHANNEL_COUNT, Clock, Renderer } from "../renderer";
 import type { EditorSettings } from "../settings";
 import { gpuLostHint } from "../ui/gpu-lost";
 import { icon } from "../ui/icons";
+import { compileDot } from "../ui/compile-dot";
 import { previewHead, type PreviewHead } from "../ui/preview-head";
 import { statusStrip } from "../ui/status-strip";
 import { courseTranslation, exportedCode, joinPath, libraryHeader, safeName, uniqueName, usedTextures } from "./export";
@@ -144,6 +145,8 @@ export class CourseView {
   private readonly hints: HTMLElement;
   /** 编辑区卡片底部的编译状态条 */
   private readonly status = statusStrip();
+  /** 题目页签右边的编译状态小圆点 */
+  private readonly dot = compileDot();
   /** 上一次编译有没有报错：从报错变成通过时一定提示「编译通过」 */
   private compileFailed = false;
   private readonly toast: HTMLElement;
@@ -893,6 +896,7 @@ export class CourseView {
     };
     make("example", "示例");
     for (const e of content.exercises) make(e.key, EXERCISE_LABELS[e.key]);
+    this.tabs.append(this.dot.el);
   }
 
   private renderTask(): void {
@@ -968,7 +972,9 @@ export class CourseView {
         save.addEventListener("click", () => void this.saveToLibrary());
         this.toolbar.append(save);
         if (this.host.settings().aiEnabled) {
-          const translate = h("button", "btn", "翻译成 Unity");
+          const translate = h("button", "btn btn-translate");
+          translate.innerHTML = icon("translate");
+          translate.append(h("span", "", "翻译成 Unity"));
           translate.title = "用 AI 助手把编辑器里现在的代码翻译成 Unity URP 的 .shader，可以复制或保存";
           translate.addEventListener("click", () => this.openTranslate());
           this.toolbar.append(translate);
@@ -1031,6 +1037,7 @@ export class CourseView {
       this.status.showPass();
     }
     this.compileFailed = errors.length > 0;
+    this.dot.set(errors.length);
     this.host.onCompiled();
     return diagnostics;
   }

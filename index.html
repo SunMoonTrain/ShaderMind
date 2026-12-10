@@ -17,9 +17,9 @@
       <header class="toolbar" data-tauri-drag-region>
         <div class="topbar-left" data-tauri-drag-region>
           <img class="brand-mark" src="/src/assets/app-icon.svg" width="20" height="20" alt="ShaderMind" draggable="false" data-tauri-drag-region />
-          <!-- 文件小部件：彩色方块（文件名前两个字母）+ 文件名，点开是打开 / 保存 / 另存为 -->
+          <!-- 文件小部件：文件的缩略图（没有图时是彩色方块 + 首字）+ 文件名，点开是打开 / 保存 / 另存为 -->
           <button class="file-widget" id="file-widget" aria-haspopup="menu" aria-expanded="false">
-            <span class="file-chip" id="file-chip" aria-hidden="true"></span>
+            <span class="file-thumb" id="file-chip" aria-hidden="true"></span>
             <span class="file-name" id="file-name"></span>
             <span class="file-dirty" id="file-dirty" title="有未保存的改动" hidden></span>
             <span class="file-caret" data-icon="chevronDown"></span>

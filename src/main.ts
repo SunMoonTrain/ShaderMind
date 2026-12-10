@@ -21,11 +21,13 @@ import {
   loadConfig,
   listDir,
   loadImageDataUrl,
+  loadThumbnails,
   readTextFile,
   renameFile,
   moveToTrash,
   revealInFileManager,
   saveConfig,
+  saveThumbnail,
   writeTextFile,
   type AppConfig,
 } from "./config";
@@ -38,12 +40,15 @@ import { connectFileOpens, tauriFileOpenBridge } from "./file-open";
 import { THEMES, applyTheme, findTheme, themeValue } from "./editor/themes";
 import type { FormulaTarget, FormulaView } from "./formula/view";
 import { DEFAULT_SHADER, type ShaderDiagnostic } from "./glsl";
+import { ThumbStore } from "./thumbs";
 import { CHANNEL_COUNT, Renderer } from "./renderer";
 import { FONT_SIZE_RANGE, sanitizeSettings, type EditorSettings } from "./settings";
 import { compilingHint } from "./ui/compiling";
+import { compileDot } from "./ui/compile-dot";
 import { REVEAL_LABEL, copyPath, showContextMenu } from "./ui/context-menu";
 import { previewHead } from "./ui/preview-head";
-import { chipHue, chipLetters } from "./ui/file-chip";
+import { fileThumb, repaintThumbs, setFileThumb } from "./ui/file-thumb";
+import { ThumbRenderer, captureWidth, pixelsToThumb } from "./ui/thumb-render";
 import { installTooltips } from "./ui/tooltip";
 import { gpuLostHint } from "./ui/gpu-lost";
 import { icon } from "./ui/icons";
@@ -108,7 +113,7 @@ const el = {
 function hydrateIcons(root: ParentNode = document): void {
   root.querySelectorAll<HTMLElement>("[data-icon]").forEach((node) => {
     node.querySelector(":scope > svg.icon")?.remove();
-    node.insertAdjacentHTML("afterbegin", icon(node.dataset.icon!, node.classList.contains("tab-icon") ? 15 : 16));
+    node.insertAdjacentHTML("afterbegin", icon(node.dataset.icon!));
   });
 }
 
@@ -185,6 +190,31 @@ async function main(): Promise<void> {
     return;
   }
 
+  // ------------------------------------------------------------ 文件缩略图
+
+  // 浏览器预览里假目录树的文件读写在内存里（explorer-demo.ts），缩略图的缓存也只放内存
+  const readFile = explorerDemo ? explorerDemo.demoReadFile : readTextFile;
+  const writeFile = explorerDemo ? explorerDemo.demoWriteFile : writeTextFile;
+  const demoThumbCache: Record<string, Record<string, string>> = {};
+  /** 后台渲染缩略图：自己的画布和 WebGL 上下文，不碰预览 */
+  const thumbRenderer = new ThumbRenderer();
+  /** 每个着色器文件用自己渲染出来的画面当图标：文件树、标签页、顶栏的文件小部件用同一张（见 thumbs.ts） */
+  const thumbs = new ThumbStore({
+    load: explorerDemo ? async (dir) => demoThumbCache[dir] ?? {} : loadThumbnails,
+    save: explorerDemo
+      ? async (dir, name, dataUrl, prefix) => {
+          const cache = (demoThumbCache[dir] ??= {});
+          for (const old of Object.keys(cache)) if (old.startsWith(prefix)) delete cache[old];
+          cache[name] = dataUrl;
+        }
+      : saveThumbnail,
+    readText: readFile,
+    render: (source) => thumbRenderer.render(source),
+    // 两个文件之间歇一下，把主线程让给界面
+    pause: () => new Promise((resolve) => setTimeout(resolve, 30)),
+  });
+  thumbs.onChange = (path) => repaintThumbs(thumbs, path);
+
   // ------------------------------------------------------------ 应用状态
 
   /** 打开着的标签，按标签栏上的顺序；至少有一个。active 是当前的那个 */
@@ -243,6 +273,8 @@ async function main(): Promise<void> {
   editor.swap(active.state);
 
   const channels = new ChannelPanel(el.channels, renderer, () => scheduleSave());
+  // 后台渲染缩略图时 iChannel 用的是界面上四个槽现在的图
+  if (thumbRenderer.renderer) channels.mirror(thumbRenderer.renderer);
 
   // ------------------------------------------------------------ 持久化
 
@@ -340,8 +372,13 @@ async function main(): Promise<void> {
   // 编译通过时编辑器底边闪一下「编译通过」。报的问题在上面那个列表里，一条一条的
   const passStrip = statusStrip();
   el.editor.append(passStrip.el);
+  // 标签栏右边的编译状态小圆点：通过绿、报错红
+  const dot = compileDot();
+  el.tabs.append(dot.el);
   /** 上一次编译有没有报错：从报错变成通过时一定提示 */
   let lastCompileFailed = false;
+  /** 预览现在画的是哪份代码编出来的（编译不过时是没编过去的那份）：保存时用来判断要不要先编一次再截缩略图 */
+  let compiledSource: string | null = null;
 
   /** quiet：不是改代码触发的编译（换标签、打开文件、启动），通过了不用特地说；刚从报错变成通过的照样说 */
   function compiled(diagnostics: ShaderDiagnostic[], quiet = false): void {
@@ -351,6 +388,7 @@ async function main(): Promise<void> {
     if (diagnostics.length || (quiet && !lastCompileFailed)) passStrip.clear();
     else passStrip.showPass();
     lastCompileFailed = failed;
+    dot.set(diagnostics.filter((d) => d.severity === "error").length);
     formula?.update();
   }
 
@@ -372,7 +410,9 @@ async function main(): Promise<void> {
     hideCompiling();
     // 显卡上下文丢了编译不了：报错和公式视图先不动，恢复后 onContextChange 里再编
     if (renderer.isContextLost()) return [];
-    const diagnostics = renderer.compile(editor.getSource());
+    const source = editor.getSource();
+    const diagnostics = renderer.compile(source);
+    compiledSource = source;
     compiled(diagnostics);
     return diagnostics;
   }
@@ -386,9 +426,11 @@ async function main(): Promise<void> {
     hideCompiling();
     if (renderer.isContextLost()) return;
     compilingTimer = window.setTimeout(() => (compilingBox.hidden = false), COMPILING_HINT_DELAY);
-    void renderer.compileAsync(editor.getSource()).then((diagnostics) => {
+    const source = editor.getSource();
+    void renderer.compileAsync(source).then((diagnostics) => {
       if (ticket !== compileTicket) return;
       hideCompiling();
+      if (diagnostics) compiledSource = source;
       if (diagnostics) compiled(diagnostics, true);
     });
   }
@@ -714,6 +756,8 @@ async function main(): Promise<void> {
     if (!node) return;
     const name = node.querySelector(".tab-name");
     if (name) name.textContent = tabName(tab);
+    const thumb = node.querySelector<HTMLElement>(".file-thumb");
+    if (thumb) setFileThumb(thumb, thumbs, tab.path, tabName(tab));
     node.classList.toggle("active", tab === active);
     node.classList.toggle("dirty", tab.dirty);
     node.setAttribute("aria-selected", String(tab === active));
@@ -724,7 +768,10 @@ async function main(): Promise<void> {
     const node = document.createElement("div");
     node.className = "tab";
     node.setAttribute("role", "tab");
-    node.innerHTML = `<span class="tab-icon">${icon("file", 15)}</span><span class="tab-name"></span>`;
+    // 文件名前面是这个文件的缩略图（还没有图时是彩色方块 + 首字）
+    const name = document.createElement("span");
+    name.className = "tab-name";
+    node.append(fileThumb(thumbs, tab.path, tabName(tab)), name);
     const close = document.createElement("button");
     close.className = "tab-close";
     close.title = "关闭 (Ctrl+W)";
@@ -778,16 +825,15 @@ async function main(): Promise<void> {
   }
 
   /**
-   * 顶栏的文件小部件：彩色方块（名字前两个字母，颜色由名字哈希出来）+ 名字 + 未保存的点。
-   * 自由模式是当前标签的文件；课程模式里没有文件，显示的是课页上这道题（在课程地图上就写「课程地图」）。
+   * 顶栏的文件小部件：文件的缩略图（还没有图时是彩色方块 + 首字，颜色由名字哈希出来）+ 名字 + 未保存的点。
+   * 自由模式是当前标签的文件；课程模式里没有文件，显示的是课页上这道题（在课程地图上就写「课程地图」），只有彩色方块。
    */
   function updateFileWidget(): void {
     const lesson = courseActive ? (course?.fileLabel ?? null) : null;
     const name = courseActive ? (lesson?.name ?? "课程地图") : tabName(active);
-    // 方块的字母和颜色：课页上跟着这一节走，换题不变色
+    // 方块的字和颜色：课页上跟着这一节走，换题不变色
     const key = courseActive ? (lesson?.key ?? name) : name;
-    el.fileChip.textContent = chipLetters(key);
-    el.fileChip.style.setProperty("--file-hue", String(chipHue(key)));
+    setFileThumb(el.fileChip, thumbs, courseActive ? null : active.path, key);
     el.fileName.textContent = name;
     // 未保存的点用 CSS 画：文字「●」跟着字体走，在中文字体里又大又粗
     el.fileDirty.hidden = courseActive || !active.dirty;
@@ -830,6 +876,8 @@ async function main(): Promise<void> {
     const name = tabName(active);
     explorer?.follow(active.path);
     updateFileWidget();
+    // 标签上的文件都要有缩略图：缓存里有的读出来，没有的排队在后台渲染
+    thumbs.want(tabs.flatMap((tab) => (tab.path ? [tab.path] : [])));
     try {
       void getCurrentWindow().setTitle(`${active.dirty ? "● " : ""}${name} — ShaderMind`);
     } catch {
@@ -884,7 +932,7 @@ async function main(): Promise<void> {
         continue;
       }
       try {
-        const text = await readTextFile(path);
+        const text = await readFile(path);
         const replace = isPristine(active) ? active : null;
         addTab(path, text);
         if (replace) {
@@ -927,14 +975,33 @@ async function main(): Promise<void> {
     }
     try {
       // 等对话框期间可能换了标签：存的是发起保存的那个标签
-      await writeTextFile(target, tabState(tab).doc.toString());
+      const content = tabState(tab).doc.toString();
+      await writeFile(target, content);
       tab.path = target;
       tab.dirty = false;
       updateFileLabel();
       scheduleSave();
+      thumbOnSave(tab, target, content);
     } catch (err) {
       reportFileError("保存", err);
     }
+  }
+
+  /**
+   * 保存之后更新这个文件的缩略图：截当前预览的那一帧。预览画的不是刚存下去的这份内容（停止输入后还没到自动编译的时间）
+   * 就先编一次；编译不过的文件没有缩略图。存的不是当前标签、或者现在截不了（显卡上下文丢了），交给后台去渲染。
+   */
+  function thumbOnSave(tab: Tab, path: string, content: string): void {
+    if (tab !== active || courseActive || renderer.isContextLost()) return thumbs.want([path]);
+    if (compiledSource !== content || editor.getSource() !== content) {
+      if (editor.getSource() !== content) return thumbs.want([path]);
+      compileNow();
+    }
+    if (lastCompileFailed) return void thumbs.saved(path, content, "failed");
+    const shot = renderer.capture(captureWidth(el.canvas), 1);
+    const image = shot && pixelsToThumb(shot.pixels, shot.width, shot.height, false);
+    if (image) void thumbs.saved(path, content, image);
+    else thumbs.want([path]);
   }
 
   function newShader(): void {
@@ -1649,6 +1716,8 @@ async function main(): Promise<void> {
       askMoveConflict,
       reveal,
       deletePath,
+      thumb: (path, name) => fileThumb(thumbs, path, name),
+      showing: (paths) => thumbs.want(paths),
     },
     active.path ? null : (config.explorerDir ?? explorerDemo?.DEMO_ROOT ?? null),
   );

@@ -1,4 +1,5 @@
 import { APP_SYMBOLS } from "../editor/glsl-data";
+import { themeValue } from "../editor/themes";
 import { layoutGraph, LABEL_HEIGHT, type GraphLayout } from "../formula/layout";
 import { nodeProbes, rowProbe, type Graph, type GraphNode, type GraphNodeKind, type GraphRow, type ProbeTarget } from "../formula/model";
 
@@ -26,11 +27,13 @@ const KIND_NAMES: Record<GraphNodeKind, string> = {
   inputVar: "输入类变量",
 };
 
-const BOX_FONT = 12;
-const LABEL_FONT = 11;
-/** 名字后面跟着的数据类型：小一号、颜色淡，和名字隔开一点 */
-const BOX_TYPE_FONT = 10;
-const LABEL_TYPE_FONT = 9.5;
+/** 量文字宽度用的字号：和 styles.css 里 .graph-box / .graph-label 的字号是同一组设计变量（theme.css），读不到时用后面的数 */
+const fontPx = (token: string, fallback: number) => parseFloat(themeValue(token)) || fallback;
+const BOX_FONT = fontPx("--fs-secondary", 13);
+const LABEL_FONT = fontPx("--fs-min", 12);
+/** 名字后面跟着的数据类型：颜色淡，和名字隔开一点（已经是全界面最小字号，不再小一号） */
+const BOX_TYPE_FONT = fontPx("--fs-min", 12);
+const LABEL_TYPE_FONT = fontPx("--fs-min", 12);
 const TYPE_GAP = 5;
 /** 打开时的缩放：图比面板大时不缩得太小，否则字看不清，宁可拖着看 */
 const MIN_AUTO_SCALE = 0.6;

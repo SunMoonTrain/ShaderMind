@@ -455,7 +455,10 @@ export class AiPanel {
     });
 
     const header = el("div", "ai-header");
-    header.append(el("span", "ai-title", "AI 助手"));
+    const title = el("span", "ai-title");
+    title.innerHTML = icon("ai");
+    title.append("AI 助手");
+    header.append(title);
     // 主模型和思考强度：改了立刻写回设置，下一次请求生效（进行中的请求不受影响）
     this.modelSelect = el("select", "ai-select ai-model");
     this.modelSelect.title = "主模型：修改、修复、自检都用它。和设置里的「主模型」是同一项";
@@ -549,7 +552,9 @@ export class AiPanel {
       return button;
     });
     segmented.append(...targetButtons);
-    this.translateBtn = el("button", "btn ai-translate", "翻译成 Unity");
+    this.translateBtn = el("button", "btn ai-translate btn-translate");
+    this.translateBtn.innerHTML = icon("translate");
+    this.translateBtn.append(el("span", "", "翻译成 Unity"));
     this.translateBtn.title = "把编辑器里的代码翻译成 Unity URP 的 .shader 文件，不改编辑器里的代码。未经 Unity 编译验证";
     this.translateBtn.addEventListener("click", () => {
       if (!this.busy) options.onTranslate(target);

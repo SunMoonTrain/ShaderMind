@@ -56,6 +56,10 @@ export interface ExplorerHost {
    * 删不了时抛出原因。
    */
   deletePath(path: string, isDir: boolean): Promise<boolean>;
+  /** 着色器文件的图标：它的缩略图（还没有图时是彩色方块 + 首字，见 ui/file-thumb.ts）。不给就用普通的文件图标 */
+  thumb?(path: string, name: string): HTMLElement;
+  /** 列表里现在显示着这些着色器文件：宿主去准备它们的缩略图 */
+  showing?(paths: string[]): void;
 }
 
 /** 按下后移动超过这么多像素才算开始拖，免得点一下手抖就成了拖动 */
@@ -355,6 +359,7 @@ export class ExplorerPanel {
     }
     this.list.replaceChildren(...rows);
     this.markActive();
+    this.reportShowing(rows);
     // 边搜边刷新时焦点留在原来那一行上
     if (hadFocus) (rows.find((r) => r.dataset.path === focusedPath) ?? rows.find((r) => r.tagName === "BUTTON") ?? this.list).focus();
 
@@ -446,11 +451,17 @@ export class ExplorerPanel {
     this.list.replaceChildren(...rows);
     this.list.scrollTop = scroll;
     this.markActive();
+    this.reportShowing(rows);
     const target = select ? rows.find((r) => r.dataset.name === select && r.dataset.name !== "..") : undefined;
     target?.scrollIntoView({ block: "nearest" });
     if (hadFocus && !this.list.contains(document.activeElement)) {
       (target ?? this.list.querySelector<HTMLElement>("button.explorer-row:not([data-name='..'])") ?? this.list.querySelector<HTMLElement>("button.explorer-row") ?? this.list).focus();
     }
+  }
+
+  /** 告诉宿主列表里现在有哪些着色器文件（准备缩略图用） */
+  private reportShowing(rows: HTMLElement[]): void {
+    this.host.showing?.(rows.filter((row) => row.dataset.kind === "shader").map((row) => row.dataset.path!));
   }
 
   private row(spec: RowSpec): HTMLElement {
@@ -463,6 +474,8 @@ export class ExplorerPanel {
     node.dataset.path = spec.path;
     const glyph = spec.name === ".." ? "arrowUp" : spec.kind === "dir" ? "folder" : spec.kind === "shader" ? "file" : "filePlain";
     node.innerHTML = `<span class="explorer-icon">${icon(glyph, 15)}</span><span class="explorer-name"></span>`;
+    // 着色器文件的图标换成它自己的缩略图
+    if (spec.kind === "shader" && this.host.thumb) node.querySelector(".explorer-icon")!.replaceChildren(this.host.thumb(spec.path, spec.name));
     const name = node.querySelector(".explorer-name")!;
     const { match } = spec;
     if (match && match.end > match.start) {

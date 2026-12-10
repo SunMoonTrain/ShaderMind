@@ -8,7 +8,8 @@
  *
  * 界面分三层：--bg-base 是窗口底层（顶栏、状态栏、卡片之间的缝），--bg-card 是浮在上面的圆角卡片，
  * --bg-raised 是卡片上再抬起来一点的东西（选中的标签、行内代码、输入框）。
- * 颜色只有三类：灰阶（背景、边框、文字）、主色（--accent，选中和主按钮）、语义色（成功 / 错误 / 警告）。
+ * 颜色有四类：灰阶（背景、边框、文字）、主色（--accent，选中和主按钮）、语义色（成功 / 错误 / 警告）、
+ * 图标色（--icon-blue 等 6 个，只给有固定含义的图标和小标记用）。大面积的背景只用灰阶。
  */
 
 :root {
@@ -18,13 +19,19 @@
   --font-mono: "JetBrains Mono Variable", "Cascadia Mono", Consolas, monospace;
 
   /* ------------------------------------------------------------ 字号 */
-  --fs-2xs: 10px;
-  --fs-xs: 11px;
-  --fs-sm: 12px;
-  --fs-md: 13px; /* 界面默认 */
-  --fs-lg: 14px; /* 课文正文 */
-  --fs-xl: 16px;
-  --fs-2xl: 18px;
+  /* 按用途分，不按大小排号：改某一类文字的大小只动这里。代码编辑器的字号是设置里单独的一项，不在这里 */
+  --fs-min: 12px; /* 全界面最小：键帽、角标、注脚。任何文字都不能比它小 */
+  --fs-status: 12.5px; /* 状态栏 */
+  --fs-secondary: 13px; /* 次要信息：面板小标题、预览标题栏的读数、纹理槽的说明和小按钮、提示 */
+  --fs-body: 14px; /* 界面正文：文件树、标签页、按钮、菜单、输入框 */
+  --fs-prose: 14px; /* 课文正文 */
+  --fs-title: 16px;
+  --fs-heading: 18px;
+
+  /* ------------------------------------------------------------ 图标大小 */
+  --icon-sm: 16px; /* 面板标题栏里的小按钮 */
+  --icon-list: 18px; /* 列表里的图标、文件缩略图 */
+  --icon-topbar: 20px; /* 顶栏 */
 
   --lh-ui: 1.5;
   --lh-prose: 1.7; /* 课文正文 */
@@ -62,9 +69,11 @@
   --control-sm: 24px;
   --control-md: 28px;
   --control-lg: 32px;
-  --row-h: 24px; /* 列表里的一行 */
+  --row-h: 28px; /* 列表里的一行 */
   --icon-btn: 26px;
   --grip-w: 1px; /* 拖动手柄悬停时显示的细线 */
+  --tab-line: 2px; /* 当前标签底部的主色细线 */
+  --dot-size: 8px; /* 编译状态小圆点 */
   --mac-traffic-w: 94px; /* macOS 上顶栏左边让给系统红绿灯的宽度 */
 
   /* ------------------------------------------------------------ 阴影（颜色随主题，见 --shadow-color） */
@@ -95,10 +104,6 @@
   --win-close-active: #b22a1b;
   --win-close-fg: #ffffff;
 
-  /* 文件小部件的彩色方块：色相由文件名哈希出来（--file-hue，写在方块自己身上），饱和度和亮度固定 */
-  --file-chip-sat: 58%;
-  --file-chip-light: 46%;
-  --file-chip-fg: #ffffff;
 }
 
 [data-theme-kind="dark"] { color-scheme: dark; }
@@ -123,6 +128,14 @@
   --error: #f85149;
   --warning: #cca700;
   --shadow-color: rgba(0, 0, 0, .45);
+
+  /* 图标色：只用在图标和小标记上（功能图标、文件缩略图还没生成时的彩色方块），不铺大面积背景 */
+  --icon-blue: #6cb6ff;
+  --icon-green: #8ddb8c;
+  --icon-orange: #f0a45d;
+  --icon-purple: #c497f5;
+  --icon-red: #f47b7b;
+  --icon-cyan: #5fd1dc;
 
   --ed-gutter-fg: #6e7681;
   --ed-gutter-active-fg: #cccccc;
@@ -182,6 +195,14 @@
   --warning: #e5c07b;
   --shadow-color: rgba(0, 0, 0, .5);
 
+  /* 图标色：只用在图标和小标记上（功能图标、文件缩略图还没生成时的彩色方块），不铺大面积背景 */
+  --icon-blue: #61afef;
+  --icon-green: #98c379;
+  --icon-orange: #d19a66;
+  --icon-purple: #c678dd;
+  --icon-red: #e06c75;
+  --icon-cyan: #56b6c2;
+
   --ed-gutter-fg: #495162;
   --ed-gutter-active-fg: #abb2bf;
   --ed-active-line: #99bbff0a;
@@ -238,6 +259,14 @@
   --error: #f7768e;
   --warning: #e0af68;
   --shadow-color: rgba(0, 0, 0, .5);
+
+  /* 图标色：只用在图标和小标记上（功能图标、文件缩略图还没生成时的彩色方块），不铺大面积背景 */
+  --icon-blue: #7aa2f7;
+  --icon-green: #9ece6a;
+  --icon-orange: #ff9e64;
+  --icon-purple: #bb9af7;
+  --icon-red: #f7768e;
+  --icon-cyan: #7dcfff;
 
   --ed-gutter-fg: #363b54;
   --ed-gutter-active-fg: #737aa2;
@@ -296,6 +325,14 @@
   --warning: #f9e2af;
   --shadow-color: rgba(0, 0, 0, .5);
 
+  /* 图标色：只用在图标和小标记上（功能图标、文件缩略图还没生成时的彩色方块），不铺大面积背景 */
+  --icon-blue: #89b4fa;
+  --icon-green: #a6e3a1;
+  --icon-orange: #fab387;
+  --icon-purple: #cba6f7;
+  --icon-red: #f38ba8;
+  --icon-cyan: #89dceb;
+
   --ed-gutter-fg: #7f849c;
   --ed-gutter-active-fg: #b4befe;
   --ed-active-line: #cdd6f40d;
@@ -352,6 +389,14 @@
   --error: #e51400;
   --warning: #bf8803;
   --shadow-color: rgba(0, 0, 0, .16);
+
+  /* 图标色：只用在图标和小标记上（功能图标、文件缩略图还没生成时的彩色方块），不铺大面积背景 */
+  --icon-blue: #1a6fd0;
+  --icon-green: #2f8a3a;
+  --icon-orange: #c26a12;
+  --icon-purple: #8546c9;
+  --icon-red: #cf3030;
+  --icon-cyan: #0f8296;
 
   --ed-gutter-fg: #6e7681;
   --ed-gutter-active-fg: #171184;

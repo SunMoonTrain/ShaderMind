@@ -217,6 +217,17 @@ export function revealInFileManager(path: string): Promise<void> {
   return invoke("reveal_in_file_manager", { path });
 }
 
+/** dir 这个文件夹的缩略图缓存（.shadermind/thumbs/）里现有的图：缓存文件名 → data URL；还没有缓存时是空的 */
+export async function loadThumbnails(dir: string): Promise<Record<string, string>> {
+  const thumbs = await invoke<{ name: string; dataUrl: string }[]>("load_thumbnails", { dir });
+  return Object.fromEntries(thumbs.map((t) => [t.name, t.dataUrl]));
+}
+
+/** 存一张缩略图（PNG 的 data URL）；名字以 prefix 开头的其它图是同一个文件以前的，一起删掉 */
+export function saveThumbnail(dir: string, name: string, dataUrl: string, prefix: string): Promise<void> {
+  return invoke("save_thumbnail", { dir, name, dataUrl, prefix });
+}
+
 /** 把路径压成用于标题栏 / 槽位说明的短名字。 */
 export function baseName(path: string): string {
   const parts = path.split(/[\\/]/);
