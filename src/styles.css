@@ -1902,27 +1902,39 @@ button.sb-item:hover { background: var(--bg-hover); color: var(--text-primary); 
   align-items: center;
   gap: var(--space-8);
   height: var(--card-head-h);
-  padding: 0 var(--space-6) 0 var(--space-10);
+  padding: 0 var(--space-6);
   font-size: var(--fs-sm);
   color: var(--text-secondary);
 }
-.lesson-back { padding: var(--space-2) var(--space-6); border-radius: var(--radius-sm); color: var(--accent-text); }
-.lesson-back:hover { background: var(--bg-hover); }
-.lesson-where { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.lesson-collapse .icon { transform: rotate(90deg); }
-.lesson.side-collapsed .lesson-collapse .icon { transform: rotate(-90deg); }
-.lesson.side-collapsed .lesson-side-head { padding: 0 var(--space-4); }
-.lesson.side-collapsed .lesson-back,
-.lesson.side-collapsed .lesson-where,
+/* 面包屑：返回图标 + 「课程地图」（点了回地图）/ 第几级 · 第几节（现在在哪） */
+.lesson-crumbs { flex: 1; min-width: 0; display: flex; align-items: center; gap: var(--space-4); }
+.lesson-back {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-6);
+  height: var(--control-sm);
+  padding: 0 var(--space-8) 0 var(--space-6);
+  border-radius: var(--radius-md);
+  color: var(--text-secondary);
+}
+.lesson-back:hover { background: var(--bg-hover); color: var(--text-primary); }
+.lesson-crumb-sep { flex: none; color: var(--text-muted); }
+.lesson-where { min-width: 0; padding-left: var(--space-4); color: var(--text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* 收起讲解：卡片只剩一条，里面只有展开按钮 */
+.lesson.side-collapsed .lesson-side-head { padding: 0; justify-content: center; }
+.lesson.side-collapsed .lesson-crumbs,
 .lesson.side-collapsed .lesson-side-scroll { display: none; }
 .lesson-side-scroll { flex: 1; min-height: 0; overflow: auto; padding: var(--space-14) var(--space-20) var(--space-24); -webkit-user-select: text; user-select: text; }
 .lesson-title { margin: 0 0 var(--space-8); font-size: var(--fs-2xl); font-weight: 600; }
-.lesson-body, .lesson-statement { font-size: var(--fs-lg); line-height: 1.75; }
+/* 讲解是大段文字，密度照旧：正文 14px、行高 1.7，不跟着外壳放宽 */
+.lesson-body, .lesson-statement { font-size: var(--fs-lg); line-height: var(--lh-prose); }
 .lesson-body h2 { margin: var(--space-20) 0 var(--space-6); font-size: var(--fs-xl); }
 .lesson-body h3 { margin: var(--space-14) 0 var(--space-4); font-size: var(--fs-lg); }
 .lesson-body h4 { margin: var(--space-12) 0 var(--space-4); font-size: var(--fs-lg); }
 .lesson-body p, .lesson-statement p { margin: var(--space-8) 0; }
 .lesson-body ul, .lesson-body ol, .lesson-statement ul, .lesson-statement ol { margin: var(--space-6) 0; padding-left: 1.4em; }
+/* 行内代码：--bg-raised 底的圆角小块 */
 .lesson-body code, .lesson-statement code, .lesson-hint code {
   padding: var(--space-1) var(--space-4);
   font: .92em var(--font-mono);
@@ -1935,8 +1947,7 @@ button.sb-item:hover { background: var(--bg-hover); color: var(--text-primary); 
   overflow: auto;
   font: var(--fs-sm)/1.55 var(--font-mono);
   background: var(--bg-raised);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
 }
 .lesson-code code { padding: 0; background: none; }
 /* 课文里的颜色：前面一个色块，点一下复制代码 */
@@ -1972,16 +1983,28 @@ button.sb-item:hover { background: var(--bg-hover); color: var(--text-primary); 
   pointer-events: none;
   animation: fade .1s ease-out;
 }
+/* 提示框（「记住这个套路」）：整体 8px 圆角，左边一条主色竖条（画成伪元素，跟着圆角被裁掉，不会把左边两个角顶成直的） */
 .lesson-body blockquote, .lesson-statement blockquote {
+  position: relative;
   margin: var(--space-10) 0;
-  padding: var(--space-8) var(--space-12);
-  background: color-mix(in srgb, var(--accent) 9%, transparent);
-  border-left: 3px solid var(--accent);
-  border-radius: 0 var(--radius-md) var(--radius-md) 0;
+  padding: var(--space-8) var(--space-12) var(--space-8) var(--space-16);
+  background: var(--bg-raised);
+  border-radius: var(--radius-lg);
+  overflow: hidden;
+}
+.lesson-body blockquote::before, .lesson-statement blockquote::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: var(--space-4);
+  background: var(--accent);
 }
 .lesson-math { margin: var(--space-8) 0; overflow-x: auto; overflow-y: hidden; }
 .lesson-figure { margin: var(--space-10) 0; }
-.lesson-figure img { display: block; max-width: 100%; height: auto; background: var(--canvas-void); border: 1px solid var(--border); border-radius: var(--radius-md); }
+/* 示意图：8px 圆角 */
+.lesson-figure img { display: block; max-width: 100%; height: auto; background: var(--canvas-void); border-radius: var(--radius-lg); }
 .lesson-figure-error { font-size: var(--fs-sm); color: var(--error); }
 .lesson-summary {
   display: flex;
@@ -1991,8 +2014,7 @@ button.sb-item:hover { background: var(--bg-hover); color: var(--text-primary); 
   padding: var(--space-10) var(--space-12);
   font-size: var(--fs-md);
   background: var(--bg-raised);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
+  border-radius: var(--radius-lg);
 }
 .lesson-summary-label { font-size: var(--fs-xs); color: var(--text-secondary); }
 

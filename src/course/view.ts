@@ -231,14 +231,28 @@ export class CourseView {
     // ---------------------------------------------------------------- 左边：讲解
     this.side = h("aside", "lesson-side card");
     const sideHead = h("div", "lesson-side-head");
-    const back = h("button", "lesson-back", "‹ 课程地图");
+    // 面包屑：返回图标 +「课程地图」/ 第几级 · 第几节
+    const crumbs = h("nav", "lesson-crumbs");
+    crumbs.setAttribute("aria-label", "位置");
+    const back = h("button", "lesson-back");
+    back.title = "回到课程地图";
+    back.innerHTML = icon("back", 15);
+    back.append(h("span", "", "课程地图"));
     back.addEventListener("click", () => this.showMap());
     this.where = h("span", "lesson-where");
+    crumbs.append(back, h("span", "lesson-crumb-sep", "/"), this.where);
     const collapse = h("button", "icon-btn lesson-collapse");
-    collapse.title = "收起 / 展开讲解";
-    collapse.innerHTML = icon("chevronDown", 15);
-    collapse.addEventListener("click", () => this.lessonPage.classList.toggle("side-collapsed"));
-    sideHead.append(back, this.where, collapse);
+    const syncCollapse = () => {
+      const collapsed = this.lessonPage.classList.contains("side-collapsed");
+      collapse.title = collapsed ? "展开讲解" : "收起讲解";
+      collapse.innerHTML = icon(collapsed ? "panelOpen" : "panelClose");
+    };
+    collapse.addEventListener("click", () => {
+      this.lessonPage.classList.toggle("side-collapsed");
+      syncCollapse();
+    });
+    syncCollapse();
+    sideHead.append(crumbs, collapse);
     this.title = h("h2", "lesson-title");
     this.body = h("div", "lesson-body");
     this.summary = h("div", "lesson-summary");
