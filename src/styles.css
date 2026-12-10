@@ -260,7 +260,7 @@ kbd {
 .workspace > .pane-preview { grid-column: 5; }
 .pane { position: relative; }
 .pane-editor { display: flex; flex-direction: column; }
-#editor { flex: 1; min-height: 0; overflow: hidden; }
+#editor { position: relative; flex: 1; min-height: 0; overflow: hidden; }
 
 /* 拖动手柄：就是卡片之间的那条缝，平时什么都不画，悬停或拖动时正中显示一条细的主色线（两头让开卡片的圆角） */
 .splitter, .explorer-resizer {
@@ -464,16 +464,18 @@ button.explorer-row.active:hover { background: color-mix(in srgb, var(--accent) 
 .explorer-link { padding: 0; color: var(--accent-text); font-size: var(--fs-sm); }
 .explorer-link:hover { text-decoration: underline; }
 
-/* 编辑器标签栏 */
+/* 编辑区卡片顶部的标签：圆角标签，选中的用 --bg-raised 底 + 主文字色（课页的题目页签 .lesson-tab 是同一个样子） */
 .tabs {
   flex: none;
   display: flex;
-  align-items: stretch;
+  align-items: center;
   height: var(--card-head-h);
+  padding: 0 var(--space-6);
 }
 .tab-list {
   display: flex;
-  align-items: stretch;
+  align-items: center;
+  gap: var(--space-2);
   min-width: 0;
   overflow-x: auto;
   overflow-y: hidden;
@@ -484,19 +486,18 @@ button.explorer-row.active:hover { background: color-mix(in srgb, var(--accent) 
   flex: none;
   display: flex;
   align-items: center;
-  gap: var(--space-8);
-  padding: 0 var(--space-6) 0 var(--space-12);
+  gap: var(--space-6);
+  height: var(--control-md);
+  padding: 0 var(--space-4) 0 var(--space-10);
   max-width: 240px;
   color: var(--text-secondary);
+  border-radius: var(--radius-md);
   font-size: var(--fs-md);
   cursor: pointer;
   user-select: none;
 }
-.tab:hover { background: var(--bg-hover); }
-.tab.active {
-  color: var(--text-primary);
-  background: var(--bg-raised);
-}
+.tab:hover { background: var(--bg-hover); color: var(--text-primary); }
+.tab.active { color: var(--text-primary); background: var(--bg-raised); }
 .tab-icon { color: var(--syn-type); display: flex; }
 .tab-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* 关闭按钮：当前标签和鼠标停着的标签上显示；有未保存的改动时平时是一个点，鼠标移上去变回叉 */
@@ -781,55 +782,68 @@ button.explorer-row.active:hover { background: color-mix(in srgb, var(--accent) 
 }
 
 /* 问题面板 */
+/*
+ * 编译状态：编辑区卡片底部的状态条（ui/status-strip.ts）。
+ * 报错是淡红底（错误色 12%）+ 错误图标 + 文字，点一下跳到出错行；通过是淡绿底 + 对勾，盖在编辑器底边上，2 秒后淡出。
+ */
+.status-strip {
+  flex: none;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-8);
+  padding: var(--space-6) var(--space-12);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-ui);
+  color: var(--text-primary);
+}
+.status-strip[hidden] { display: none; }
+.status-strip-icon { flex: none; display: flex; margin-top: var(--space-1); }
+.status-strip-text { flex: 1; min-width: 0; word-break: break-word; -webkit-user-select: text; user-select: text; }
+.status-strip.error { background: color-mix(in srgb, var(--error) 12%, transparent); }
+.status-strip.error .status-strip-icon { color: var(--error); }
+.status-strip.clickable { cursor: pointer; }
+.status-strip.clickable:hover { background: color-mix(in srgb, var(--error) 18%, transparent); }
+.status-strip.clickable:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; }
+/* 通过：不占位置（编辑器的高度不跟着跳），底色要不透明，不然下面的代码透上来 */
+.status-strip.pass {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 4;
+  background: color-mix(in srgb, var(--success) 12%, var(--bg-card));
+  pointer-events: none;
+  transition: opacity .3s;
+}
+.status-strip.pass .status-strip-icon { color: var(--success); }
+.status-strip.pass.fading { opacity: 0; }
+
+/* 自由模式的问题列表：每个问题一条，样子和状态条一样，点一下跳到那一行 */
 .problems {
   flex: none;
   max-height: 34%;
-  display: flex;
-  flex-direction: column;
-  border-top: 1px solid var(--border);
-  background: var(--bg-card);
-}
-.problems[hidden] { display: none; }
-.problems-header {
-  display: flex;
-  align-items: center;
-  gap: var(--space-8);
-  padding: var(--space-6) var(--space-12);
-  font-size: var(--fs-xs);
-  text-transform: uppercase;
-  letter-spacing: .5px;
-  color: var(--text-secondary);
-}
-.problems-title { color: var(--text-primary); font-weight: 600; }
-.problems-count {
-  min-width: 18px;
-  padding: 0 var(--space-6);
-  border-radius: var(--radius-pill);
-  text-align: center;
-  background: var(--error);
-  color: var(--overlay-fg);
-  font-weight: 600;
-}
-.problems-note { margin-left: auto; text-transform: none; letter-spacing: 0; }
-.problems-list {
   overflow: auto;
-  padding-bottom: var(--space-4);
-  font-size: var(--fs-md);
+  font-size: var(--fs-sm);
+  line-height: var(--lh-ui);
   -webkit-user-select: text;
   user-select: text;
 }
+.problems[hidden] { display: none; }
 .err-row {
   display: flex;
   align-items: flex-start;
   gap: var(--space-8);
-  padding: var(--space-4) var(--space-12);
+  padding: var(--space-6) var(--space-12);
+  background: color-mix(in srgb, var(--error) 12%, transparent);
   cursor: pointer;
 }
-.err-row:hover { background: var(--bg-hover); }
-.err-row [data-icon] { color: var(--error); margin-top: var(--space-2); }
+.err-row:hover { background: color-mix(in srgb, var(--error) 18%, transparent); }
+.err-row.warn { background: color-mix(in srgb, var(--warning) 12%, transparent); }
+.err-row.warn:hover { background: color-mix(in srgb, var(--warning) 18%, transparent); }
+.err-row [data-icon] { color: var(--error); margin-top: var(--space-1); }
 .err-row.warn [data-icon] { color: var(--warning); }
 .err-row .err-msg { flex: 1; word-break: break-word; }
-.err-row .err-line { flex: none; color: var(--text-secondary); font-family: var(--font-mono); font-size: var(--fs-sm); }
+.err-row .err-line { flex: none; color: var(--text-secondary); font-family: var(--font-mono); }
 
 /* AI 助手面板：只在开关打开时由 ai-panel.ts 插到编辑区最下面 */
 .ai-panel {
@@ -1354,17 +1368,21 @@ button.sb-item:hover { background: var(--bg-hover); color: var(--text-primary); 
 }
 .icon-btn:hover { background: var(--bg-hover); color: var(--text-primary); }
 
+/* 默认是次要按钮：描边、圆角 6px、没有底色；主按钮（.primary）用主色底 */
 .btn {
-  height: 28px;
-  padding: 0 var(--space-14);
+  height: var(--control-md);
+  padding: 0 var(--space-12);
   border-radius: var(--radius-md);
-  background: var(--bg-raised);
-  border: 1px solid var(--border);
+  background: transparent;
+  border: 1px solid var(--border-strong);
+  color: var(--text-primary);
   font-size: var(--fs-md);
+  white-space: nowrap;
 }
-.btn:hover { background: var(--bg-hover); }
+.btn:hover:not(:disabled) { background: var(--bg-hover); }
+.btn:active:not(:disabled) { background: var(--bg-raised); }
 .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-fg); }
-.btn.primary:hover { filter: brightness(1.1); }
+.btn.primary:hover:not(:disabled) { background: var(--accent); filter: brightness(1.1); }
 
 /* ================================================================ 命令面板 */
 
@@ -1953,21 +1971,29 @@ button.sb-item:hover { background: var(--bg-hover); color: var(--text-primary); 
 
 .lesson-work { display: grid; grid-template-columns: minmax(0, 1fr) minmax(220px, 40%); gap: var(--card-gap); min-width: 0; min-height: 0; }
 .lesson-editor-card { display: flex; flex-direction: column; }
-.lesson-tabs { flex: none; display: flex; height: var(--card-head-h); }
+.lesson-tabs { flex: none; display: flex; align-items: center; gap: var(--space-2); height: var(--card-head-h); padding: 0 var(--space-6); }
 .lesson-tab {
-  display: flex;
+  flex: none;
+  display: inline-flex;
   align-items: center;
   gap: var(--space-6);
-  padding: 0 var(--space-14);
+  height: var(--control-md);
+  padding: 0 var(--space-10);
+  border-radius: var(--radius-md);
   font-size: var(--fs-md);
   color: var(--text-secondary);
+  white-space: nowrap;
 }
-.lesson-tab:hover:not(:disabled) { color: var(--text-primary); }
+.lesson-tab:hover:not(:disabled):not(.on) { color: var(--text-primary); background: var(--bg-hover); }
 .lesson-tab.on { color: var(--text-primary); background: var(--bg-raised); }
-.lesson-tab-mark { font-size: var(--fs-xs); }
+/* 没解锁：锁图标 + 弱文字色（按钮是禁用的，全局的半透明在这里不要，颜色已经够弱了） */
+.lesson-tab.locked { color: var(--text-muted); opacity: 1; }
+.lesson-tab-mark { flex: none; display: inline-flex; }
+/* 已完成：文字前面一个绿色对勾 */
 .lesson-tab-mark.passed { color: var(--success); }
-.lesson-tab-mark.doing { font-size: 9px; color: var(--accent-text); }
-.lesson-tab-mark.locked { color: var(--text-secondary); }
+/* 做到一半：文字后面一个小圆点 */
+.lesson-tab-mark.doing { width: 6px; height: 6px; border-radius: var(--radius-round); background: var(--text-secondary); }
+.lesson-tab-note { font-size: var(--fs-xs); color: var(--text-secondary); }
 .lesson-task { flex: none; max-height: 32%; overflow: auto; padding: var(--space-8) var(--space-14) 0; font-size: var(--fs-md); -webkit-user-select: text; user-select: text; }
 .lesson-task > p { margin: 0 0 var(--space-4); }
 .lesson-task-note { color: var(--text-secondary); }
@@ -1985,8 +2011,7 @@ button.sb-item:hover { background: var(--bg-hover); color: var(--text-primary); 
 .lesson-editor { position: relative; flex: 1; display: flex; flex-direction: column; min-width: 0; min-height: 0; }
 .lesson-editor-host { flex: 1; min-height: 0; overflow: hidden; }
 .lesson-editor-host .cm-editor { height: 100%; }
-.lesson-errors { flex: none; padding: var(--space-6) var(--space-12); font-size: var(--fs-sm); color: var(--error); background: var(--bg-card); border-top: 1px solid var(--border); }
-.lesson-errors[hidden], .lesson-toast[hidden], .lesson-view[hidden] { display: none; }
+.lesson-toast[hidden], .lesson-view[hidden] { display: none; }
 .lesson-toast {
   position: absolute;
   top: var(--space-8);

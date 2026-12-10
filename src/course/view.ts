@@ -17,6 +17,7 @@ import { CHANNEL_COUNT, Clock, Renderer, type FrameStats } from "../renderer";
 import type { EditorSettings } from "../settings";
 import { gpuLostHint } from "../ui/gpu-lost";
 import { icon } from "../ui/icons";
+import { statusStrip } from "../ui/status-strip";
 import { courseTranslation, exportedCode, joinPath, libraryHeader, safeName, uniqueName, usedTextures } from "./export";
 import { devSource, inTauri, loadProgress, saveProgress, tauriSource, type CourseSource } from "./fs";
 import {
@@ -143,7 +144,10 @@ export class CourseView {
   private readonly toolbar: HTMLElement;
   private readonly result: HTMLElement;
   private readonly hints: HTMLElement;
-  private readonly errors: HTMLElement;
+  /** 编辑区卡片底部的编译状态条 */
+  private readonly status = statusStrip();
+  /** 上一次编译有没有报错：从报错变成通过时一定提示「编译通过」 */
+  private compileFailed = false;
   private readonly toast: HTMLElement;
   private readonly targetView: HTMLElement;
   private readonly canvasBoxes: HTMLElement[];
@@ -253,11 +257,9 @@ export class CourseView {
     const editorCard = h("div", "lesson-editor-card card");
     const editorBox = h("div", "lesson-editor");
     const editorHost = h("div", "lesson-editor-host");
-    this.errors = h("div", "lesson-errors");
-    this.errors.hidden = true;
     this.toast = h("div", "lesson-toast");
     this.toast.hidden = true;
-    editorBox.append(editorHost, this.errors, this.toast);
+    editorBox.append(editorHost, this.status.el, this.toast);
 
     const views = h("div", "lesson-views");
     // lostDetail：显卡上下文丢了时的提示带不带「一直不恢复就重启」那几句（预览带，目标窗口只写第一句）
@@ -292,7 +294,7 @@ export class CourseView {
     // 显卡上下文丢了：盖一层提示。恢复后渲染器照丢之前的代码接着画，这里按现在的代码和这道题的答案再编一遍
     this.preview.onContextChange = (lost) => {
       previewView.lost.hidden = !lost;
-      if (!lost && this.lesson) this.compilePreview();
+      if (!lost && this.lesson) this.compilePreview(true);
     };
     this.target.onContextChange = (lost) => {
       targetView.lost.hidden = !lost;
@@ -756,7 +758,9 @@ export class CourseView {
     this.renderTabs();
     this.renderTask();
     this.renderToolbar();
-    this.compilePreview();
+    // 换了一道题：上一道题的报错不算数
+    this.compileFailed = false;
+    this.compilePreview(true);
     this.editor.focus();
   }
 
@@ -842,17 +846,29 @@ export class CourseView {
     const { entry, content } = this.lesson;
     const make = (tab: Tab, label: string) => {
       const button = h("button", `lesson-tab${tab === this.tab ? " on" : ""}`);
-      button.append(h("span", "", label));
+      const name = h("span", "", label);
+      const mark = (kind: string, iconName?: string) => {
+        const node = h("span", `lesson-tab-mark ${kind}`);
+        if (iconName) node.innerHTML = icon(iconName, 14);
+        return node;
+      };
+      button.append(name);
       if (tab !== "example") {
         const record = exerciseProgress(this.progress, entry.id, tab);
         if (!this.tabUnlocked(tab)) {
+          // 没解锁：锁图标 + 弱文字色
           button.disabled = true;
+          button.classList.add("locked");
           button.title = "先过了上一道填空";
-          button.append(h("span", "lesson-tab-mark locked", "锁"));
+          name.before(mark("locked", "lock"));
         } else if (record.status === "passed") {
-          button.append(h("span", "lesson-tab-mark passed", record.passMode === "manual" ? "✓ 手动" : "✓"));
+          // 已完成：文字前面加绿色对勾；手动标的通过在后面注明
+          name.before(mark("passed", "check"));
+          if (record.passMode === "manual") button.append(h("span", "lesson-tab-note", "手动"));
         } else if (record.status === "doing") {
-          button.append(h("span", "lesson-tab-mark doing", "●"));
+          const dot = mark("doing");
+          dot.title = "做到一半";
+          button.append(dot);
         }
       }
       button.addEventListener("click", () => void this.selectTab(tab));
@@ -977,17 +993,27 @@ export class CourseView {
     if (errors.length) this.flash(`参考答案编译不过（课程文件的问题）：${firstError(errors)}`, 6000);
   }
 
-  /** 编译编辑器里的代码，更新预览和报错，返回诊断（翻译前的编译预检用）；公式视图跟着重新解析 */
-  private compilePreview(): ShaderDiagnostic[] {
+  /**
+   * 编译编辑器里的代码，更新预览和编辑区底部的状态条，返回诊断（翻译前的编译预检用）；公式视图跟着重新解析。
+   * quiet：不是改代码触发的（刚换到这道题、显卡恢复后重编），通过了不用特地说；刚从报错变成通过的照样说。
+   */
+  private compilePreview(quiet = false): ShaderDiagnostic[] {
     // 显卡上下文丢了编译不了：报错和公式视图先不动，恢复后再编
     if (this.preview.isContextLost()) return [];
     const diagnostics = this.preview.compile(this.editor.getSource());
     this.editor.setProblems(diagnostics);
     const errors = diagnostics.filter((d) => d.severity === "error");
-    this.errors.hidden = !errors.length;
-    this.errors.textContent = errors.length
-      ? `编译不过${errors.length > 1 ? `（${errors.length} 个错误）` : ""}：${firstError(errors)}；预览停在上一次能编译的画面`
-      : "";
+    if (errors.length) {
+      const text = `编译不过${errors.length > 1 ? `（${errors.length} 个错误）` : ""}：${firstError(errors)}；预览停在上一次能编译的画面`;
+      // 点一下跳到第一个带行号的错误
+      const line = errors.find((d) => d.line !== null)?.line ?? null;
+      this.status.showError(text, line === null ? undefined : () => this.editor.goToLine(line));
+    } else if (quiet && !this.compileFailed) {
+      this.status.clear();
+    } else {
+      this.status.showPass();
+    }
+    this.compileFailed = errors.length > 0;
     this.host.onCompiled();
     return diagnostics;
   }

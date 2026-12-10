@@ -58,14 +58,8 @@
             <div class="tabs-fill"></div>
           </div>
           <div id="editor"></div>
-          <div class="problems" id="problems" hidden>
-            <div class="problems-header">
-              <span class="problems-title">问题</span>
-              <span class="problems-count" id="problems-count">0</span>
-              <span class="problems-note">编译失败时预览保持上一次成功的画面</span>
-            </div>
-            <div class="problems-list" id="errors"></div>
-          </div>
+          <!-- 编译报的问题：一个问题一条，点一下跳到那一行（编译通过时的状态条由 main.ts 放进 #editor） -->
+          <div class="problems" id="problems" hidden></div>
         </section>
 
         <div class="splitter" id="splitter" title="拖动调整宽度，双击恢复均分"></div>

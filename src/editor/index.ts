@@ -143,7 +143,11 @@ const baseTheme = EditorView.theme({
     textDecoration: "underline wavy var(--warning)",
     textUnderlineOffset: "3px",
   },
-  ".cm-lint-marker": { width: "0.9em", height: "0.9em" },
+  // 行号旁边的问题圆点：不用 CodeMirror 自带的图，画成和主题一致的实心圆
+  ".cm-lint-marker": { width: "0.5em", height: "0.5em", margin: "0 auto", borderRadius: "var(--radius-round)", content: "normal" },
+  ".cm-lint-marker-error": { content: "normal", backgroundColor: "var(--error)" },
+  ".cm-lint-marker-warning": { content: "normal", backgroundColor: "var(--warning)" },
+  ".cm-gutter-lint .cm-gutterElement": { display: "flex", alignItems: "center", padding: "0" },
   ".cm-diagnostic": { padding: "var(--space-6) var(--space-10)", borderLeft: "3px solid var(--error)", fontFamily: "var(--font-ui)" },
   ".cm-diagnostic-error": { borderLeftColor: "var(--error)" },
   ".cm-diagnostic-warning": { borderLeftColor: "var(--warning)" },

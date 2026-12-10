@@ -49,6 +49,7 @@ import { icon } from "./ui/icons";
 import { ExplorerPanel } from "./ui/explorer-panel";
 import { CommandPalette, type PaletteCommand } from "./ui/palette";
 import { SettingsPanel } from "./ui/settings-panel";
+import { statusStrip } from "./ui/status-strip";
 import {
   activeAfterClose,
   cycleIndex,
@@ -72,8 +73,6 @@ const el = {
   btnExplorer: $<HTMLButtonElement>("btn-explorer"),
   editor: $("editor"),
   problems: $("problems"),
-  problemsCount: $("problems-count"),
-  errors: $("errors"),
   canvas: $<HTMLCanvasElement>("gl"),
   previewBadge: $("preview-badge"),
   canvasWrap: $("canvas-wrap"),
@@ -190,7 +189,7 @@ async function main(): Promise<void> {
     renderer = new Renderer(el.canvas);
   } catch (err) {
     el.problems.hidden = false;
-    el.errors.textContent = String(err);
+    el.problems.textContent = String(err);
     return;
   }
 
@@ -330,9 +329,8 @@ async function main(): Promise<void> {
       ? "编译失败，显示的是上一次成功的画面"
       : "编译失败";
 
-    el.errors.innerHTML = "";
+    el.problems.innerHTML = "";
     el.problems.hidden = diagnostics.length === 0;
-    el.problemsCount.textContent = String(diagnostics.length);
     for (const d of diagnostics) {
       const row = document.createElement("div");
       row.className = d.severity === "warning" ? "err-row warn" : "err-row";
@@ -348,14 +346,25 @@ async function main(): Promise<void> {
 
       row.append(iconEl, msgEl, lineEl);
       if (d.line !== null) row.addEventListener("click", () => editor.goToLine(d.line!));
-      el.errors.appendChild(row);
+      el.problems.appendChild(row);
     }
-    hydrateIcons(el.errors);
+    hydrateIcons(el.problems);
   }
 
-  function compiled(diagnostics: ShaderDiagnostic[]): void {
-    if (!diagnostics.some((d) => d.severity === "error")) everCompiled = true;
+  // 编译通过时编辑器底边闪一下「编译通过」。报的问题在上面那个列表里，一条一条的
+  const passStrip = statusStrip();
+  el.editor.append(passStrip.el);
+  /** 上一次编译有没有报错：从报错变成通过时一定提示 */
+  let lastCompileFailed = false;
+
+  /** quiet：不是改代码触发的编译（换标签、打开文件、启动），通过了不用特地说；刚从报错变成通过的照样说 */
+  function compiled(diagnostics: ShaderDiagnostic[], quiet = false): void {
+    const failed = diagnostics.some((d) => d.severity === "error");
+    if (!failed) everCompiled = true;
     showDiagnostics(diagnostics);
+    if (diagnostics.length || (quiet && !lastCompileFailed)) passStrip.clear();
+    else passStrip.showPass();
+    lastCompileFailed = failed;
     formula?.update();
   }
 
@@ -394,7 +403,7 @@ async function main(): Promise<void> {
     void renderer.compileAsync(editor.getSource()).then((diagnostics) => {
       if (ticket !== compileTicket) return;
       hideCompiling();
-      if (diagnostics) compiled(diagnostics);
+      if (diagnostics) compiled(diagnostics, true);
     });
   }
 
