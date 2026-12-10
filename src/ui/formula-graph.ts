@@ -154,7 +154,7 @@ export class FormulaGraph {
   // ------------------------------------------------------------ 画图
 
   private textWidth(text: string, size: number): number {
-    const family = getComputedStyle(document.documentElement).getPropertyValue("--mono-font");
+    const family = getComputedStyle(document.documentElement).getPropertyValue("--font-mono");
     this.measure.font = `${size}px ${family || "monospace"}`;
     return this.measure.measureText(text).width;
   }

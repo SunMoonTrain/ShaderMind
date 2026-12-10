@@ -1,0 +1,389 @@
+/*
+ * 设计变量：颜色、圆角、间距、字号都在这一个文件里，组件（styles.css、编辑器主题、各面板）只引用变量，不写死数值。
+ *
+ * 分两部分：
+ *   1. 和配色无关的（字体、字号、间距、圆角、尺寸、阴影形状），写在 :root 上；
+ *   2. 每套配色主题一组颜色，写在 [data-theme="…"] 上。themes.ts 只负责把主题 id 写到 <html data-theme> 上；
+ *      设置面板里的主题预览卡把同一个属性写在卡片上，卡片里就是那套主题的颜色。
+ *
+ * 界面分三层：--bg-base 是窗口底层（顶栏、状态栏、卡片之间的缝），--bg-card 是浮在上面的圆角卡片，
+ * --bg-raised 是卡片上再抬起来一点的东西（选中的标签、行内代码、输入框）。
+ * 颜色只有三类：灰阶（背景、边框、文字）、主色（--accent，选中和主按钮）、语义色（成功 / 错误 / 警告）。
+ */
+
+:root {
+  /* ------------------------------------------------------------ 字体 */
+  --font-ui: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
+  /* JetBrains Mono（OFL 许可）随应用打包，见 main.ts 里的 @fontsource-variable/jetbrains-mono */
+  --font-mono: "JetBrains Mono Variable", "Cascadia Mono", Consolas, monospace;
+
+  /* ------------------------------------------------------------ 字号 */
+  --fs-2xs: 10px;
+  --fs-xs: 11px;
+  --fs-sm: 12px;
+  --fs-md: 13px; /* 界面默认 */
+  --fs-lg: 14px; /* 课文正文 */
+  --fs-xl: 16px;
+  --fs-2xl: 18px;
+
+  --lh-ui: 1.5;
+  --lh-prose: 1.7; /* 课文正文 */
+
+  /* ------------------------------------------------------------ 间距（名字就是像素数） */
+  --space-1: 1px;
+  --space-2: 2px;
+  --space-4: 4px;
+  --space-6: 6px;
+  --space-8: 8px;
+  --space-10: 10px;
+  --space-12: 12px;
+  --space-14: 14px;
+  --space-16: 16px;
+  --space-20: 20px;
+  --space-24: 24px;
+  --space-32: 32px;
+
+  /* ------------------------------------------------------------ 圆角 */
+  --radius-xs: 2px;
+  --radius-sm: 4px; /* 行内代码、小控件 */
+  --radius-md: 6px; /* 按钮、输入框、标签 */
+  --radius-lg: 8px; /* 提示框、示意图、预览画面、浮层 */
+  --radius-xl: 12px; /* 卡片、对话框 */
+  --radius-pill: 999px;
+  --radius-round: 50%;
+
+  /* ------------------------------------------------------------ 尺寸 */
+  --topbar-h: 40px;
+  --status-h: 24px;
+  --channels-h: 118px;
+  --card-gap: var(--space-6); /* 卡片之间、卡片和窗口边之间露出底层的缝 */
+  --card-head-h: 36px; /* 卡片顶部的一行（标签、标题栏、面包屑） */
+  --control-xs: 20px;
+  --control-sm: 24px;
+  --control-md: 28px;
+  --control-lg: 32px;
+  --row-h: 24px; /* 列表里的一行 */
+  --icon-btn: 26px;
+  --grip-w: 1px; /* 拖动手柄悬停时显示的细线 */
+
+  /* ------------------------------------------------------------ 阴影（颜色随主题，见 --shadow-color） */
+  --shadow-sm: 0 2px 8px var(--shadow-color);
+  --shadow-md: 0 6px 20px var(--shadow-color);
+  --shadow-lg: 0 20px 60px var(--shadow-color);
+
+  /* ------------------------------------------------------------ 盖在预览画面上的角标：画面什么颜色都有，固定用深底白字 */
+  --overlay-bg: rgba(20, 20, 20, .72);
+  --overlay-bg-strong: rgba(20, 20, 20, .82);
+  --overlay-fg: #ffffff;
+  --overlay-fg-dim: rgba(255, 255, 255, .78);
+  --overlay-border: rgba(255, 255, 255, .14);
+  --overlay-fill: rgba(255, 255, 255, .08);
+  --overlay-track: rgba(255, 255, 255, .15);
+  --scrim: rgba(0, 0, 0, .4); /* 对话框后面压暗的那层 */
+
+  /* 取色板上的把手、透明度的棋盘格：和主题无关 */
+  --knob: #ffffff;
+  --knob-ring: rgba(0, 0, 0, .6);
+  --checker-a: #999999;
+  --checker-b: #dddddd;
+  --swatch-ring: rgba(128, 128, 128, .55);
+  --canvas-void: #000000; /* 图片、示意图还没画出来时的底 */
+
+  /* 窗口关闭按钮悬停：跟随 Windows 的习惯，各主题一样 */
+  --win-close: #c42b1c;
+  --win-close-active: #b22a1b;
+  --win-close-fg: #ffffff;
+
+  /* 文件小部件的彩色方块：颜色由文件名哈希出色相（--file-hue），饱和度和亮度固定 */
+  --file-chip-bg: hsl(var(--file-hue, 210) 58% 46%);
+  --file-chip-fg: #ffffff;
+}
+
+[data-theme-kind="dark"] { color-scheme: dark; }
+[data-theme-kind="light"] { color-scheme: light; }
+
+/* ================================================================ Dark Modern（默认） */
+[data-theme="dark-modern"] {
+  --bg-base: #141414;
+  --bg-card: #1f1f1f;
+  --bg-raised: #2b2b2b;
+  --bg-hover: #2a2a2a;
+  --bg-popup: #252525;
+  --border: #2e2e2e;
+  --border-strong: #3d3d3d;
+  --text-primary: #cccccc;
+  --text-secondary: #9d9d9d;
+  --text-muted: #6e6e6e;
+  --accent: #0078d4;
+  --accent-fg: #ffffff;
+  --accent-text: #2aaaff;
+  --success: #89d185;
+  --error: #f85149;
+  --warning: #cca700;
+  --shadow-color: rgba(0, 0, 0, .45);
+
+  --ed-gutter-fg: #6e7681;
+  --ed-gutter-active-fg: #cccccc;
+  /* 必须带透明度：选区画在行的下面，不透明的当前行底色会把这一行的选区整个盖住 */
+  --ed-active-line: #ffffff0a;
+  --ed-selection: #264f78;
+  --ed-selection-match: #add6ff26;
+  --ed-cursor: #aeafad;
+  --ed-bracket-match: #0064001a;
+  --ed-indent: #404040;
+  --ed-indent-active: #707070;
+  --ed-search-match: #623315;
+  --ed-search-match-active: #9e6a03;
+  --ed-error-line: #f8514914;
+
+  --syn-keyword: #c586c0;
+  --syn-qualifier: #569cd6;
+  --syn-type: #4ec9b0;
+  --syn-function: #dcdcaa;
+  --syn-builtin-fn: #dcdcaa;
+  --syn-variable: #9cdcfe;
+  --syn-uniform: #4fc1ff;
+  --syn-builtin-var: #4fc1ff;
+  --syn-property: #9cdcfe;
+  --syn-number: #b5cea8;
+  --syn-bool: #569cd6;
+  --syn-string: #ce9178;
+  --syn-comment: #6a9955;
+  --syn-comment-style: normal;
+  --syn-preprocessor: #c586c0;
+  --syn-macro: #569cd6;
+  --syn-operator: #d4d4d4;
+  --syn-punctuation: #cccccc;
+
+  --bk-0: #ffd700;
+  --bk-1: #da70d6;
+  --bk-2: #179fff;
+}
+
+/* ================================================================ One Dark Pro */
+[data-theme="one-dark-pro"] {
+  --bg-base: #1b1d23;
+  --bg-card: #282c34;
+  --bg-raised: #333842;
+  --bg-hover: #2f343d;
+  --bg-popup: #2c313a;
+  --border: #343944;
+  --border-strong: #434957;
+  --text-primary: #abb2bf;
+  --text-secondary: #7f848e;
+  --text-muted: #5c6370;
+  --accent: #4d78cc;
+  --accent-fg: #ffffff;
+  --accent-text: #61afef;
+  --success: #98c379;
+  --error: #e06c75;
+  --warning: #e5c07b;
+  --shadow-color: rgba(0, 0, 0, .5);
+
+  --ed-gutter-fg: #495162;
+  --ed-gutter-active-fg: #abb2bf;
+  --ed-active-line: #99bbff0a;
+  --ed-selection: #67769680;
+  --ed-selection-match: #3e445180;
+  --ed-cursor: #528bff;
+  --ed-bracket-match: #515a6b;
+  --ed-indent: #3b4048;
+  --ed-indent-active: #c8c8c859;
+  --ed-search-match: #42557b;
+  --ed-search-match-active: #314365;
+  --ed-error-line: #e06c7514;
+
+  --syn-keyword: #c678dd;
+  --syn-qualifier: #c678dd;
+  --syn-type: #e5c07b;
+  --syn-function: #61afef;
+  --syn-builtin-fn: #56b6c2;
+  --syn-variable: #e06c75;
+  --syn-uniform: #d19a66;
+  --syn-builtin-var: #e5c07b;
+  --syn-property: #e06c75;
+  --syn-number: #d19a66;
+  --syn-bool: #d19a66;
+  --syn-string: #98c379;
+  --syn-comment: #7f848e;
+  --syn-comment-style: italic;
+  --syn-preprocessor: #c678dd;
+  --syn-macro: #61afef;
+  --syn-operator: #56b6c2;
+  --syn-punctuation: #abb2bf;
+
+  --bk-0: #d19a66;
+  --bk-1: #c678dd;
+  --bk-2: #56b6c2;
+}
+
+/* ================================================================ Tokyo Night */
+[data-theme="tokyo-night"] {
+  --bg-base: #13141c;
+  --bg-card: #1a1b26;
+  --bg-raised: #252838;
+  --bg-hover: #212332;
+  --bg-popup: #1f2130;
+  --border: #272a3a;
+  --border-strong: #343850;
+  --text-primary: #a9b1d6;
+  --text-secondary: #787c99;
+  --text-muted: #565f89;
+  --accent: #3d59a1;
+  --accent-fg: #ffffff;
+  --accent-text: #7aa2f7;
+  --success: #9ece6a;
+  --error: #f7768e;
+  --warning: #e0af68;
+  --shadow-color: rgba(0, 0, 0, .5);
+
+  --ed-gutter-fg: #363b54;
+  --ed-gutter-active-fg: #737aa2;
+  --ed-active-line: #c0caf508;
+  --ed-selection: #515c7e99;
+  --ed-selection-match: #3d59a14d;
+  --ed-cursor: #c0caf5;
+  --ed-bracket-match: #3b4261;
+  --ed-indent: #292e42;
+  --ed-indent-active: #3b4261;
+  --ed-search-match: #3d59a166;
+  --ed-search-match-active: #e0af6855;
+  --ed-error-line: #f7768e14;
+
+  --syn-keyword: #bb9af7;
+  --syn-qualifier: #9d7cd8;
+  --syn-type: #2ac3de;
+  --syn-function: #7aa2f7;
+  --syn-builtin-fn: #7dcfff;
+  --syn-variable: #c0caf5;
+  --syn-uniform: #e0af68;
+  --syn-builtin-var: #e0af68;
+  --syn-property: #73daca;
+  --syn-number: #ff9e64;
+  --syn-bool: #ff9e64;
+  --syn-string: #9ece6a;
+  --syn-comment: #565f89;
+  --syn-comment-style: italic;
+  --syn-preprocessor: #bb9af7;
+  --syn-macro: #7dcfff;
+  --syn-operator: #89ddff;
+  --syn-punctuation: #a9b1d6;
+
+  --bk-0: #698cd6;
+  --bk-1: #68b3de;
+  --bk-2: #9a7ecc;
+}
+
+/* ================================================================ Catppuccin Mocha */
+[data-theme="catppuccin-mocha"] {
+  --bg-base: #11111b;
+  --bg-card: #1e1e2e;
+  --bg-raised: #2c2d40;
+  --bg-hover: #28293a;
+  --bg-popup: #242536;
+  --border: #2f3044;
+  --border-strong: #45475a;
+  --text-primary: #cdd6f4;
+  --text-secondary: #9399b2;
+  --text-muted: #6c7086;
+  --accent: #cba6f7;
+  --accent-fg: #11111b;
+  --accent-text: #cba6f7;
+  --success: #a6e3a1;
+  --error: #f38ba8;
+  --warning: #f9e2af;
+  --shadow-color: rgba(0, 0, 0, .5);
+
+  --ed-gutter-fg: #7f849c;
+  --ed-gutter-active-fg: #b4befe;
+  --ed-active-line: #cdd6f40d;
+  --ed-selection: #9399b266;
+  --ed-selection-match: #9399b226;
+  --ed-cursor: #f5e0dc;
+  --ed-bracket-match: #7f849c40;
+  --ed-indent: #313244;
+  --ed-indent-active: #585b70;
+  --ed-search-match: #89b4fa33;
+  --ed-search-match-active: #f9e2af40;
+  --ed-error-line: #f38ba814;
+
+  --syn-keyword: #cba6f7;
+  --syn-qualifier: #cba6f7;
+  --syn-type: #f9e2af;
+  --syn-function: #89b4fa;
+  --syn-builtin-fn: #89dceb;
+  --syn-variable: #cdd6f4;
+  --syn-uniform: #fab387;
+  --syn-builtin-var: #f38ba8;
+  --syn-property: #b4befe;
+  --syn-number: #fab387;
+  --syn-bool: #fab387;
+  --syn-string: #a6e3a1;
+  --syn-comment: #9399b2;
+  --syn-comment-style: italic;
+  --syn-preprocessor: #f5c2e7;
+  --syn-macro: #89dceb;
+  --syn-operator: #89dceb;
+  --syn-punctuation: #9399b2;
+
+  --bk-0: #f38ba8;
+  --bk-1: #fab387;
+  --bk-2: #f9e2af;
+}
+
+/* ================================================================ Light Modern */
+[data-theme="light-modern"] {
+  --bg-base: #e9e9eb;
+  --bg-card: #ffffff;
+  --bg-raised: #efeff1;
+  --bg-hover: #ececee;
+  --bg-popup: #ffffff;
+  --border: #e3e3e5;
+  --border-strong: #cfcfd3;
+  --text-primary: #3b3b3b;
+  --text-secondary: #6e6e6e;
+  --text-muted: #9a9a9a;
+  --accent: #005fb8;
+  --accent-fg: #ffffff;
+  --accent-text: #0066bf;
+  --success: #388a34;
+  --error: #e51400;
+  --warning: #bf8803;
+  --shadow-color: rgba(0, 0, 0, .16);
+
+  --ed-gutter-fg: #6e7681;
+  --ed-gutter-active-fg: #171184;
+  --ed-active-line: #0000000a;
+  --ed-selection: #add6ff;
+  --ed-selection-match: #add6ff80;
+  --ed-cursor: #000000;
+  --ed-bracket-match: #0064001a;
+  --ed-indent: #d3d3d3;
+  --ed-indent-active: #939393;
+  --ed-search-match: #ea5c0055;
+  --ed-search-match-active: #a8ac94;
+  --ed-error-line: #e5140010;
+
+  --syn-keyword: #af00db;
+  --syn-qualifier: #0000ff;
+  --syn-type: #267f99;
+  --syn-function: #795e26;
+  --syn-builtin-fn: #795e26;
+  --syn-variable: #001080;
+  --syn-uniform: #0070c1;
+  --syn-builtin-var: #0070c1;
+  --syn-property: #001080;
+  --syn-number: #098658;
+  --syn-bool: #0000ff;
+  --syn-string: #a31515;
+  --syn-comment: #008000;
+  --syn-comment-style: normal;
+  --syn-preprocessor: #af00db;
+  --syn-macro: #0000ff;
+  --syn-operator: #000000;
+  --syn-punctuation: #3b3b3b;
+
+  --bk-0: #0431fa;
+  --bk-1: #319331;
+  --bk-2: #7b3814;
+}

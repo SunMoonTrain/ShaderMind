@@ -1,4 +1,5 @@
 import "@fontsource-variable/jetbrains-mono";
+import "./theme.css";
 import "./styles.css";
 
 import { startCompletion } from "@codemirror/autocomplete";
@@ -34,7 +35,7 @@ import { goToDefinition, navigateBack, navigateForward } from "./editor/definiti
 import { showParameterHints } from "./editor/signature-help";
 import { EXPLORER_WIDTH, SHADER_EXTENSIONS, clampWidth, isInside, remapPath } from "./explorer";
 import { connectFileOpens, tauriFileOpenBridge } from "./file-open";
-import { THEMES, applyThemeVariables, findTheme, type ThemeDef } from "./editor/themes";
+import { THEMES, applyTheme, findTheme, themeValue } from "./editor/themes";
 import type { FormulaTarget, FormulaView } from "./formula/view";
 import { DEFAULT_SHADER, type ShaderDiagnostic } from "./glsl";
 import { CHANNEL_COUNT, Renderer, type FrameStats } from "./renderer";
@@ -160,10 +161,10 @@ function isTypingTarget(target: EventTarget | null): boolean {
   return !!target.closest("input, select, textarea, .cm-editor, .overlay");
 }
 
-/** 窗口和 WebView 的底色跟随主题：页面还没画出来时（启动、重新加载）露出的就是它。 */
-async function setWindowBackground(theme: ThemeDef): Promise<void> {
+/** 窗口和 WebView 的底色跟随主题的底层颜色：页面还没画出来时（启动、重新加载）露出的就是它。主题换上之后再调 */
+async function setWindowBackground(): Promise<void> {
   try {
-    await getCurrentWebviewWindow().setBackgroundColor(theme.ui.bg);
+    await getCurrentWebviewWindow().setBackgroundColor(themeValue("--bg-base"));
   } catch (err) {
     console.warn("设置窗口底色失败", err);
   }
@@ -175,9 +176,8 @@ async function main(): Promise<void> {
   const explorerDemo =
     import.meta.env.DEV && !("__TAURI_INTERNALS__" in window) ? await import("./ui/explorer-demo") : null;
   let settings: EditorSettings = config.settings;
-  const theme = findTheme(settings.theme);
-  applyThemeVariables(theme);
-  await setWindowBackground(theme);
+  applyTheme(findTheme(settings.theme));
+  await setWindowBackground();
   hydrateIcons();
 
   let renderer: Renderer;
@@ -286,9 +286,8 @@ async function main(): Promise<void> {
   function updateSettings(change: Partial<EditorSettings>, syncPanel = true): void {
     const next = sanitizeSettings({ ...settings, ...change });
     if (next.theme !== settings.theme) {
-      const theme = findTheme(next.theme);
-      applyThemeVariables(theme);
-      void setWindowBackground(theme);
+      applyTheme(findTheme(next.theme));
+      void setWindowBackground();
     }
     settings = next;
     editor.applySettings(settings);

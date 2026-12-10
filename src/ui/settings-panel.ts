@@ -237,19 +237,20 @@ export class SettingsPanel {
     for (const theme of THEMES) {
       const card = el("button", "theme-card" + (theme.id === s.theme ? " selected" : ""));
       const prev = el("div", "theme-preview");
-      prev.style.background = theme.ui.bg;
+      // 预览卡带上主题 id：卡片里的变量就是那套主题的颜色（见 theme.css），色条引用语法高亮的变量
+      prev.dataset.theme = theme.id;
       const lines: [string, number][][] = [
-        [[theme.syntax.keyword, 22], [theme.syntax.type, 26], [theme.syntax.function, 30]],
-        [[theme.syntax.qualifier, 18], [theme.syntax.variable, 34], [theme.syntax.number, 14]],
-        [[theme.syntax.comment, 60]],
-        [[theme.syntax.builtinFn, 26], [theme.syntax.uniform, 22], [theme.syntax.string, 18]],
+        [["keyword", 22], ["type", 26], ["function", 30]],
+        [["qualifier", 18], ["variable", 34], ["number", 14]],
+        [["comment", 60]],
+        [["builtin-fn", 26], ["uniform", 22], ["string", 18]],
       ];
       lines.forEach((segs, i) => {
         const line = el("div", "tp-line");
-        line.style.paddingLeft = `${i % 2 ? 10 : 0}px`;
-        for (const [color, w] of segs) {
+        if (i % 2) line.classList.add("indent");
+        for (const [token, w] of segs) {
           const bar = el("span");
-          bar.style.background = color;
+          bar.style.background = `var(--syn-${token})`;
           bar.style.width = `${w}%`;
           line.append(bar);
         }

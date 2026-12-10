@@ -25,7 +25,8 @@
     "@shaderfrog/glsl-parser": "^7.0.1",
     "@tauri-apps/api": "^2.5.0",
     "@tauri-apps/plugin-dialog": "^2.2.1",
-    "katex": "^0.19.1"
+    "katex": "^0.19.1",
+    "lucide": "^1.89.0"
   },
   "devDependencies": {
     "@anthropic-ai/sdk": "^1.3.0",

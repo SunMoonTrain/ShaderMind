@@ -182,7 +182,7 @@ const parser: StreamParser<GlslState> = {
 
 export const glslLanguage = StreamLanguage.define(parser);
 
-/** 语法高亮只引用 CSS 变量，具体颜色由 themes.ts 写到 :root。 */
+/** 语法高亮只引用 CSS 变量，具体颜色在 theme.css 里，按主题换。 */
 export const glslHighlightStyle = HighlightStyle.define([
   { tag: [t.controlKeyword, t.definitionKeyword], color: "var(--syn-keyword)" },
   { tag: t.modifier, color: "var(--syn-qualifier)" },
