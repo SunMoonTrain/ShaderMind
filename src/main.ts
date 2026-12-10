@@ -64,6 +64,7 @@ const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) 
 
 const el = {
   paneEditor: $("pane-editor"),
+  panePreview: document.querySelector<HTMLElement>(".pane-preview")!,
   explorer: $("explorer"),
   explorerResizer: $("explorer-resizer"),
   btnExplorer: $<HTMLButtonElement>("btn-explorer"),
@@ -1560,12 +1561,11 @@ async function main(): Promise<void> {
 
   // ------------------------------------------------------------ 分隔条
 
-  /** 编辑区比例是去掉侧边栏之后剩下宽度里的比例：展开 / 收起侧边栏时预览区不会被挤得忽大忽小 */
+  /** 只写侧边栏宽度、展开没有和编辑区比例；各列怎么算（包括卡片之间的缝）在 styles.css 的 .workspace 里 */
   function applyLayout(): void {
-    const side = explorerOpen ? explorerWidth + 1 : 0;
-    el.workspace.style.setProperty("--explorer-w", `${explorerOpen ? explorerWidth : 0}px`);
-    el.workspace.style.setProperty("--explorer-gap", explorerOpen ? "1px" : "0px");
-    el.workspace.style.setProperty("--editor-w", `calc((100% - ${side}px) * ${editorRatio})`);
+    el.workspace.classList.toggle("explorer-open", explorerOpen);
+    el.workspace.style.setProperty("--explorer-w", `${explorerWidth}px`);
+    el.workspace.style.setProperty("--editor-ratio", String(editorRatio));
   }
 
   function applyRatio(ratio: number): void {
@@ -1624,9 +1624,11 @@ async function main(): Promise<void> {
     event.preventDefault();
     el.explorerResizer.setPointerCapture(event.pointerId);
     el.explorerResizer.classList.add("dragging");
-    const left = el.workspace.getBoundingClientRect().left;
+    // 手柄在缝里：按住的位置离侧边栏右边缘有一点距离，拖的时候保持住，不然一按就跳一下
+    const left = el.explorer.getBoundingClientRect().left;
+    const grab = event.clientX - el.explorer.getBoundingClientRect().right;
     const onMove = (move: PointerEvent) => {
-      explorerWidth = clampWidth(move.clientX - left);
+      explorerWidth = clampWidth(move.clientX - grab - left);
       applyLayout();
     };
     const onUp = () => {
@@ -1652,11 +1654,12 @@ async function main(): Promise<void> {
     el.splitter.setPointerCapture(event.pointerId);
     el.splitter.classList.add("dragging");
 
-    // 侧边栏右边才是编辑区和预览区分的那段宽度
+    // 侧边栏右边才是编辑区和预览区分的那段宽度（去掉中间那条缝）；按住的位置离编辑区右边缘的距离拖的时候保持住
+    const grab = event.clientX - el.paneEditor.getBoundingClientRect().right;
     const onMove = (move: PointerEvent) => {
-      const rect = el.workspace.getBoundingClientRect();
       const left = el.paneEditor.getBoundingClientRect().left;
-      applyRatio((move.clientX - left) / Math.max(rect.right - left - 1, 1));
+      const right = el.panePreview.getBoundingClientRect().right;
+      applyRatio((move.clientX - grab - left) / Math.max(right - left - el.splitter.offsetWidth, 1));
     };
     const onUp = () => {
       el.splitter.classList.remove("dragging");

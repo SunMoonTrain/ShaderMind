@@ -208,7 +208,7 @@ export class CourseView {
   constructor(private readonly host: CourseHost) {
     this.root = h("main", "course");
     this.root.hidden = true;
-    this.mapPage = h("div", "course-map");
+    this.mapPage = h("div", "course-map card");
     this.lessonPage = h("div", "lesson");
     this.lessonPage.hidden = true;
     this.root.append(this.mapPage, this.lessonPage);
@@ -222,7 +222,7 @@ export class CourseView {
     });
 
     // ---------------------------------------------------------------- 左边：讲解
-    this.side = h("aside", "lesson-side");
+    this.side = h("aside", "lesson-side card");
     const sideHead = h("div", "lesson-side-head");
     const back = h("button", "lesson-back", "‹ 课程地图");
     back.addEventListener("click", () => this.showMap());
@@ -239,14 +239,15 @@ export class CourseView {
     sideScroll.append(this.title, this.body, this.summary);
     this.side.append(sideHead, sideScroll);
 
-    // ---------------------------------------------------------------- 右边：题目、编辑器、预览和目标
+    // ---------------------------------------------------------------- 右边：编辑区卡片（题目、编辑器），再右边是预览和目标两张卡片
     const work = h("section", "lesson-work");
     this.tabs = h("div", "lesson-tabs");
     this.task = h("div", "lesson-task");
     this.toolbar = h("div", "lesson-toolbar");
     this.result = h("div", "lesson-result");
     this.hints = h("div", "lesson-hints");
-    const main = h("div", "lesson-main");
+    // 编辑区卡片：题目页签、说明、按钮、提示和编辑器
+    const editorCard = h("div", "lesson-editor-card card");
     const editorBox = h("div", "lesson-editor");
     const editorHost = h("div", "lesson-editor-host");
     this.errors = h("div", "lesson-errors");
@@ -258,7 +259,7 @@ export class CourseView {
     const views = h("div", "lesson-views");
     // lostDetail：显卡上下文丢了时的提示带不带「一直不恢复就重启」那几句（预览带，目标窗口只写第一句）
     const makeView = (label: string, lostDetail: boolean) => {
-      const fig = h("figure", "lesson-view");
+      const fig = h("figure", "lesson-view card");
       const caption = h("figcaption", "", label);
       const box = h("div", "lesson-canvas-box");
       const wrap = h("div", "lesson-canvas-wrap");
@@ -277,8 +278,8 @@ export class CourseView {
     this.canvasWraps = [previewView.wrap, targetView.wrap];
     this.observer = new ResizeObserver(() => this.fitViews());
     for (const box of this.canvasBoxes) this.observer.observe(box);
-    main.append(editorBox, views);
-    work.append(this.tabs, this.task, this.toolbar, this.hints, main);
+    editorCard.append(this.tabs, this.task, this.toolbar, this.hints, editorBox);
+    work.append(editorCard, views);
     this.lessonPage.append(this.side, work);
 
     // 预览和目标窗口共用一个时钟：暂停、归零一起动
