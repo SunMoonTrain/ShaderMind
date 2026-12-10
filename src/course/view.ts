@@ -13,10 +13,11 @@ import { createEditor, type CursorInfo, type EditorHandle } from "../editor";
 import { lockedEditing } from "../editor/locks";
 import type { FormulaTarget } from "../formula/view";
 import type { AlphaMode, ShaderDiagnostic } from "../glsl";
-import { CHANNEL_COUNT, Clock, Renderer, type FrameStats } from "../renderer";
+import { CHANNEL_COUNT, Clock, Renderer } from "../renderer";
 import type { EditorSettings } from "../settings";
 import { gpuLostHint } from "../ui/gpu-lost";
 import { icon } from "../ui/icons";
+import { previewHead, type PreviewHead } from "../ui/preview-head";
 import { statusStrip } from "../ui/status-strip";
 import { courseTranslation, exportedCode, joinPath, libraryHeader, safeName, uniqueName, usedTextures } from "./export";
 import { devSource, inTauri, loadProgress, saveProgress, tauriSource, type CourseSource } from "./fs";
@@ -70,11 +71,8 @@ export interface CourseHost {
   saveUnityShader(defaultPath: string, contents: string): Promise<string | null>;
   /** 回到自由模式 */
   exit(): void;
-  /** 状态栏上的时间、分辨率、帧率和光标位置（光标动了，公式视图也跟着高亮） */
-  onStats(stats: FrameStats): void;
+  /** 状态栏上的光标位置（光标动了，公式视图也跟着高亮） */
   onCursor(info: CursorInfo): void;
-  /** 课程的时钟暂停、继续了：刷新工具栏上的按钮 */
-  onPauseChanged(): void;
   /** 课页的预览编译了一次：公式视图跟着重新解析 */
   onCompiled(): void;
   /** 进了课页或回了地图：公式视图跟着出现或藏起来（见 formulaTarget） */
@@ -150,6 +148,8 @@ export class CourseView {
   private compileFailed = false;
   private readonly toast: HTMLElement;
   private readonly targetView: HTMLElement;
+  /** 预览卡片的标题栏：分辨率、fps、iTime，暂停和归零（管的是课页的时钟，预览和目标一起） */
+  private readonly previewHead: PreviewHead;
   private readonly canvasBoxes: HTMLElement[];
   private readonly canvasWraps: HTMLElement[];
   /** 这道题判定尺寸的宽高比：预览和目标窗口按它显示 */
@@ -262,22 +262,25 @@ export class CourseView {
     editorBox.append(editorHost, this.status.el, this.toast);
 
     const views = h("div", "lesson-views");
+    // 预览和目标各一张卡片：顶上一行标题栏，下面画面居中。
     // lostDetail：显卡上下文丢了时的提示带不带「一直不恢复就重启」那几句（预览带，目标窗口只写第一句）
-    const makeView = (label: string, lostDetail: boolean) => {
+    const makeView = (head: HTMLElement, lostDetail: boolean) => {
       const fig = h("figure", "lesson-view card");
-      const caption = h("figcaption", "", label);
       const box = h("div", "lesson-canvas-box");
       const wrap = h("div", "lesson-canvas-wrap");
       const canvas = h("canvas");
       const lost = gpuLostHint(lostDetail);
       wrap.append(canvas);
       box.append(wrap, lost);
-      fig.append(caption, box);
+      fig.append(head, box);
       views.append(fig);
       return { fig, box, wrap, canvas, lost };
     };
-    const previewView = makeView("预览", true);
-    const targetView = makeView("目标", false);
+    this.previewHead = previewHead({ title: "预览", onTogglePause: () => this.togglePause(), onReset: () => this.resetTime() });
+    const targetHead = h("figcaption", "card-head");
+    targetHead.append(h("span", "card-title", "目标"));
+    const previewView = makeView(this.previewHead.el, true);
+    const targetView = makeView(targetHead, false);
     this.targetView = targetView.fig;
     this.canvasBoxes = [previewView.box, targetView.box];
     this.canvasWraps = [previewView.wrap, targetView.wrap];
@@ -290,7 +293,7 @@ export class CourseView {
     // 预览和目标窗口共用一个时钟：暂停、归零一起动
     this.preview = new Renderer(previewView.canvas, this.clock);
     this.target = new Renderer(targetView.canvas, this.clock);
-    this.preview.onStats = (stats) => host.onStats(stats);
+    this.preview.onStats = (stats) => this.previewHead.setStats(stats);
     // 显卡上下文丢了：盖一层提示。恢复后渲染器照丢之前的代码接着画，这里按现在的代码和这道题的答案再编一遍
     this.preview.onContextChange = (lost) => {
       previewView.lost.hidden = !lost;
@@ -414,7 +417,7 @@ export class CourseView {
 
   togglePause(): void {
     this.clock.paused = !this.clock.paused;
-    this.host.onPauseChanged();
+    this.previewHead.setPaused(this.clock.paused);
   }
 
   resetTime(): void {

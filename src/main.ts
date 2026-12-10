@@ -38,10 +38,11 @@ import { connectFileOpens, tauriFileOpenBridge } from "./file-open";
 import { THEMES, applyTheme, findTheme, themeValue } from "./editor/themes";
 import type { FormulaTarget, FormulaView } from "./formula/view";
 import { DEFAULT_SHADER, type ShaderDiagnostic } from "./glsl";
-import { CHANNEL_COUNT, Renderer, type FrameStats } from "./renderer";
+import { CHANNEL_COUNT, Renderer } from "./renderer";
 import { FONT_SIZE_RANGE, sanitizeSettings, type EditorSettings } from "./settings";
 import { compilingHint } from "./ui/compiling";
 import { REVEAL_LABEL, copyPath, showContextMenu } from "./ui/context-menu";
+import { previewHead } from "./ui/preview-head";
 import { chipHue, chipLetters } from "./ui/file-chip";
 import { installTooltips } from "./ui/tooltip";
 import { gpuLostHint } from "./ui/gpu-lost";
@@ -76,6 +77,7 @@ const el = {
   canvas: $<HTMLCanvasElement>("gl"),
   previewBadge: $("preview-badge"),
   canvasWrap: $("canvas-wrap"),
+  aspectControl: $("aspect-control"),
   aspectSelect: $<HTMLSelectElement>("aspect-select"),
   aspectCustom: $("aspect-custom"),
   aspectW: $<HTMLInputElement>("aspect-w"),
@@ -90,8 +92,6 @@ const el = {
   fileName: $("file-name"),
   fileDirty: $("file-dirty"),
   viewSwitch: $("view-switch"),
-  btnPause: $<HTMLButtonElement>("btn-pause"),
-  btnReset: $<HTMLButtonElement>("btn-reset"),
   btnPalette: $<HTMLButtonElement>("btn-palette"),
   btnSettings: $<HTMLButtonElement>("btn-settings"),
   winMin: $<HTMLButtonElement>("win-min"),
@@ -106,10 +106,6 @@ const el = {
   sbSelection: $("sb-selection"),
   sbIndent: $<HTMLButtonElement>("sb-indent"),
   sbFont: $<HTMLButtonElement>("sb-font"),
-  statCursor: $("stat-cursor"),
-  statTime: $("stat-time"),
-  statRes: $("stat-res"),
-  statFps: $("stat-fps"),
 };
 
 /** 把 data-icon 占位替换成 SVG 图标（插在元素最前面）。 */
@@ -658,12 +654,10 @@ async function main(): Promise<void> {
           chooseLibraryDir: () => chooseDirInto("shaderLibraryDir", "shader 库文件夹"),
           saveUnityShader,
           exit: () => exitCourse(),
-          onStats: showStats,
           onCursor: (info) => {
             showCursor(info);
             formula?.cursorMoved();
           },
-          onPauseChanged: updatePauseButton,
           onCompiled: () => formula?.update(),
           onLessonPageChange: () => syncFormula(),
           onFileChange: updateFileWidget,
@@ -683,7 +677,6 @@ async function main(): Promise<void> {
     // 公式浮窗换成看课页的编辑器：上次停在课页上就接着显示，在地图上就先藏着，进了课页再出来
     syncFormula();
     syncCourseButton();
-    updatePauseButton();
     updateFileWidget();
     if (inTauri && !settings.courseDir) void chooseCourseDir();
   }
@@ -697,7 +690,6 @@ async function main(): Promise<void> {
     renderer.start();
     syncFormula();
     syncCourseButton();
-    updatePauseButton();
     updateFileWidget();
     showCursor(cursorInfo(editor.view.state));
     editor.focus();
@@ -1251,19 +1243,23 @@ async function main(): Promise<void> {
 
   // ------------------------------------------------------------ 播放控制
 
-  function updatePauseButton(): void {
-    const paused = courseActive && course ? course.isPaused() : renderer.isPaused();
-    el.btnPause.dataset.icon = paused ? "play" : "pause";
-    el.btnPause.querySelector("span")!.textContent = paused ? "继续" : "暂停";
-    el.btnPause.classList.toggle("active", paused);
-    hydrateIcons(el.btnPause.parentElement!);
-  }
+  /**
+   * 预览卡片的标题栏：标题、画布比例、读数（鼠标下的像素坐标、分辨率、fps、iTime）、暂停和归零。
+   * 课页的预览卡片有它自己的一份（course/view.ts），按钮管的是课页的时钟。
+   */
+  const head = previewHead({ title: "预览", onTogglePause: togglePause, onReset: resetTime });
+  el.panePreview.prepend(head.el);
+  head.extras.append(el.aspectControl);
+  const cursorReadout = document.createElement("span");
+  cursorReadout.className = "stat stat-cursor";
+  cursorReadout.title = "鼠标下的像素坐标（左下角为原点）与该像素中心的 vUV";
+  head.addStat(cursorReadout);
 
-  /** 暂停、归零：课程模式里作用于课页的时钟（预览和目标窗口一起），不动自由模式的 */
+  /** 暂停、归零（空格、Ctrl+R、命令面板）：课程模式里作用于课页的时钟（预览和目标窗口一起），不动自由模式的 */
   function togglePause(): void {
     if (courseActive && course) return course.togglePause();
     renderer.setPaused(!renderer.isPaused());
-    updatePauseButton();
+    head.setPaused(renderer.isPaused());
     scheduleSave();
   }
 
@@ -1392,8 +1388,6 @@ async function main(): Promise<void> {
   // ------------------------------------------------------------ 界面事件
 
   el.fileWidget.addEventListener("click", openFileMenu);
-  el.btnPause.addEventListener("click", togglePause);
-  el.btnReset.addEventListener("click", resetTime);
   el.btnPalette.addEventListener("click", () => palette.open());
   el.btnSettings.addEventListener("click", () => settingsPanel.open(settings));
 
@@ -1537,10 +1531,10 @@ async function main(): Promise<void> {
   });
   el.canvas.addEventListener("pointerup", () => renderer.pointerUp());
   el.canvas.addEventListener("pointercancel", () => renderer.pointerUp());
-  el.canvas.addEventListener("pointerleave", () => (el.statCursor.hidden = true));
+  el.canvas.addEventListener("pointerleave", () => head.el.classList.remove("hovering"));
 
   /**
-   * 状态栏读数：鼠标下那个像素的坐标（和 gl_FragCoord 一样左下角为原点，
+   * 预览标题栏里的读数：鼠标下那个像素的坐标（和 gl_FragCoord 一样左下角为原点，
    * 该像素的 fragCoord 是它加 0.5），以及这个像素中心的 vUV。
    */
   function showCursorReadout(x: number, y: number): void {
@@ -1550,8 +1544,9 @@ async function main(): Promise<void> {
     const py = Math.min(Math.floor(y * h), h - 1);
     const u = ((px + 0.5) / w).toFixed(3);
     const v = ((py + 0.5) / h).toFixed(3);
-    el.statCursor.textContent = `px ${px}, ${py}  uv ${u}, ${v}`;
-    el.statCursor.hidden = false;
+    cursorReadout.textContent = `px ${px}, ${py}  uv ${u}, ${v}`;
+    // 标题栏放得下时，fps 和 iTime 让位给它（见 styles.css 的 .hovering）
+    head.el.classList.add("hovering");
   }
 
   // ------------------------------------------------------------ 画布比例
@@ -1792,13 +1787,7 @@ async function main(): Promise<void> {
 
   // ------------------------------------------------------------ 启动
 
-  /** 状态栏的时间、分辨率、帧率：课程模式里换成课页预览的 */
-  function showStats(stats: FrameStats): void {
-    el.statTime.textContent = `iTime ${stats.time.toFixed(2)}s`;
-    el.statRes.textContent = `${stats.width}×${stats.height}`;
-    el.statFps.textContent = `${Math.round(stats.fps)} fps`;
-  }
-  renderer.onStats = showStats;
+  renderer.onStats = (stats) => head.setStats(stats);
 
   // 显卡上下文丢了（显卡重置）：预览上盖一层提示，「编译失败」的角标先收起来。
   // 恢复后渲染器照丢之前的代码接着画，这里按编辑器里现在的代码再编一遍，报错、角标、公式视图跟着更新
@@ -1811,7 +1800,7 @@ async function main(): Promise<void> {
   };
 
   renderer.setPaused(config.paused);
-  updatePauseButton();
+  head.setPaused(config.paused);
   renderTabs();
   updateFileLabel();
   renderSettingsStatus();
