@@ -14,6 +14,7 @@ use tauri_plugin_window_state::StateFlags;
 mod macos_titlebar;
 mod file_open;
 mod thumbs;
+mod git;
 
 const CONFIG_FILE: &str = "config.json";
 /// 课程模式的进度，放在 config.json 旁边
@@ -583,7 +584,9 @@ pub fn run() {
             ai_cancel,
             file_open::take_pending_opens,
             thumbs::load_thumbnails,
-            thumbs::save_thumbnail
+            thumbs::save_thumbnail,
+            git::git_head_text,
+            git::git_status
         ])
         .build(tauri::generate_context!())
         .expect("启动 ShaderMind 失败")

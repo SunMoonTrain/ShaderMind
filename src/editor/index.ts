@@ -37,6 +37,7 @@ import { definitionNavigation } from "./definition";
 import { signatureHelp } from "./signature-help";
 import { vscodeKeymap } from "./keymap";
 import { findTheme } from "./themes";
+import { changeMarkers, setGitBase } from "./change-markers";
 
 // ------------------------------------------------------------------ 出错行底色
 
@@ -148,6 +149,74 @@ const baseTheme = EditorView.theme({
   ".cm-lint-marker-error": { content: "normal", backgroundColor: "var(--error)" },
   ".cm-lint-marker-warning": { content: "normal", backgroundColor: "var(--warning)" },
   ".cm-gutter-lint .cm-gutterElement": { display: "flex", alignItems: "center", padding: "0" },
+
+  // 改动标记（change-markers.ts）：紧挨代码的一栏，3px 宽的竖条；删除是两行之间的红色小三角（和报错的红圆点区分开）
+  ".cm-changeGutter": { width: "9px" },
+  ".cm-changeGutter .cm-gutterElement": { position: "relative", overflow: "visible", cursor: "pointer" },
+  ".cm-change": { position: "absolute", inset: "0" },
+  ".cm-change-added::before, .cm-change-modified::before": {
+    content: '""',
+    position: "absolute",
+    left: "2px",
+    top: "0",
+    bottom: "0",
+    width: "3px",
+  },
+  ".cm-change-added::before": { backgroundColor: "var(--success)" },
+  ".cm-change-modified::before": { backgroundColor: "var(--warning)" },
+  // 朝右的三角，尖对着代码，中线压在两行的分界上
+  ".cm-change-deleted::before": {
+    content: '""',
+    position: "absolute",
+    left: "1px",
+    width: "0",
+    height: "0",
+    borderTop: "4px solid transparent",
+    borderBottom: "4px solid transparent",
+    borderLeft: "6px solid var(--error)",
+    zIndex: "1",
+  },
+  ".cm-change-deleted.cm-change-top::before": { top: "-4px" },
+  ".cm-change-deleted.cm-change-bottom::before": { bottom: "-4px" },
+  ".cm-changeGutter .cm-gutterElement:hover .cm-change-added::before, .cm-changeGutter .cm-gutterElement:hover .cm-change-modified::before": {
+    left: "1px",
+    width: "5px",
+  },
+  // 滚动条上的标记：盖在滚动条轨道上，不挡拖动
+  ".cm-change-ruler": { position: "absolute", top: "0", right: "0", bottom: "0", width: "12px", pointerEvents: "none", zIndex: "3" },
+  ".cm-change-ruler-mark": { position: "absolute", left: "3px", right: "3px", borderRadius: "1px" },
+  ".cm-change-ruler-added": { backgroundColor: "var(--success)" },
+  ".cm-change-ruler-modified": { backgroundColor: "var(--warning)" },
+  ".cm-change-ruler-deleted": { height: "2px", marginTop: "-1px", backgroundColor: "var(--error)" },
+  // 点标记弹出的浮层
+  ".cm-tooltip.cm-change-popover": { padding: "var(--space-8) var(--space-10)", maxWidth: "560px", fontFamily: "var(--font-ui)" },
+  ".cm-change-popover-head": { fontSize: "var(--fs-secondary)", color: "var(--text-secondary)", marginBottom: "var(--space-6)" },
+  ".cm-change-popover-base": {
+    margin: "0 0 var(--space-8)",
+    padding: "var(--space-6) var(--space-8)",
+    maxHeight: "16em",
+    overflow: "auto",
+    color: "var(--text-secondary)",
+    backgroundColor: "var(--bg-card)",
+    border: "1px solid var(--border)",
+    borderRadius: "var(--radius-md)",
+    whiteSpace: "pre",
+  },
+  ".cm-change-popover-base.blank": { fontStyle: "italic" },
+  ".cm-change-popover-actions": { display: "flex", gap: "var(--space-6)", justifyContent: "flex-end" },
+  ".cm-change-popover-btn": {
+    height: "var(--control-sm)",
+    padding: "0 var(--space-10)",
+    fontSize: "var(--fs-secondary)",
+    color: "var(--text-primary)",
+    background: "transparent",
+    border: "1px solid var(--border-strong)",
+    borderRadius: "var(--radius-md)",
+    cursor: "pointer",
+  },
+  ".cm-change-popover-btn:hover": { backgroundColor: "var(--bg-hover)" },
+  ".cm-change-popover-btn.primary": { backgroundColor: "var(--accent)", borderColor: "var(--accent)", color: "var(--accent-fg)" },
+  ".cm-change-popover-btn.primary:hover": { filter: "brightness(1.1)", backgroundColor: "var(--accent)" },
   ".cm-diagnostic": { padding: "var(--space-6) var(--space-10)", borderLeft: "3px solid var(--error)", fontFamily: "var(--font-ui)" },
   ".cm-diagnostic-error": { borderLeftColor: "var(--error)" },
   ".cm-diagnostic-warning": { borderLeftColor: "var(--warning)" },
@@ -343,6 +412,11 @@ export interface EditorHandle {
    */
   swap(state: EditorState, scroll?: StateEffect<unknown>): void;
   setProblems(diagnostics: ShaderDiagnostic[]): void;
+  /**
+   * 当前标签的文件在 Git HEAD 里的内容，行号旁的改动标记拿它来比（见 change-markers.ts）；
+   * null：不在仓库里、没被跟踪或读不出来，不画标记。存在编辑器状态里，换标签时跟着走
+   */
+  setGitBase(text: string | null): void;
   applySettings(settings: EditorSettings): void;
   goToLine(line: number): void;
   focus(): void;
@@ -440,6 +514,8 @@ export function createEditor(options: EditorOptions): EditorHandle {
         definitionNavigation,
         signatureHelp,
         errorLineField,
+        // 改动标记的那一栏排在行号、折叠、报错圆点后面，紧挨着代码
+        changeMarkers,
         keymap.of(vscodeKeymap()),
         baseTheme,
         chinesePhrases,
@@ -507,6 +583,9 @@ export function createEditor(options: EditorOptions): EditorHandle {
         ],
       });
       options.onCursor(cursorInfo(view.state));
+    },
+    setGitBase(text) {
+      view.dispatch({ effects: setGitBase.of(text) });
     },
     setProblems(list) {
       view.dispatch(setDiagnostics(view.state, toLintDiagnostics(view.state, list)));

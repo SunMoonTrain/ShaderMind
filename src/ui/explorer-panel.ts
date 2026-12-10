@@ -60,6 +60,8 @@ export interface ExplorerHost {
   thumb?(path: string, name: string): HTMLElement;
   /** 列表里现在显示着这些着色器文件：宿主去准备它们的缩略图 */
   showing?(paths: string[]): void;
+  /** 文件和 Git HEAD 比的状态（文件名上色：改过的警告色、没跟踪的成功色）；没改动或不在仓库里是 null */
+  gitStatus?(path: string): "modified" | "untracked" | null;
 }
 
 /** 按下后移动超过这么多像素才算开始拖，免得点一下手抖就成了拖动 */
@@ -493,7 +495,21 @@ export class ExplorerPanel {
     }
     node.title = spec.tip ?? (openable ? spec.path : `${spec.path}\n${OTHER_TIP}`);
     if (!openable) node.setAttribute("aria-disabled", "true");
+    this.paintGitRow(node);
     return node;
+  }
+
+  /** 文件名按 Git 状态上色（文件夹和「..」不上色） */
+  private paintGitRow(row: HTMLElement): void {
+    const kind = row.dataset.kind;
+    const status = kind === "dir" || !row.dataset.path ? null : (this.host.gitStatus?.(row.dataset.path) ?? null);
+    row.classList.toggle("git-modified", status === "modified");
+    row.classList.toggle("git-untracked", status === "untracked");
+  }
+
+  /** Git 状态变了（保存了、从外面改了、提交了）：列表上现有的行重新上色，不重建列表 */
+  repaintGit(): void {
+    for (const row of this.list.querySelectorAll<HTMLElement>(".explorer-row")) this.paintGitRow(row);
   }
 
   private activateRow(row: HTMLElement): void {

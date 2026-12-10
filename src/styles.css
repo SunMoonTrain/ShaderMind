@@ -452,6 +452,9 @@ button.explorer-row.active:hover { background: color-mix(in srgb, var(--accent) 
 .explorer-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* 不是着色器的文件：看得见、点不了 */
 .explorer-row.other { color: var(--text-secondary); opacity: .55; cursor: default; }
+/* 文件名按 Git 状态上色（和 HEAD 比改过的警告色、没跟踪的成功色）；标签页用同一套 */
+.explorer-row.git-modified .explorer-name, .tab.git-modified .tab-name { color: var(--warning); }
+.explorer-row.git-untracked .explorer-name, .tab.git-untracked .tab-name { color: var(--success); }
 /* 拖文件到文件夹上：落点高亮；拖着时跟着鼠标的名字 */
 .explorer-row.drop-target {
   background: color-mix(in srgb, var(--accent) 22%, transparent);

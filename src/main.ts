@@ -17,6 +17,7 @@ import { ask, message, open, save } from "@tauri-apps/plugin-dialog";
 import { Assistant } from "./ai/assistant";
 import { ChannelPanel, IMAGE_EXTENSIONS } from "./channels";
 import { usedChannels } from "./channel-usage";
+import { GitStatusStore, gitHeadText, parentDir } from "./git";
 import {
   baseName,
   loadConfig,
@@ -215,6 +216,43 @@ async function main(): Promise<void> {
     pause: () => new Promise((resolve) => setTimeout(resolve, 30)),
   });
   thumbs.onChange = (path) => repaintThumbs(thumbs, path);
+
+  // ------------------------------------------------------------ Git：行号旁的改动标记、文件名上色
+
+  /** 文件树、标签页里的文件和 HEAD 比的状态（改过的警告色、没跟踪的成功色） */
+  const gitStatuses = new GitStatusStore();
+  gitStatuses.onChange = () => {
+    explorer?.repaintGit();
+    for (const tab of tabs) syncTabEl(tab);
+  };
+  /** 每个标签的编辑器状态里现在放着的 HEAD 内容：一样就不再塞一遍（塞一遍会关掉开着的改动浮层） */
+  const gitBaseOf = new WeakMap<Tab, string | null>();
+
+  /** 当前标签的文件在 HEAD 里的内容交给编辑器；没保存过的标签、不在仓库里、没被跟踪的是 null（不画标记） */
+  async function refreshGitBase(): Promise<void> {
+    const tab = active;
+    const path = tab.path;
+    const text = path ? await gitHeadText(path) : null;
+    // 等 git 的时候换了标签、改了名：这次的结果不算
+    if (tab !== active || tab.path !== path) return;
+    if (gitBaseOf.has(tab) && gitBaseOf.get(tab) === text) return;
+    gitBaseOf.set(tab, text);
+    editor.setGitBase(text);
+  }
+
+  let gitRefreshTimer = 0;
+  /**
+   * 重新问 git：当前标签的 HEAD 内容，以及文件树当前文件夹和各标签所在文件夹的状态。
+   * 换标签、打开、保存、改名、文件树刷新、窗口切回来时调；挨得近的几次并成一次
+   */
+  function scheduleGitRefresh(): void {
+    clearTimeout(gitRefreshTimer);
+    gitRefreshTimer = window.setTimeout(() => {
+      void refreshGitBase();
+      const dirs = [explorer?.currentDir ?? null, ...tabs.map((tab) => (tab.path ? parentDir(tab.path) : null))];
+      void gitStatuses.refresh(dirs.filter((dir): dir is string => !!dir));
+    }, 80);
+  }
 
   // ------------------------------------------------------------ 应用状态
 
@@ -763,6 +801,10 @@ async function main(): Promise<void> {
     if (thumb) setFileThumb(thumb, thumbs, tab.path, tabName(tab));
     node.classList.toggle("active", tab === active);
     node.classList.toggle("dirty", tab.dirty);
+    // 文件名的颜色跟文件树一样：和 HEAD 比改过的、Git 没跟踪的（按磁盘上的文件算）
+    const git = gitStatuses.get(tab.path);
+    node.classList.toggle("git-modified", git === "modified");
+    node.classList.toggle("git-untracked", git === "untracked");
     node.setAttribute("aria-selected", String(tab === active));
     node.title = tab.path ? `${tab.path}\n双击重命名` : "尚未保存到文件（双击另存为）";
   }
@@ -881,6 +923,7 @@ async function main(): Promise<void> {
     updateFileWidget();
     // 标签上的文件都要有缩略图：缓存里有的读出来，没有的排队在后台渲染
     thumbs.want(tabs.flatMap((tab) => (tab.path ? [tab.path] : [])));
+    scheduleGitRefresh();
     try {
       void getCurrentWindow().setTitle(`${active.dirty ? "● " : ""}${name} — ShaderMind`);
     } catch {
@@ -1720,7 +1763,12 @@ async function main(): Promise<void> {
       reveal,
       deletePath,
       thumb: (path, name) => fileThumb(thumbs, path, name),
-      showing: (paths) => thumbs.want(paths),
+      showing: (paths) => {
+        thumbs.want(paths);
+        // 列表刷新过（换了文件夹、改名、删除、窗口切回来）：文件名的 Git 颜色也跟着重新查
+        scheduleGitRefresh();
+      },
+      gitStatus: (path) => gitStatuses.get(path),
     },
     active.path ? null : (config.explorerDir ?? explorerDemo?.DEMO_ROOT ?? null),
   );
@@ -1731,7 +1779,11 @@ async function main(): Promise<void> {
     explorer?.focusSearch();
   }
   // 在别的程序里新建、删了文件，切回来时列表跟着变
-  window.addEventListener("focus", () => explorer?.refresh());
+  window.addEventListener("focus", () => {
+    explorer?.refresh();
+    // 在别的工具里改了文件、提交了：改动标记和文件名颜色跟着变（文件树收起时 refresh 不会回调 showing）
+    scheduleGitRefresh();
+  });
 
   el.explorerResizer.addEventListener("pointerdown", (event) => {
     event.preventDefault();
