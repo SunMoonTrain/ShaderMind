@@ -1643,8 +1643,10 @@ async function main(): Promise<void> {
     const py = Math.min(Math.floor(y * h), h - 1);
     const u = ((px + 0.5) / w).toFixed(3);
     const v = ((py + 0.5) / h).toFixed(3);
-    cursorReadout.textContent = `px ${px}, ${py}  uv ${u}, ${v}`;
-    // 标题栏放得下时，fps 和 iTime 让位给它（见 styles.css 的 .hovering）
+    // 坐标按画布尺寸的位数补齐（前面补空格），鼠标移动时读数的宽度不跳，右边的分辨率、fps、iTime 不会跟着晃
+    const pad = (n: number, max: number) => String(n).padStart(String(max).length, " ");
+    cursorReadout.textContent = `px ${pad(px, w - 1)}, ${pad(py, h - 1)}  uv ${u}, ${v}`;
+    // 加在分辨率、fps、iTime 左边；标题栏放不下时才让它们让位（见 styles.css 的 .hovering）
     head.el.classList.add("hovering");
   }
 
