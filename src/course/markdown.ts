@@ -34,13 +34,43 @@ export type MathRenderer = (tex: string, display: boolean) => string;
 const ESCAPES: Record<string, string> = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
 export const escapeHtml = (text: string) => text.replace(/[&<>"']/g, (ch) => ESCAPES[ch]);
 
+const NUM = String.raw`\s*([+-]?(?:\d+\.?\d*|\.\d+))\s*`;
+const COLOR_LITERAL = new RegExp(String.raw`^(vec[34])\(${NUM}(?:,${NUM},${NUM}(?:,${NUM})?)?\)$`);
+
+/**
+ * 行内代码是不是一个颜色：vec3(r, g, b)、vec3(灰度) 或 vec4(r, g, b, a)，分量都在 0～1 之间。
+ * 是的话返回 0～1 的 RGBA，不是返回 null。
+ */
+export function colorOf(code: string): [number, number, number, number] | null {
+  const m = COLOR_LITERAL.exec(code.trim());
+  if (!m) return null;
+  const nums = m.slice(2).filter((v) => v !== undefined).map(Number);
+  const type = m[1];
+  if (type === "vec3" && nums.length !== 1 && nums.length !== 3) return null;
+  if (type === "vec4" && nums.length !== 4) return null;
+  if (nums.some((v) => v < 0 || v > 1)) return null;
+  const [r, g = r, b = r, a = 1] = nums;
+  return [r, g, b, a];
+}
+
+/** 行内代码：颜色前面带一个色块，点一下把代码复制走（课页上用事件委托处理，见 course/view.ts） */
+function inlineCode(code: string): string {
+  const color = colorOf(code);
+  if (!color) return `<code>${escapeHtml(code)}</code>`;
+  const [r, g, b, a] = color.map((v, i) => (i < 3 ? Math.round(v * 255) : v));
+  return (
+    `<code class="lesson-color" role="button" tabindex="0" title="点击复制" data-copy="${escapeHtml(code)}">` +
+    `<span class="lesson-swatch" style="background: rgba(${r}, ${g}, ${b}, ${a})"></span>${escapeHtml(code)}</code>`
+  );
+}
+
 /** 行内：代码和公式先拿出来，其余转义后再处理加粗 */
 function inline(text: string, math: MathRenderer): string {
   let out = "";
   let last = 0;
   for (const m of text.matchAll(/`([^`]+)`|\$([^$\n]+)\$/g)) {
     out += plain(text.slice(last, m.index));
-    out += m[1] !== undefined ? `<code>${escapeHtml(m[1])}</code>` : math(m[2], false);
+    out += m[1] !== undefined ? inlineCode(m[1]) : math(m[2], false);
     last = m.index + m[0].length;
   }
   return out + plain(text.slice(last));

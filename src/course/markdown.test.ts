@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { renderLessonMarkdown } from "./markdown";
+import { colorOf, renderLessonMarkdown } from "./markdown";
 
 const math = (tex: string, display: boolean) => `[${display ? "D" : "I"}:${tex}]`;
 
@@ -38,5 +38,30 @@ describe("lesson.md 的写法", () => {
     expect(figures[0]).toMatchObject({ width: 1024, height: 100, time: 1.5 });
     expect(problems).toEqual(["示意图 1：尺寸 2000x100 的宽和高要在 16 到 1024 之间", "示意图 1：认不出「big」：尺寸写成 320x180，时间写成 t=1.5"]);
     expect(renderLessonMarkdown("```figure 256x128 t=1.5\nx\n```", math).problems).toEqual([]);
+  });
+});
+
+describe("课文里的颜色", () => {
+  it("vec3 三个分量、vec3 灰度、vec4 认成颜色", () => {
+    expect(colorOf("vec3(1.0, 0.8, 0.3)")).toEqual([1, 0.8, 0.3, 1]);
+    expect(colorOf("vec3(.5)")).toEqual([0.5, 0.5, 0.5, 1]);
+    expect(colorOf(" vec4(0.2,0.4,0.6,0.5) ")).toEqual([0.2, 0.4, 0.6, 0.5]);
+  });
+
+  it("超出 0～1、分量个数不对、不是字面量的都不算", () => {
+    expect(colorOf("vec3(1.0, 2.0, 0.3)")).toBeNull();
+    expect(colorOf("vec3(-0.1, 0.0, 0.0)")).toBeNull();
+    expect(colorOf("vec4(1.0, 0.0, 0.0)")).toBeNull();
+    expect(colorOf("vec3(1.0, 0.0)")).toBeNull();
+    expect(colorOf("vec2(0.5, 0.5)")).toBeNull();
+    expect(colorOf("vec3(uv, 1.0)")).toBeNull();
+  });
+
+  it("颜色带色块、可以点击复制；别的行内代码照旧", () => {
+    const { html } = renderLessonMarkdown("颜色是 `vec3(1.0, 0.8, 0.3)`，坐标是 `uv`。", math);
+    expect(html).toBe(
+      '<p>颜色是 <code class="lesson-color" role="button" tabindex="0" title="点击复制" data-copy="vec3(1.0, 0.8, 0.3)">' +
+        '<span class="lesson-swatch" style="background: rgba(255, 204, 77, 1)"></span>vec3(1.0, 0.8, 0.3)</code>，坐标是 <code>uv</code>。</p>',
+    );
   });
 });

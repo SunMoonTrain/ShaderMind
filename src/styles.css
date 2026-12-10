@@ -1817,6 +1817,38 @@ button.sb-item:hover { background: var(--ui-hover); color: var(--ui-fg); }
   border-radius: var(--radius);
 }
 .lesson-code code { padding: 0; background: none; }
+/* 课文里的颜色：前面一个色块，点一下复制代码 */
+.lesson-color {
+  position: relative;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background .12s;
+}
+.lesson-color:hover { background: color-mix(in srgb, var(--ui-accent) 18%, var(--ui-input)); }
+.lesson-color:focus-visible { outline: 1px solid var(--ui-accent); outline-offset: 1px; }
+.lesson-swatch {
+  display: inline-block;
+  width: .85em;
+  height: .85em;
+  margin-right: 4px;
+  vertical-align: -.08em;
+  border: 1px solid rgba(128, 128, 128, .55);
+  border-radius: 2px;
+}
+.lesson-color.copied::after {
+  content: "已复制";
+  position: absolute;
+  left: 50%;
+  bottom: calc(100% + 4px);
+  transform: translateX(-50%);
+  padding: 1px 6px;
+  font: 11px var(--ui-font);
+  color: var(--ui-accent-fg);
+  background: var(--ui-accent);
+  border-radius: 3px;
+  pointer-events: none;
+  animation: fade .1s ease-out;
+}
 .lesson-body blockquote, .lesson-statement blockquote {
   margin: 10px 0;
   padding: 7px 12px;

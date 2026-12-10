@@ -93,6 +93,25 @@ function h<K extends keyof HTMLElementTagNameMap>(tag: K, cls = "", text?: strin
   return node;
 }
 
+/** target 在课文的颜色（.lesson-color）上：把代码复制到剪贴板，色块旁闪一下「已复制」。复制了返回 true */
+function copyColor(target: EventTarget | null): boolean {
+  const chip = (target as HTMLElement | null)?.closest?.<HTMLElement>(".lesson-color");
+  const code = chip?.dataset.copy;
+  if (!chip || !code) return false;
+  navigator.clipboard.writeText(code).then(
+    () => {
+      chip.classList.add("copied");
+      chip.title = "已复制";
+      setTimeout(() => {
+        chip.classList.remove("copied");
+        chip.title = "点击复制";
+      }, 1200);
+    },
+    (err) => console.warn("复制颜色失败", err),
+  );
+  return true;
+}
+
 const math = (tex: string, display: boolean) =>
   katex.renderToString(tex, { displayMode: display, throwOnError: false, output: "html", strict: "ignore" });
 
@@ -194,6 +213,13 @@ export class CourseView {
     this.lessonPage.hidden = true;
     this.root.append(this.mapPage, this.lessonPage);
     host.parent.append(this.root);
+    // 讲解、题目、提示里的颜色（markdown.ts 给加了色块）：点一下或回车复制代码
+    this.root.addEventListener("click", (event) => copyColor(event.target));
+    this.root.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        if (copyColor(event.target)) event.preventDefault();
+      }
+    });
 
     // ---------------------------------------------------------------- 左边：讲解
     this.side = h("aside", "lesson-side");
