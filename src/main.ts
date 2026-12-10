@@ -1385,7 +1385,7 @@ async function main(): Promise<void> {
     const sizes = [2, 4, 8];
     updateSettings({ tabSize: sizes[(sizes.indexOf(settings.tabSize) + 1) % sizes.length] });
   });
-  el.sbFont.addEventListener("click", () => settingsPanel.open(settings));
+  el.sbFont.addEventListener("click", () => settingsPanel.open(settings, "appearance"));
 
   window.addEventListener("keydown", (event) => {
     const mod = event.ctrlKey || event.metaKey;

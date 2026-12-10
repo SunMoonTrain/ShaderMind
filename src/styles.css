@@ -1480,7 +1480,7 @@ button.sb-item:hover { background: var(--bg-hover); color: var(--text-primary); 
 .settings {
   display: flex;
   flex-direction: column;
-  width: min(720px, 94vw);
+  width: min(860px, 94vw);
   height: min(760px, 90vh);
   background: var(--bg-popup);
   border: 1px solid var(--border-strong);
@@ -1496,7 +1496,41 @@ button.sb-item:hover { background: var(--bg-hover); color: var(--text-primary); 
   border-bottom: 1px solid var(--border);
 }
 .settings-header h2 { margin: 0; font-size: var(--fs-xl); font-weight: 600; }
-.settings-body { flex: 1; overflow: auto; padding: var(--space-4) var(--space-24) var(--space-20); }
+/* 左边页签、右边当前页的内容；只有内容区滚动 */
+.settings-main { flex: 1; min-height: 0; display: flex; }
+.settings-nav {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  width: 160px;
+  padding: var(--space-12) var(--space-8);
+  border-right: 1px solid var(--border);
+}
+.settings-nav-item {
+  display: flex;
+  align-items: center;
+  gap: var(--space-10);
+  height: 32px;
+  padding: 0 var(--space-10);
+  font-size: var(--fs-body);
+  text-align: left;
+  color: var(--text-secondary);
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+}
+.settings-nav-item:hover { color: var(--text-primary); background: var(--bg-hover); }
+.settings-nav-item:focus-visible { outline: none; border-color: var(--accent); }
+.settings-nav-item.on { color: var(--text-primary); background: color-mix(in srgb, var(--accent) 18%, transparent); }
+.settings-nav-item.on:hover { background: color-mix(in srgb, var(--accent) 24%, transparent); }
+.settings-nav-item.on .icon { color: var(--accent-text); }
+.settings-body { flex: 1; min-width: 0; overflow: auto; padding: var(--space-4) var(--space-24) var(--space-20); outline: none; }
+.settings-body > .settings-section:first-child { padding-top: var(--space-16); }
+/* 窗口很窄时页签只留图标，把宽度让给内容 */
+@media (max-width: 720px) {
+  .settings-nav { width: auto; }
+  .settings-nav-item span { display: none; }
+}
 .settings-footer {
   display: flex;
   align-items: center;

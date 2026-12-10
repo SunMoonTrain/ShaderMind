@@ -29,6 +29,17 @@ import { icon } from "./icons";
 
 type Change = Partial<EditorSettings>;
 
+/** 设置面板左侧的页签：按功能分组，每页一屏左右 */
+export type SettingsTab = "appearance" | "editor" | "ai" | "features" | "shortcuts";
+
+export const SETTINGS_TABS: { id: SettingsTab; label: string; icon: string }[] = [
+  { id: "appearance", label: "外观", icon: "appearance" },
+  { id: "editor", label: "编辑器", icon: "edit" },
+  { id: "ai", label: "AI 助手", icon: "ai" },
+  { id: "features", label: "功能", icon: "features" },
+  { id: "shortcuts", label: "快捷键", icon: "keyboard" },
+];
+
 const TOGGLES: { key: keyof EditorSettings; label: string; hint: string }[] = [
   { key: "autocomplete", label: "自动补全", hint: "输入时提示内置函数、uniform、代码片段和你自己定义的函数" },
   { key: "wordWrap", label: "自动换行", hint: "长行在编辑区宽度处折行显示" },
@@ -91,6 +102,8 @@ export class SettingsPanel {
   private restoreFocus: HTMLElement | null = null;
   /** 系统凭据存储里有没有密钥，只在 AI 助手开启时去查 */
   private keyState: { saved: boolean | null; error: string } = { saved: null, error: "" };
+  /** 当前页签；关掉再打开时停在上次看的那页 */
+  private tab: SettingsTab = "appearance";
 
   constructor(private readonly onChange: (change: Change) => void) {}
 
@@ -98,9 +111,18 @@ export class SettingsPanel {
     return this.root !== null;
   }
 
-  open(settings: EditorSettings): void {
+  get currentTab(): SettingsTab {
+    return this.tab;
+  }
+
+  /** tab 不传就停在上次的页签 */
+  open(settings: EditorSettings, tab?: SettingsTab): void {
     this.settings = { ...settings };
     if (settings.aiEnabled) void this.refreshKeyState();
+    if (tab && tab !== this.tab) {
+      this.tab = tab;
+      this.root?.querySelector(".settings-body")?.scrollTo(0, 0);
+    }
     if (this.root) return this.render();
     this.restoreFocus = document.activeElement as HTMLElement | null;
 
@@ -163,17 +185,14 @@ export class SettingsPanel {
     closeBtn.addEventListener("click", () => this.close());
     header.append(closeBtn);
 
+    const main = el("div", "settings-main");
     const body = el("div", "settings-body");
-    body.append(
-      this.themeSection(s),
-      this.fontSection(s),
-      this.editingSection(s),
-      this.compileSection(s),
-      this.aiSection(s),
-      this.formulaSection(s),
-      this.courseSection(s),
-      this.shortcutSection(),
-    );
+    body.id = "settings-tabpanel";
+    body.setAttribute("role", "tabpanel");
+    body.setAttribute("aria-labelledby", `settings-tab-${this.tab}`);
+    body.tabIndex = -1;
+    body.append(...this.tabSections(s));
+    main.append(this.tabNav(), body);
 
     const footer = el("div", "settings-footer");
     const reset = el("button", "btn", "恢复默认设置");
@@ -182,9 +201,67 @@ export class SettingsPanel {
     done.addEventListener("click", () => this.close());
     footer.append(el("span", "settings-note", "修改即时生效并自动保存"), reset, done);
 
-    panel.append(header, body, footer);
+    panel.append(header, main, footer);
     root.append(panel);
     body.scrollTop = scrollTop;
+  }
+
+  private tabSections(s: EditorSettings): HTMLElement[] {
+    switch (this.tab) {
+      case "appearance":
+        return [this.themeSection(s), this.fontSection(s)];
+      case "editor":
+        return [this.editingSection(s), this.compileSection(s)];
+      case "ai":
+        return this.aiSections(s);
+      case "features":
+        return [this.formulaSection(s), this.courseSection(s)];
+      case "shortcuts":
+        return [this.shortcutSection()];
+    }
+  }
+
+  private setTab(tab: SettingsTab, focus = false): void {
+    if (tab === this.tab) return;
+    this.tab = tab;
+    this.root!.querySelector(".settings-body")!.scrollTop = 0;
+    this.render();
+    if (focus) this.root!.querySelector<HTMLElement>(`#settings-tab-${tab}`)?.focus();
+  }
+
+  /** 左侧竖排页签：上下方向键 / Home / End 切换（WAI-ARIA 的 tablist 键盘约定） */
+  private tabNav(): HTMLElement {
+    const nav = el("nav", "settings-nav");
+    nav.setAttribute("role", "tablist");
+    nav.setAttribute("aria-orientation", "vertical");
+    nav.setAttribute("aria-label", "设置分类");
+    for (const t of SETTINGS_TABS) {
+      const on = t.id === this.tab;
+      const btn = el("button", "settings-nav-item" + (on ? " on" : ""));
+      btn.id = `settings-tab-${t.id}`;
+      btn.setAttribute("role", "tab");
+      btn.setAttribute("aria-selected", String(on));
+      btn.setAttribute("aria-controls", "settings-tabpanel");
+      btn.tabIndex = on ? 0 : -1;
+      btn.innerHTML = icon(t.icon);
+      btn.append(el("span", "", t.label));
+      btn.addEventListener("click", () => this.setTab(t.id));
+      nav.append(btn);
+    }
+    nav.addEventListener("keydown", (e) => {
+      const i = SETTINGS_TABS.findIndex((t) => t.id === this.tab);
+      const n = SETTINGS_TABS.length;
+      const next =
+        e.key === "ArrowDown" ? (i + 1) % n
+        : e.key === "ArrowUp" ? (i - 1 + n) % n
+        : e.key === "Home" ? 0
+        : e.key === "End" ? n - 1
+        : -1;
+      if (next < 0) return;
+      e.preventDefault();
+      this.setTab(SETTINGS_TABS[next].id, true);
+    });
+    return nav;
   }
 
   private section(title: string): HTMLElement {
@@ -450,8 +527,9 @@ export class SettingsPanel {
     return box;
   }
 
-  private aiSection(s: EditorSettings): HTMLElement {
-    const sec = this.section("AI 助手");
+  /** AI 页：开关和模型 / 调用与重试 / 截帧自检 三组；关掉助手时只剩开关 */
+  private aiSections(s: EditorSettings): HTMLElement[] {
+    const sec = this.section("助手与模型");
     sec.append(
       this.row(
         "启用 AI 助手",
@@ -462,7 +540,7 @@ export class SettingsPanel {
         }),
       ),
     );
-    if (!s.aiEnabled) return sec;
+    if (!s.aiEnabled) return [sec];
 
     sec.append(
       this.row(
@@ -507,49 +585,6 @@ export class SettingsPanel {
         effort,
       ),
     );
-
-    sec.append(
-      this.row(
-        "单次回复上限",
-        "每次调用的 max_tokens（含思考），最大 128000。只是上限，用不到的部分不花钱；回复被截断时调大。回复写完才一次性返回，上限调得很高时一次可能要等十几分钟，可以随时点「停止」",
-        this.numberField(s.aiMaxTokens, AI_MAX_TOKENS_RANGE.min, AI_MAX_TOKENS_RANGE.max, 1000, (v) => this.change({ aiMaxTokens: v })),
-      ),
-    );
-    sec.append(
-      this.row(
-        "任务预算",
-        "把单次回复上限的 90% 作为预算告诉模型，它看得到还剩多少，会收着用、保证在上限内写出代码。适合思考强度开到「最高」时光思考就用完上限、什么都没写出来的情况；代价是想得少一些，效果可能变差。只对 Fable、Opus、Haiku 生效（Sonnet 5.5 不支持）",
-        this.toggle(s.aiTaskBudget, (v) => this.change({ aiTaskBudget: v })),
-      ),
-    );
-    sec.append(
-      this.row(
-        "保留对话轮数",
-        "最多带这么多轮，只带每轮的要求和一句话说明，不带旧代码；满了一次去掉前面一半（开头不变，对话的缓存才读得到）。0 = 每次都不带历史",
-        this.slider(s.aiHistoryTurns, AI_HISTORY_RANGE.min, AI_HISTORY_RANGE.max, 1, (v) => `${v} 轮`, (v) => this.change({ aiHistoryTurns: v })),
-      ),
-    );
-    sec.append(
-      this.row(
-        "修改块对不上时重给",
-        "模型给的修改块在代码里找不到或不唯一，或者写到一半超过单次回复上限时，整次修改都不应用，把原因回传给模型重给的次数；翻译结果没过本地检查时也按这个次数重给。0 = 不重给",
-        this.slider(s.aiPatchRetries, AI_PATCH_RETRY_RANGE.min, AI_PATCH_RETRY_RANGE.max, 1, (v) => `${v} 次`, (v) => this.change({ aiPatchRetries: v })),
-      ),
-    );
-    sec.append(
-      this.row(
-        "编译自动修复上限",
-        "改完编译不过时，把报错回传给模型修的最多次数；还不行就停下，预览停在上一个能编译的版本。0 = 不自动修",
-        this.slider(s.aiFixAttempts, AI_FIX_RANGE.min, AI_FIX_RANGE.max, 1, (v) => `${v} 次`, (v) => this.change({ aiFixAttempts: v })),
-      ),
-    );
-    sec.append(
-      this.row(
-        "单次请求调用总上限",
-        "一次请求里调用模型的总次数（修改、重给、修复、自检加起来）；到了上限就停下，代码保留在最后一版",
-        this.slider(s.aiMaxCalls, AI_MAX_CALLS_RANGE.min, AI_MAX_CALLS_RANGE.max, 1, (v) => `${v} 次`, (v) => this.change({ aiMaxCalls: v })),
-      ),
-    );
     sec.append(
       this.row(
         "提示词缓存",
@@ -557,14 +592,59 @@ export class SettingsPanel {
         this.toggle(s.aiPromptCache, (v) => this.change({ aiPromptCache: v })),
       ),
     );
-    sec.append(
+
+    const calls = this.section("调用与重试");
+    calls.append(
+      this.row(
+        "单次回复上限",
+        "每次调用的 max_tokens（含思考），最大 128000。只是上限，用不到的部分不花钱；回复被截断时调大。回复写完才一次性返回，上限调得很高时一次可能要等十几分钟，可以随时点「停止」",
+        this.numberField(s.aiMaxTokens, AI_MAX_TOKENS_RANGE.min, AI_MAX_TOKENS_RANGE.max, 1000, (v) => this.change({ aiMaxTokens: v })),
+      ),
+    );
+    calls.append(
+      this.row(
+        "任务预算",
+        "把单次回复上限的 90% 作为预算告诉模型，它看得到还剩多少，会收着用、保证在上限内写出代码。适合思考强度开到「最高」时光思考就用完上限、什么都没写出来的情况；代价是想得少一些，效果可能变差。只对 Fable、Opus、Haiku 生效（Sonnet 5.5 不支持）",
+        this.toggle(s.aiTaskBudget, (v) => this.change({ aiTaskBudget: v })),
+      ),
+    );
+    calls.append(
+      this.row(
+        "保留对话轮数",
+        "最多带这么多轮，只带每轮的要求和一句话说明，不带旧代码；满了一次去掉前面一半（开头不变，对话的缓存才读得到）。0 = 每次都不带历史",
+        this.slider(s.aiHistoryTurns, AI_HISTORY_RANGE.min, AI_HISTORY_RANGE.max, 1, (v) => `${v} 轮`, (v) => this.change({ aiHistoryTurns: v })),
+      ),
+    );
+    calls.append(
+      this.row(
+        "修改块对不上时重给",
+        "模型给的修改块在代码里找不到或不唯一，或者写到一半超过单次回复上限时，整次修改都不应用，把原因回传给模型重给的次数；翻译结果没过本地检查时也按这个次数重给。0 = 不重给",
+        this.slider(s.aiPatchRetries, AI_PATCH_RETRY_RANGE.min, AI_PATCH_RETRY_RANGE.max, 1, (v) => `${v} 次`, (v) => this.change({ aiPatchRetries: v })),
+      ),
+    );
+    calls.append(
+      this.row(
+        "编译自动修复上限",
+        "改完编译不过时，把报错回传给模型修的最多次数；还不行就停下，预览停在上一个能编译的版本。0 = 不自动修",
+        this.slider(s.aiFixAttempts, AI_FIX_RANGE.min, AI_FIX_RANGE.max, 1, (v) => `${v} 次`, (v) => this.change({ aiFixAttempts: v })),
+      ),
+    );
+    calls.append(
+      this.row(
+        "单次请求调用总上限",
+        "一次请求里调用模型的总次数（修改、重给、修复、自检加起来）；到了上限就停下，代码保留在最后一版",
+        this.slider(s.aiMaxCalls, AI_MAX_CALLS_RANGE.min, AI_MAX_CALLS_RANGE.max, 1, (v) => `${v} 次`, (v) => this.change({ aiMaxCalls: v })),
+      ),
+    );
+    const frame = this.section("截帧自检");
+    frame.append(
       this.row(
         "截帧自检轮数",
         "通过编译后按固定时间截一帧：先本地看是不是几乎全黑 / 全白 / 单色，再让模型对照要求自检，不符合就再改一轮。只动了注释和空白时不查（画面不会变）。0 = 关闭（本地预检也不做）",
         this.slider(s.aiSelfCheckRounds, AI_SELF_CHECK_RANGE.min, AI_SELF_CHECK_RANGE.max, 1, (v) => `${v} 轮`, (v) => this.change({ aiSelfCheckRounds: v })),
       ),
     );
-    sec.append(
+    frame.append(
       this.row(
         "截帧时间点",
         "自检截帧时把 iTime 固定在这个秒数（鼠标当作没点过，日期也固定），同一份代码每次截出的画面相同。默认避开整数秒：周期效果常在整数秒回到起点",
@@ -575,35 +655,35 @@ export class SettingsPanel {
     backupTimes.value = s.aiCaptureBackupTimes.join(", ");
     backupTimes.spellcheck = false;
     backupTimes.addEventListener("change", () => this.change({ aiCaptureBackupTimes: parseTimes(backupTimes.value) }));
-    sec.append(
+    frame.append(
       this.row(
         "预检备用时间点",
         `上面这个时间点判为单色时，再依次看这些秒数（逗号分隔，最多 ${AI_BACKUP_TIMES_MAX} 个），不花额度：有一个不是单色就用那一帧继续，都是才算没通过。周期效果可能正好在一轮的开头，一次性的效果可能已经结束。留空 = 不看`,
         backupTimes,
       ),
     );
-    sec.append(
+    frame.append(
       this.row(
         "本地预检阈值",
         "截帧的颜色方差（R、G、B 里最大的那个）低于它就判为单色（几乎全黑 / 全白 / 一种颜色），不用调用模型；每张自检截图下面都写着这个数，误判时对照调整",
         this.numberField(s.aiFlatThreshold, AI_FLAT_THRESHOLD_RANGE.min, AI_FLAT_THRESHOLD_RANGE.max, 0.0005, (v) => this.change({ aiFlatThreshold: v })),
       ),
     );
-    sec.append(
+    frame.append(
       this.row(
         "本地预检打回次数",
         "所有时间点都判为单色时，把这句话回传给模型重改的最多次数（每次算一次调用，不占自检轮数）；还不行就停下。0 = 不打回，只提示",
         this.slider(s.aiPrecheckRetries, AI_PRECHECK_RETRY_RANGE.min, AI_PRECHECK_RETRY_RANGE.max, 1, (v) => `${v} 次`, (v) => this.change({ aiPrecheckRetries: v })),
       ),
     );
-    sec.append(
+    frame.append(
       this.row(
         "截帧宽度",
         "发给模型的截图宽度（像素，「附上当前画面」和截帧自检都用它），高度按预览比例；画布比它窄时不放大",
         this.numberField(s.aiCaptureWidth, AI_CAPTURE_WIDTH_RANGE.min, AI_CAPTURE_WIDTH_RANGE.max, 64, (v) => this.change({ aiCaptureWidth: v })),
       ),
     );
-    sec.append(
+    frame.append(
       this.row(
         "截帧 JPEG 质量",
         "截图压成 JPEG 发送，越低越省额度、细节越糊",
@@ -617,7 +697,7 @@ export class SettingsPanel {
         ),
       ),
     );
-    return sec;
+    return [sec, calls, frame];
   }
 
   private formulaSection(s: EditorSettings): HTMLElement {
