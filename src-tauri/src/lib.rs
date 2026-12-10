@@ -525,14 +525,19 @@ pub fn run() {
     let cwd = std::env::current_dir().unwrap_or_default();
     let initial_opens = file_open::shader_paths_from_args(std::env::args_os(), &cwd, |p| p.is_file());
 
-    tauri::Builder::default()
-        // 必须第一个注册：应用已经开着时再启动（比如又双击了一个文件），
-        // 第二个进程到这里就把参数转给第一个进程然后退出，不会再开一个窗口
-        .plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
-            let paths = file_open::shader_paths_from_args(argv, Path::new(&cwd), |p| p.is_file());
-            file_open::deliver(app, paths);
-            file_open::focus_main(app);
-        }))
+    let builder = tauri::Builder::default();
+    // 必须第一个注册：应用已经开着时再启动（比如又双击了一个文件），
+    // 第二个进程到这里就把参数转给第一个进程然后退出，不会再开一个窗口。
+    // 只在正式版里注册：开发版和装好的正式版是同一个应用标识，注册了的话正式版开着时
+    // `tauri dev` 起来的开发版会把自己转交给正式版然后直接退出。要在开发版里试「转给已有窗口」，临时去掉这个 cfg
+    #[cfg(not(debug_assertions))]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
+        let paths = file_open::shader_paths_from_args(argv, Path::new(&cwd), |p| p.is_file());
+        file_open::deliver(app, paths);
+        file_open::focus_main(app);
+    }));
+
+    builder
         .manage(file_open::PendingOpens::new(initial_opens))
         // 记住窗口的尺寸与位置。不记 DECORATIONS：标题栏是自己画的，
         // 否则旧版本存下的 decorated: true 会把系统标题栏恢复回来。

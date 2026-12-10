@@ -7,6 +7,9 @@
 //!
 //! 前端还没加载完时收到的路径先存在 [`PendingOpens`] 里，前端注册好监听后调 `take_pending_opens`
 //! 一次取走，之后再来的路径直接发 [`OPEN_FILES_EVENT`] 事件。两步在同一把锁里切换，不会丢也不会重复。
+//!
+//! 开发版不注册 single-instance 插件（见 lib.rs 的 run），Windows 上「转给已有窗口」那一半用不到。
+#![cfg_attr(debug_assertions, allow(dead_code))]
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
