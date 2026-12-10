@@ -98,10 +98,6 @@ const el = {
   winMax: $<HTMLButtonElement>("win-max"),
   winClose: $<HTMLButtonElement>("win-close"),
   tabs: document.querySelector<HTMLElement>(".tabs")!,
-  sbProblems: $<HTMLButtonElement>("sb-problems"),
-  sbErrors: $("sb-errors"),
-  sbWarnings: $("sb-warnings"),
-  sbPath: $("sb-path"),
   sbCursor: $<HTMLButtonElement>("sb-cursor"),
   sbSelection: $("sb-selection"),
   sbIndent: $<HTMLButtonElement>("sb-indent"),
@@ -209,7 +205,6 @@ async function main(): Promise<void> {
   let explorer: ExplorerPanel | null = null;
   /** 是否编译成功过：决定出错时预览区的提示文字 */
   let everCompiled = false;
-  let firstErrorLine: number | null = null;
   /** 公式视图：第一次打开浮窗时才有。声明在编辑器前面，因为编辑器一创建就会回调 onCursor */
   let formula: FormulaView | null = null;
   /** 课程模式：第一次进入时才加载。courseActive 表示现在显示的是课程（自由模式的界面藏起来了） */
@@ -313,13 +308,8 @@ async function main(): Promise<void> {
 
   function showDiagnostics(diagnostics: ShaderDiagnostic[]): void {
     const errors = diagnostics.filter((d) => d.severity === "error");
-    const warnings = diagnostics.length - errors.length;
-    firstErrorLine = errors.find((d) => d.line !== null)?.line ?? null;
 
     editor.setProblems(diagnostics);
-    el.sbErrors.textContent = String(errors.length);
-    el.sbWarnings.textContent = String(warnings);
-    el.sbProblems.classList.toggle("has-errors", errors.length > 0);
     el.previewBadge.hidden = errors.length === 0;
     el.previewBadge.lastElementChild!.textContent = everCompiled
       ? "编译失败，显示的是上一次成功的画面"
@@ -838,7 +828,6 @@ async function main(): Promise<void> {
   function updateFileLabel(): void {
     for (const tab of tabs) syncTabEl(tab);
     const name = tabName(active);
-    el.sbPath.textContent = active.path ?? "";
     explorer?.follow(active.path);
     updateFileWidget();
     try {
@@ -1397,9 +1386,6 @@ async function main(): Promise<void> {
     updateSettings({ tabSize: sizes[(sizes.indexOf(settings.tabSize) + 1) % sizes.length] });
   });
   el.sbFont.addEventListener("click", () => settingsPanel.open(settings));
-  el.sbProblems.addEventListener("click", () => {
-    if (firstErrorLine !== null) editor.goToLine(firstErrorLine);
-  });
 
   window.addEventListener("keydown", (event) => {
     const mod = event.ctrlKey || event.metaKey;

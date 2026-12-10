@@ -176,7 +176,7 @@ const baseTheme = EditorView.theme({
     color: "var(--text-primary)",
   },
   ".cm-completionLabel": { flex: "1" },
-  ".cm-completionMatchedText": { textDecoration: "none", color: "var(--accent-text)", fontWeight: "600" },
+  ".cm-completionMatchedText": { textDecoration: "none", fontWeight: "700" },
   ".cm-completionDetail": {
     marginLeft: "var(--space-16)",
     fontStyle: "normal",

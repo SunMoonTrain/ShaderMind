@@ -282,7 +282,7 @@ const linkHover = ViewPlugin.fromClass(
 const linkTheme = EditorView.baseTheme({
   // 里面还套着语法高亮的 span，颜色要一起盖掉
   ".cm-def-link, .cm-def-link *": {
-    color: "var(--accent-text) !important",
+    color: "var(--text-primary) !important",
     textDecoration: "underline",
     textUnderlineOffset: "2px",
     cursor: "pointer",
