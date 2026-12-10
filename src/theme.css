@@ -62,7 +62,10 @@
   /* ------------------------------------------------------------ 尺寸 */
   --topbar-h: 40px;
   --status-h: 24px;
-  --channels-h: 118px;
+  --channels-h: 118px; /* 纹理区展开时（有通道绑了纹理）的高度，含下面的缝 */
+  --channel-bar-h: 32px; /* 纹理区收起时那条细栏的高度 */
+  /* 文件缩略图的 1px 内描边：主文字色压到 15%，深色缩略图在暗色背景上也看得出轮廓（每套主题的主文字色不同，跟着变） */
+  --thumb-outline: color-mix(in srgb, var(--text-primary) 15%, transparent);
   --card-gap: var(--space-6); /* 卡片之间、卡片和窗口边之间露出底层的缝 */
   --card-head-h: 36px; /* 卡片顶部的一行（标签、标题栏、面包屑） */
   --control-xs: 20px;

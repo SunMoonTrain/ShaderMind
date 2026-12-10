@@ -20,7 +20,8 @@ html, body {
  */
 #app {
   display: grid;
-  grid-template-rows: var(--topbar-h) 1fr var(--channels-h) var(--status-h);
+  /* 纹理区的行跟着它自己的高度走（收起 / 展开有过渡），省下的高度给上面的卡片 */
+  grid-template-rows: var(--topbar-h) 1fr auto var(--status-h);
   height: 100%;
   background: var(--bg-base);
 }
@@ -127,7 +128,16 @@ kbd {
   user-select: none;
 }
 .file-thumb img { display: block; width: 100%; height: 100%; object-fit: cover; }
-.file-thumb:has(img) { background: none; }
+.file-thumb:has(img) { position: relative; background: none; }
+/* 缩略图的内描边：画在图上面的一层（图会盖住容器自己的 inset 阴影）；后备的彩色方块不描 */
+.file-thumb:has(img)::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 0 1px var(--thumb-outline);
+  pointer-events: none;
+}
 .file-thumb[data-color="blue"] { --thumb-color: var(--icon-blue); }
 .file-thumb[data-color="green"] { --thumb-color: var(--icon-green); }
 .file-thumb[data-color="orange"] { --thumb-color: var(--icon-orange); }
@@ -1332,16 +1342,90 @@ button.explorer-row.active:hover { background: color-mix(in srgb, var(--accent) 
 
 /* ================================================================ 纹理槽 */
 
-/* 四个槽各是一张小卡片，直接摆在底层上 */
+/*
+ * 绑了纹理的通道各是一张小卡片，直接摆在底层上，宽度还是四等分的一份；后面跟「＋」格子和警告。
+ * 一个都没绑时收成一条细栏（.collapsed）。高度在两者之间过渡，grid 那一行是 auto，跟着变。
+ */
 .channels {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  display: flex;
   gap: var(--card-gap);
+  height: var(--channels-h);
   padding: 0 var(--card-gap) var(--card-gap);
-  min-height: 0;
+  overflow: hidden;
+  transition: height .15s ease;
 }
+.channels.collapsed { height: calc(var(--channel-bar-h) + var(--card-gap)); }
+.channels [hidden] { display: none !important; }
+
+.channel-bar {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--space-10);
+  height: var(--channel-bar-h);
+  padding: 0 var(--space-4);
+  background: var(--bg-card);
+  border: 1px solid transparent;
+  border-radius: var(--radius-xl);
+  transition: border-color .12s, background .12s;
+}
+.channel-bar-add {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+  height: var(--control-sm);
+  padding: 0 var(--space-10) 0 var(--space-6);
+  font-size: var(--fs-secondary);
+  color: var(--text-secondary);
+  border-radius: var(--radius-pill);
+}
+.channel-bar-add:hover { color: var(--text-primary); background: var(--bg-hover); }
+.channel-bar-hint { flex: none; font-size: var(--fs-secondary); color: var(--text-secondary); opacity: .7; }
+
+.channel-add {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 100%;
+  padding: 0;
+  color: var(--text-secondary);
+  background: var(--bg-card);
+  border: 1px solid transparent;
+  border-radius: var(--radius-xl);
+  transition: border-color .12s, background .12s;
+}
+.channel-add:hover { color: var(--text-primary); border-color: var(--border-strong); }
+
+.channel-warnings { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; align-content: center; gap: var(--space-2) var(--space-6); }
+.channel-bar .channel-warnings { flex-wrap: nowrap; overflow: hidden; }
+.channel-warn {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-4);
+  min-width: 0;
+  max-width: 100%;
+  height: var(--control-sm);
+  padding: 0 var(--space-8) 0 var(--space-6);
+  font-size: var(--fs-secondary);
+  color: var(--warning);
+  border: 1px solid transparent;
+  border-radius: var(--radius-pill);
+}
+.channel-warn span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.channel-warn:hover { background: color-mix(in srgb, var(--warning) 12%, transparent); }
+
+.channel-bar.dragover, .channel-add.dragover {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 10%, var(--bg-card));
+}
+.channel-warn.dragover { border-color: var(--warning); }
 
 .slot {
+  /* 卡片宽度沿用四个并排时的那一份 */
+  flex: 0 0 calc((100% - 3 * var(--card-gap)) / 4);
   display: grid;
   grid-template-columns: 92px 1fr;
   gap: var(--space-10);

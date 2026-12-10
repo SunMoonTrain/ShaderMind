@@ -16,6 +16,7 @@ import { ask, message, open, save } from "@tauri-apps/plugin-dialog";
 
 import { Assistant } from "./ai/assistant";
 import { ChannelPanel, IMAGE_EXTENSIONS } from "./channels";
+import { usedChannels } from "./channel-usage";
 import {
   baseName,
   loadConfig,
@@ -389,6 +390,8 @@ async function main(): Promise<void> {
     else passStrip.showPass();
     lastCompileFailed = failed;
     dot.set(diagnostics.filter((d) => d.severity === "error").length);
+    // 代码用到了没绑定的 iChannelN 时纹理区显示警告
+    channels.setUsedChannels(usedChannels(editor.getSource()));
     formula?.update();
   }
 
@@ -1825,10 +1828,8 @@ async function main(): Promise<void> {
       }
 
       if (slot !== null && images.length > 0) {
-        // 一次拖多张图：从命中的槽位开始依次填充
-        images
-          .slice(0, CHANNEL_COUNT - slot)
-          .forEach((path, i) => void channels.loadInto(slot + i, path));
+        // 一次拖多张图：从命中的通道开始依次填充（落在空通道上时只填空着的，见 dropImages）
+        channels.dropImages(slot, images);
       } else if (others.length > 0) {
         // 拖进来的不是图片，就当作着色器源码打开，一个文件一个标签
         void openFiles(others);
