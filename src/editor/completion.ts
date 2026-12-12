@@ -88,7 +88,9 @@ export function stripComments(src: string): string {
 
 const TYPE_ALT = TYPES.join("|");
 const FN_DEF = new RegExp(`\\b(${TYPE_ALT}|[A-Z]\\w*)\\s+([A-Za-z_]\\w*)\\s*\\(([^)]*)\\)\\s*\\{`, "g");
-const VAR_DECL = new RegExp(`\\b(?:(const)\\s+)?(${TYPE_ALT})\\s+([A-Za-z_]\\w*)(?!\\s*\\()`, "g");
+// 名字后面的 \b 不能省：否则 `float sdCircle(` 的「后面不是 (」不成立时，\w* 会往回退一个字母，
+// 把 sdCircl（后面是 e 不是 (）当成一个变量声明（补全里出现 sdCircl、跳转定义也会算上它）
+const VAR_DECL = new RegExp(`\\b(?:(const)\\s+)?(${TYPE_ALT})\\s+([A-Za-z_]\\w*)\\b(?!\\s*\\()`, "g");
 const DEFINE = /^[ \t]*#[ \t]*define[ \t]+([A-Za-z_]\w*)(.*)$/gm;
 const STRUCT = /\bstruct\s+([A-Za-z_]\w*)/g;
 
