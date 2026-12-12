@@ -3,6 +3,8 @@ import { indentUnit } from "@codemirror/language";
 import { type ChangeSpec } from "@codemirror/state";
 import { type Command, type EditorView } from "@codemirror/view";
 
+import { isLocked } from "./locks";
+
 /**
  * GLSL 代码格式化，规则参考 Rider（C# / C++ 的默认风格）：
  * - 大括号另起一行（Allman）：`if (x)\n{\n    ...\n}`，`else` / `while`（do-while）也另起一行
@@ -405,6 +407,8 @@ export function formatGlsl(src: string, options: FormatOptions = {}): string {
 /**
  * 把 before → after 拆成只动空白的几处小改动（两份文本去掉空白后必须一样，否则返回 null）。
  * 这样光标、选区、折叠、改动标记都能照常跟着映射，撤销也只撤这些空白。
+ * 每段空白再去掉前后相同的部分：缩进 "\n  " → "\n    " 只是在行首后面插两个空格，改动落在这一行里，
+ * 课程的 TODO 区从区里第一行的行首算起，这样区里第一行的缩进也算在区里。
  */
 export function whitespaceChanges(before: string, after: string): { from: number; to: number; insert: string }[] | null {
   const changes: { from: number; to: number; insert: string }[] = [];
@@ -416,7 +420,15 @@ export function whitespaceChanges(before: string, after: string): { from: number
     const j0 = j;
     while (i < before.length && isWs(before[i])) i++;
     while (j < after.length && isWs(after[j])) j++;
-    if (before.slice(i0, i) !== after.slice(j0, j)) changes.push({ from: i0, to: i, insert: after.slice(j0, j) });
+    const a = before.slice(i0, i);
+    const b = after.slice(j0, j);
+    if (a !== b) {
+      let head = 0;
+      while (head < a.length && head < b.length && a[head] === b[head]) head++;
+      let tail = 0;
+      while (tail < a.length - head && tail < b.length - head && a[a.length - 1 - tail] === b[b.length - 1 - tail]) tail++;
+      changes.push({ from: i0 + head, to: i - tail, insert: b.slice(head, b.length - tail) });
+    }
     if (i >= before.length || j >= after.length) {
       return i >= before.length && j >= after.length ? changes : null;
     }
@@ -426,12 +438,17 @@ export function whitespaceChanges(before: string, after: string): { from: number
   }
 }
 
-/** 格式化整个文档；作为单独的一步撤销。没东西要改时返回 false */
+/**
+ * 格式化整个文档；作为单独的一步撤销。没东西要改时返回 false。
+ * 有锁定区的编辑器（课程模式）只改能编辑的 TODO 区，区外的锁定代码一个空格都不动：
+ * 缩进仍按整份代码的层级算，所以区里的代码和外面对得齐。
+ */
 export const formatDocument: Command = (view: EditorView) => {
-  const source = view.state.doc.toString();
-  const formatted = formatGlsl(source, { indent: view.state.facet(indentUnit) });
+  const { state } = view;
+  const source = state.doc.toString();
+  const formatted = formatGlsl(source, { indent: state.facet(indentUnit) });
   if (formatted === source) return false;
-  const changes = whitespaceChanges(source, formatted);
+  const changes = whitespaceChanges(source, formatted)?.filter((c) => !isLocked(state, c.from, c.to));
   if (!changes?.length) return false;
   view.dispatch({
     changes: changes as ChangeSpec[],

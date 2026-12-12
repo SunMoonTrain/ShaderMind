@@ -46,7 +46,7 @@ const TOGGLES: { key: keyof EditorSettings; label: string; hint: string }[] = [
   {
     key: "formatOnSave",
     label: "保存时格式化",
-    hint: "Ctrl+S 保存前整理代码：大括号另起一行、运算符两边加空格、重算缩进（Rider 风格）。只改空白，Ctrl+Z 可撤销；Shift+Alt+F 随时手动格式化",
+    hint: "Ctrl+S 保存前整理代码：大括号另起一行、运算符两边加空格、重算缩进（Rider 风格）。只改空白，Ctrl+Z 可撤销；Shift+Alt+F 随时手动格式化。课程模式里只整理 TODO 区",
   },
   { key: "lineNumbers", label: "行号", hint: "在左侧显示行号" },
   { key: "highlightActiveLine", label: "高亮当前行", hint: "给光标所在行加一层底色" },

@@ -1621,10 +1621,11 @@ async function main(): Promise<void> {
       if (!courseActive) startRename(active);
       return;
     }
-    // 课程模式里不打开、不保存文件：代码自动存进进度
+    // 课程模式里不打开、不保存文件：代码自动存进进度，Ctrl+S 只按设置格式化（只动 TODO 区）
     if (mod && key === "s") {
       event.preventDefault();
       if (!courseActive) void saveShader(event.shiftKey);
+      else if (settings.formatOnSave) formatDocument(activeView());
       return;
     }
     if (mod && key === "o") {

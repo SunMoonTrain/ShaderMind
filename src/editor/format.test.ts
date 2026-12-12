@@ -1,5 +1,10 @@
+import { EditorState, type TransactionSpec } from "@codemirror/state";
+import type { EditorView } from "@codemirror/view";
 import { describe, expect, it } from "vitest";
-import { formatGlsl, whitespaceChanges } from "./format";
+import { indentUnit } from "@codemirror/language";
+import { editableSpans } from "../course/regions";
+import { formatDocument, formatGlsl, whitespaceChanges } from "./format";
+import { lockedEditing } from "./locks";
 
 const SHADERS = import.meta.glob(["/course/**/*.glsl", "/src/**/*.glsl"], { query: "?raw", import: "default", eager: true }) as Record<
   string,
@@ -150,6 +155,61 @@ describe("空行、预处理、注释", () => {
   });
 });
 
+/** 测试里没有 DOM：formatDocument 只用到 view.state 和 view.dispatch */
+function fakeView(state: EditorState) {
+  const view = {
+    state,
+    dispatch(spec: TransactionSpec) {
+      view.state = view.state.update(spec).state;
+    },
+  };
+  return view as typeof view & EditorView;
+}
+
+describe("课程模式（有锁定区）", () => {
+  const COURSE = [
+    "void mainImage(out vec4 fragColor, in vec2 fragCoord) {",
+    "  vec2 uv=fragCoord/iResolution.xy;",
+    "    // TODO 开始",
+    "  float d=length(uv-0.5);",
+    "  if(d<0.3){d=0.0;}",
+    "    // TODO 结束",
+    "  fragColor=vec4(vec3(d),1.0);",
+    "}",
+  ].join("\n");
+
+  it("只格式化 TODO 区，区外的锁定代码一个字符都不动；锁定过滤器不拒绝", () => {
+    let rejected = 0;
+    const state = EditorState.create({ doc: COURSE, extensions: [indentUnit.of("    "), lockedEditing(editableSpans, () => rejected++)] });
+    const view = fakeView(state);
+    expect(formatDocument(view)).toBe(true);
+    expect(view.state.doc.toString()).toBe(
+      [
+        "void mainImage(out vec4 fragColor, in vec2 fragCoord) {",
+        "  vec2 uv=fragCoord/iResolution.xy;",
+        "    // TODO 开始",
+        "    float d = length(uv - 0.5);",
+        "    if (d < 0.3)",
+        "    {",
+        "        d = 0.0;",
+        "    }",
+        "    // TODO 结束",
+        "  fragColor=vec4(vec3(d),1.0);",
+        "}",
+      ].join("\n"),
+    );
+    expect(rejected).toBe(0);
+    // 再按一次：区里已经整理好，区外的改不了，什么都不做
+    expect(formatDocument(view)).toBe(false);
+  });
+
+  it("没有锁定区的编辑器照常格式化整篇", () => {
+    const view = fakeView(EditorState.create({ doc: "void f(){x=1;}", extensions: indentUnit.of("    ") }));
+    expect(formatDocument(view)).toBe(true);
+    expect(view.state.doc.toString()).toBe("void f()\n{\n    x = 1;\n}");
+  });
+});
+
 describe("安全性", () => {
   it("仓库里的所有着色器：只改空白，确实改了（没走保险回退），格式化两次结果相同", () => {
     const entries = Object.entries(SHADERS);
@@ -165,9 +225,11 @@ describe("安全性", () => {
 
   it("whitespaceChanges：只动空白的几处，非空白字符对不上时返回 null", () => {
     expect(whitespaceChanges("a  b\nc", "a b\n\nc")).toEqual([
-      { from: 1, to: 3, insert: " " },
-      { from: 4, to: 5, insert: "\n\n" },
+      { from: 2, to: 3, insert: "" },
+      { from: 5, to: 5, insert: "\n" },
     ]);
+    // 缩进只在行首后面插空格，改动落在这一行里
+    expect(whitespaceChanges("a;\n  b;", "a;\n    b;")).toEqual([{ from: 5, to: 5, insert: "  " }]);
     expect(whitespaceChanges("ab", "a b")).toEqual([{ from: 1, to: 1, insert: " " }]);
     expect(whitespaceChanges("ab", "ac")).toBeNull();
     expect(whitespaceChanges("ab", "abc")).toBeNull();
