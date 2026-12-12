@@ -36,6 +36,7 @@ import {
 import type { CourseView } from "./course/view";
 import { createEditor, cursorInfo, type CursorInfo } from "./editor";
 import { goToDefinition, navigateBack, navigateForward } from "./editor/definition";
+import { formatDocument } from "./editor/format";
 import { showParameterHints } from "./editor/signature-help";
 import { EXPLORER_WIDTH, SHADER_EXTENSIONS, clampWidth, isInside, remapPath } from "./explorer";
 import { connectFileOpens, tauriFileOpenBridge } from "./file-open";
@@ -1059,6 +1060,8 @@ async function main(): Promise<void> {
       target = chosen;
     }
     try {
+      // 保存前格式化（单独一步撤销）。等对话框期间换走了的标签不在编辑器里，不格式化
+      if (settings.formatOnSave && tab === active && !courseActive) formatDocument(editor.view);
       // 等对话框期间可能换了标签：存的是发起保存的那个标签
       const content = tabState(tab).doc.toString();
       await writeFile(target, content);
@@ -1480,6 +1483,7 @@ async function main(): Promise<void> {
     { id: "edit.definition", category: "编辑", title: "转到定义（在定义处：列出用法）", keys: "F12", aliases: "go to definition symbol usages references 用法", run: inEditor(goToDefinition) },
     { id: "edit.navBack", category: "编辑", title: "返回跳转前的位置", keys: "Alt+←", aliases: "go back navigate", run: inEditor(navigateBack) },
     { id: "edit.navForward", category: "编辑", title: "前进到下一个位置", keys: "Alt+→", aliases: "go forward navigate", run: inEditor(navigateForward) },
+    { id: "edit.format", category: "编辑", title: "格式化代码", keys: "Shift+Alt+F", aliases: "format document reformat code 格式化", run: inEditor(formatDocument) },
     { id: "edit.comment", category: "编辑", title: "切换行注释", keys: "Ctrl+/", aliases: "comment", run: inEditor(toggleComment) },
     { id: "edit.selectAll", category: "编辑", title: "选中所有相同内容", keys: "Ctrl+Shift+L", aliases: "select occurrences", run: inEditor(selectSelectionMatches) },
     { id: "edit.complete", category: "编辑", title: "触发自动补全", keys: "Ctrl+Space", aliases: "suggest", run: inEditor(startCompletion) },

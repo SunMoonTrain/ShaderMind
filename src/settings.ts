@@ -22,6 +22,8 @@ export interface EditorSettings {
   /** 单击数字弹出滑条、单击 vec2 弹出二维调节板 */
   valueSliders: boolean;
   autocomplete: boolean;
+  /** 保存时格式化：大括号另起一行、运算符两边加空格、重算缩进（Rider 风格，见 editor/format.ts） */
+  formatOnSave: boolean;
   /** 停止输入后多久重新编译（毫秒） */
   compileDelay: number;
 
@@ -112,6 +114,7 @@ export const DEFAULT_SETTINGS: EditorSettings = {
   colorSwatches: true,
   valueSliders: true,
   autocomplete: true,
+  formatOnSave: true,
   compileDelay: 300,
   aiEnabled: false,
   aiModel: "claude-sonnet-5-5",
@@ -278,6 +281,7 @@ export function sanitizeSettings(value: unknown): EditorSettings {
     colorSwatches: bool(r.colorSwatches, d.colorSwatches),
     valueSliders: bool(r.valueSliders, d.valueSliders),
     autocomplete: bool(r.autocomplete, d.autocomplete),
+    formatOnSave: bool(r.formatOnSave, d.formatOnSave),
     compileDelay: Math.round(clampNum(r.compileDelay, 50, 3000, d.compileDelay)),
     aiEnabled: bool(r.aiEnabled, d.aiEnabled),
     aiModel: typeof r.aiModel === "string" && r.aiModel.trim() ? r.aiModel.trim() : d.aiModel,

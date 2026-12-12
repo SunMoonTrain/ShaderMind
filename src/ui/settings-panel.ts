@@ -43,6 +43,11 @@ export const SETTINGS_TABS: { id: SettingsTab; label: string; icon: string }[] =
 
 const TOGGLES: { key: keyof EditorSettings; label: string; hint: string }[] = [
   { key: "autocomplete", label: "自动补全", hint: "输入时提示内置函数、uniform、代码片段和你自己定义的函数" },
+  {
+    key: "formatOnSave",
+    label: "保存时格式化",
+    hint: "Ctrl+S 保存前整理代码：大括号另起一行、运算符两边加空格、重算缩进（Rider 风格）。只改空白，Ctrl+Z 可撤销；Shift+Alt+F 随时手动格式化",
+  },
   { key: "lineNumbers", label: "行号", hint: "在左侧显示行号" },
   { key: "highlightActiveLine", label: "高亮当前行", hint: "给光标所在行加一层底色" },
   { key: "bracketColors", label: "括号配对着色", hint: "按嵌套层级给括号上不同颜色" },
@@ -68,6 +73,7 @@ export const SHORTCUTS: [string, string][] = [
   ["Shift+Alt+↑ / ↓", "向上 / 下复制行"],
   ["Ctrl+Shift+K", "删除行"],
   ["Ctrl+/", "切换注释"],
+  ["Shift+Alt+F / Ctrl+Alt+L", "格式化代码"],
   ["Ctrl+] / Ctrl+[", "增加 / 减少缩进"],
   ["Ctrl+F / Ctrl+H", "查找 / 替换"],
   ["Ctrl+G", "跳转到行"],

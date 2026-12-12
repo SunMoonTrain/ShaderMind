@@ -21,6 +21,7 @@ import { EditorSelection, countColumn } from "@codemirror/state";
 import { type Command, type EditorView, type KeyBinding } from "@codemirror/view";
 
 import { goToDefinition, navigateBack, navigateForward } from "./definition";
+import { formatDocument } from "./format";
 import { closeParameterHints, showParameterHints } from "./signature-help";
 
 /** 在最上 / 最下的光标的上一行 / 下一行再加一个光标（VS Code 的 Ctrl+Alt+↑/↓）。 */
@@ -93,6 +94,9 @@ export function vscodeKeymap(): readonly KeyBinding[] {
     // 行操作（移动行、删除行等在 defaultKeymap 里：Alt+↑↓、Ctrl+Shift+K）
     { key: "Mod-l", run: selectLine, preventDefault: true },
     { key: "Mod-/", run: toggleComment, preventDefault: true },
+    // 格式化：VS Code 的 Shift+Alt+F、Rider（IntelliJ 键位）的 Ctrl+Alt+L
+    { key: "Shift-Alt-f", run: formatDocument, preventDefault: true },
+    { key: "Mod-Alt-l", run: formatDocument, preventDefault: true },
     { key: "Mod-]", run: indentMore, preventDefault: true },
     { key: "Mod-[", run: indentLess, preventDefault: true },
 
