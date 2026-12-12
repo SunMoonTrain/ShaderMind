@@ -1,6 +1,6 @@
 [package]
 name = "shadermind"
-version = "0.3.0"
+version = "0.3.1"
 description = "GLSL 片段着色器实时预览器"
 authors = ["ShaderMind"]
 edition = "2021"
