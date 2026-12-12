@@ -178,7 +178,7 @@ export const DEFAULT_SHADER = `// ShaderMind — 示例着色器
 //   vec4      iMouse;                xy: 按住时的鼠标像素坐标；zw: 点击位置（松开后为负）
 //   vec4      iDate;                 年、月（0 起）、日、当天秒数
 //   vec2      vUV;                   画布 uv，0..1，左下角为原点（ShaderMind 扩展）
-//   sampler2D iChannel0 .. iChannel3 下方四个纹理槽位
+//   sampler2D iChannel0 .. iChannel3 预览标题栏「纹理」里的四个槽位
 //   vec3      iChannelResolution[4]; 各槽位的像素尺寸
 
 vec3 palette(float t) {

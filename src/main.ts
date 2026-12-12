@@ -39,17 +39,19 @@ import { goToDefinition, navigateBack, navigateForward } from "./editor/definiti
 import { showParameterHints } from "./editor/signature-help";
 import { EXPLORER_WIDTH, SHADER_EXTENSIONS, clampWidth, isInside, remapPath } from "./explorer";
 import { connectFileOpens, tauriFileOpenBridge } from "./file-open";
-import { THEMES, applyTheme, findTheme, themeValue } from "./editor/themes";
+import { THEMES, applyTheme, applyUiFontSize, findTheme, themeValue } from "./editor/themes";
 import type { FormulaTarget, FormulaView } from "./formula/view";
 import { DEFAULT_SHADER, type ShaderDiagnostic } from "./glsl";
-import { ThumbStore } from "./thumbs";
+import { ThumbStore, thumbKey } from "./thumbs";
 import { CHANNEL_COUNT, Renderer } from "./renderer";
-import { FONT_SIZE_RANGE, sanitizeSettings, type EditorSettings } from "./settings";
+import { FONT_SIZE_RANGE, UI_FONT_SIZE_RANGE, sanitizeSettings, type EditorSettings } from "./settings";
 import { compilingHint } from "./ui/compiling";
 import { compileDot } from "./ui/compile-dot";
 import { REVEAL_LABEL, copyPath, showContextMenu } from "./ui/context-menu";
 import { previewHead } from "./ui/preview-head";
 import { fileThumb, repaintThumbs, setFileThumb } from "./ui/file-thumb";
+import { chipColor } from "./ui/file-chip";
+import { imageTint } from "./ui/title-tint";
 import { ThumbRenderer, captureWidth, pixelsToThumb } from "./ui/thumb-render";
 import { installTooltips } from "./ui/tooltip";
 import { gpuLostHint } from "./ui/gpu-lost";
@@ -93,7 +95,6 @@ const el = {
   toolbar: document.querySelector<HTMLElement>(".toolbar")!,
   workspace: document.querySelector<HTMLElement>(".workspace")!,
   splitter: $("splitter"),
-  channels: $("channels"),
   fileWidget: $<HTMLButtonElement>("file-widget"),
   fileChip: $("file-chip"),
   fileName: $("file-name"),
@@ -179,6 +180,7 @@ async function main(): Promise<void> {
     import.meta.env.DEV && !("__TAURI_INTERNALS__" in window) ? await import("./ui/explorer-demo") : null;
   let settings: EditorSettings = config.settings;
   applyTheme(findTheme(settings.theme));
+  applyUiFontSize(settings.uiFontSize);
   await setWindowBackground();
   hydrateIcons();
   installTooltips();
@@ -215,7 +217,29 @@ async function main(): Promise<void> {
     // 两个文件之间歇一下，把主线程让给界面
     pause: () => new Promise((resolve) => setTimeout(resolve, 30)),
   });
-  thumbs.onChange = (path) => repaintThumbs(thumbs, path);
+  thumbs.onChange = (path) => {
+    repaintThumbs(thumbs, path);
+    // 顶栏的文件图标换了图：标题栏渐变的颜色跟着重取
+    if (el.fileChip.dataset.thumb === thumbKey(path)) updateTitleTint();
+  };
+
+  /**
+   * 标题栏渐变（styles.css 的 #app，铺在整个窗口底层的左上角）：--title-tint 是当前文件的代表色。
+   * 顶栏文件小部件里的图标就是当前文件的：有缩略图取图里的主色，没有（或者图里全是黑白灰）用文件名哈希出来的图标色。
+   * 取色是异步的（要先把图解出来），换得快时只认最后一次。
+   */
+  let tintRequest = 0;
+  function updateTitleTint(): void {
+    const request = ++tintRequest;
+    const set = (color: string) => {
+      if (request === tintRequest) el.app.style.setProperty("--title-tint", color);
+    };
+    if (!settings.titleGradient) return set("transparent");
+    const fallback = `var(--icon-${chipColor(el.fileChip.dataset.name ?? "")})`;
+    const img = el.fileChip.querySelector("img");
+    if (!img) return set(fallback);
+    void imageTint(img.src).then((color) => set(color ?? fallback));
+  }
 
   // ------------------------------------------------------------ Git：行号旁的改动标记、文件名上色
 
@@ -311,7 +335,9 @@ async function main(): Promise<void> {
   active = tabs[Math.min(config.activeTab, tabs.length - 1)];
   editor.swap(active.state);
 
-  const channels = new ChannelPanel(el.channels, renderer, () => scheduleSave());
+  // 纹理：按钮放进预览卡片的标题栏（下面建标题栏时），浮层挂在 #app 上；图片拖到预览卡片上任意位置都算
+  const channels = new ChannelPanel(renderer, () => scheduleSave(), el.panePreview);
+  el.app.append(channels.popover);
   // 后台渲染缩略图时 iChannel 用的是界面上四个槽现在的图
   if (thumbRenderer.renderer) channels.mirror(thumbRenderer.renderer);
 
@@ -355,7 +381,11 @@ async function main(): Promise<void> {
       applyTheme(findTheme(next.theme));
       void setWindowBackground();
     }
+    const uiFontChanged = next.uiFontSize !== settings.uiFontSize;
+    const gradientChanged = next.titleGradient !== settings.titleGradient;
     settings = next;
+    if (uiFontChanged) applyUiFontSize(settings.uiFontSize);
+    if (gradientChanged) updateTitleTint();
     editor.applySettings(settings);
     syncAssistant();
     syncFormula();
@@ -368,6 +398,13 @@ async function main(): Promise<void> {
   function renderSettingsStatus(): void {
     el.sbIndent.textContent = `空格: ${settings.tabSize}`;
     el.sbFont.textContent = `${settings.fontSize}px`;
+  }
+
+  /** 界面字号：Ctrl+Alt+= / - / 0，和代码字号的 Ctrl+= / - / 0 对应 */
+  function zoomUi(delta: number): void {
+    const r = UI_FONT_SIZE_RANGE;
+    const size = delta === 0 ? r.default : settings.uiFontSize + delta;
+    updateSettings({ uiFontSize: Math.min(Math.max(size, r.min), r.max) });
   }
 
   function zoomFont(delta: number): void {
@@ -428,7 +465,7 @@ async function main(): Promise<void> {
     else passStrip.showPass();
     lastCompileFailed = failed;
     dot.set(diagnostics.filter((d) => d.severity === "error").length);
-    // 代码用到了没绑定的 iChannelN 时纹理区显示警告
+    // 代码用到了没绑定的 iChannelN 时「纹理」按钮变警告色，浮层顶上显示提示
     channels.setUsedChannels(usedChannels(editor.getSource()));
     formula?.update();
   }
@@ -743,6 +780,7 @@ async function main(): Promise<void> {
       }
     }
     courseActive = true;
+    channels.close();
     el.app.classList.add("course-active");
     renderer.stop();
     for (const button of fileButtons) button.disabled = true;
@@ -883,6 +921,7 @@ async function main(): Promise<void> {
     // 未保存的点用 CSS 画：文字「●」跟着字体走，在中文字体里又大又粗
     el.fileDirty.hidden = courseActive || !active.dirty;
     el.fileWidget.title = courseActive ? (lesson?.title ?? "课程模式") : (active.path ?? "尚未保存到文件");
+    updateTitleTint();
   }
 
   /** 文件小部件的下拉菜单：打开、保存、另存为。课程模式里不打开、不保存文件（代码自动存进进度），三项都禁用 */
@@ -1356,6 +1395,7 @@ async function main(): Promise<void> {
   cursorReadout.className = "stat stat-cursor";
   cursorReadout.title = "鼠标下的像素坐标（左下角为原点）与该像素中心的 vUV";
   head.addStat(cursorReadout);
+  head.addAction(channels.button);
 
   /** 暂停、归零（空格、Ctrl+R、命令面板）：课程模式里作用于课页的时钟（预览和目标窗口一起），不动自由模式的 */
   function togglePause(): void {
@@ -1451,7 +1491,7 @@ async function main(): Promise<void> {
     { id: "view.zoomIn", category: "视图", title: "放大字号", keys: "Ctrl+=", aliases: "zoom in font", run: () => zoomFont(1) },
     { id: "view.zoomOut", category: "视图", title: "缩小字号", keys: "Ctrl+-", aliases: "zoom out font", run: () => zoomFont(-1) },
     { id: "view.zoomReset", category: "视图", title: "重置字号", keys: "Ctrl+0", aliases: "zoom reset font", run: () => zoomFont(0) },
-    { id: "view.wrap", category: "视图", title: `${settings.wordWrap ? "关闭" : "开启"}自动换行`, aliases: "word wrap", run: () => updateSettings({ wordWrap: !settings.wordWrap }) },
+    { id: "view.wrap", category: "视图", title: `${settings.wordWrap ? "关闭" : "开启"}自动折行`, aliases: "word wrap 自动换行", run: () => updateSettings({ wordWrap: !settings.wordWrap }) },
     { id: "view.lineNumbers", category: "视图", title: `${settings.lineNumbers ? "隐藏" : "显示"}行号`, aliases: "line numbers", run: () => updateSettings({ lineNumbers: !settings.lineNumbers }) },
     { id: "view.brackets", category: "视图", title: `${settings.bracketColors ? "关闭" : "开启"}括号配对着色`, aliases: "bracket colors", run: () => updateSettings({ bracketColors: !settings.bracketColors }) },
     { id: "view.guides", category: "视图", title: `${settings.indentGuides ? "隐藏" : "显示"}缩进参考线`, aliases: "indent guides", run: () => updateSettings({ indentGuides: !settings.indentGuides }) },
@@ -1513,6 +1553,20 @@ async function main(): Promise<void> {
       event.preventDefault();
       settingsPanel.open(settings);
       return;
+    }
+    // 界面字号：Ctrl+Alt+加号 / 减号 / 0。按 code 认键（数字小键盘也算），要在下面代码字号的 Ctrl+= 之前拦
+    if (mod && event.altKey) {
+      const code = event.code;
+      const step =
+        code === "Equal" || code === "NumpadAdd" ? 1
+        : code === "Minus" || code === "NumpadSubtract" ? -1
+        : code === "Digit0" || code === "Numpad0" ? 0
+        : null;
+      if (step !== null) {
+        event.preventDefault();
+        zoomUi(step);
+        return;
+      }
     }
     // 字号缩放；同时拦住 WebView 自带的整页缩放
     if (mod && (key === "=" || key === "+")) {

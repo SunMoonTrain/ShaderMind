@@ -20,7 +20,7 @@ export const UNIFORM_MEANINGS: [string, string][] = [
   ["iFrame", "帧序号（int）"],
   ["iMouse", "鼠标像素坐标，左下角为原点。xy：按住左键时的位置，松开后保持；zw：按下的位置，按住时 z 为正、松开后为负；从没点过时全为 0"],
   ["iDate", "本地日期：年、月（0 起）、日、当天已过秒数"],
-  ["iChannel0..iChannel3", "下方四个纹理槽，一律是 sampler2D；空槽是 1×1 黑色纹理"],
+  ["iChannel0..iChannel3", "四个纹理槽，一律是 sampler2D；空槽是 1×1 黑色纹理"],
   ["iChannelResolution[4]", "各槽位纹理的像素尺寸，空槽为 vec3(1.0)"],
   ["iChannelTime[4]", "各槽位的播放时间，等于 iTime"],
   ["iSampleRate", "固定 44100"],

@@ -1,6 +1,6 @@
 import { open } from "@tauri-apps/plugin-dialog";
 import { deleteKey, keyStatus, saveKey } from "../ai/api";
-import { THEMES } from "../editor/themes";
+import { THEMES, applyUiFontSize } from "../editor/themes";
 import {
   AI_BACKUP_TIMES_MAX,
   AI_EFFORTS,
@@ -23,6 +23,7 @@ import {
   fontStack,
   isFontAvailable,
   parseTimes,
+  UI_FONT_SIZE_RANGE,
   type EditorSettings,
 } from "../settings";
 import { icon } from "./icons";
@@ -42,7 +43,6 @@ export const SETTINGS_TABS: { id: SettingsTab; label: string; icon: string }[] =
 
 const TOGGLES: { key: keyof EditorSettings; label: string; hint: string }[] = [
   { key: "autocomplete", label: "自动补全", hint: "输入时提示内置函数、uniform、代码片段和你自己定义的函数" },
-  { key: "wordWrap", label: "自动换行", hint: "长行在编辑区宽度处折行显示" },
   { key: "lineNumbers", label: "行号", hint: "在左侧显示行号" },
   { key: "highlightActiveLine", label: "高亮当前行", hint: "给光标所在行加一层底色" },
   { key: "bracketColors", label: "括号配对着色", hint: "按嵌套层级给括号上不同颜色" },
@@ -73,7 +73,8 @@ export const SHORTCUTS: [string, string][] = [
   ["Ctrl+G", "跳转到行"],
   ["Ctrl+Shift+[ / ]", "折叠 / 展开代码块"],
   ["Ctrl+Space", "手动触发补全"],
-  ["Ctrl+= / Ctrl+- / Ctrl+0", "放大 / 缩小 / 重置字号（也可 Ctrl+滚轮）"],
+  ["Ctrl+= / Ctrl+- / Ctrl+0", "放大 / 缩小 / 重置代码字号（也可 Ctrl+滚轮）"],
+  ["Ctrl+Alt+= / Ctrl+Alt+- / Ctrl+Alt+0", "放大 / 缩小 / 恢复默认界面字号"],
   ["F8", "跳到下一个错误"],
   ["空格（焦点不在编辑器）", "暂停 / 继续时间"],
   ["Ctrl+R", "时间归零"],
@@ -161,6 +162,12 @@ export class SettingsPanel {
     this.render();
   }
 
+  /** 拖滑块时每一下都生效，但不重绘面板（重绘会把正在拖的滑块换掉）；松手时 change 再重绘一次 */
+  private live(change: Change): void {
+    Object.assign(this.settings, change);
+    this.onChange(change);
+  }
+
   private fontOk(id: string): boolean {
     if (!this.fontAvailability.has(id)) this.fontAvailability.set(id, isFontAvailable(id));
     return this.fontAvailability.get(id)!;
@@ -209,7 +216,7 @@ export class SettingsPanel {
   private tabSections(s: EditorSettings): HTMLElement[] {
     switch (this.tab) {
       case "appearance":
-        return [this.themeSection(s), this.fontSection(s)];
+        return [this.themeSection(s), this.interfaceSection(s), this.fontSection(s)];
       case "editor":
         return [this.editingSection(s), this.compileSection(s)];
       case "ai":
@@ -289,7 +296,16 @@ export class SettingsPanel {
     return btn;
   }
 
-  private slider(value: number, min: number, max: number, step: number, fmt: (v: number) => string, onInput: (v: number) => void): HTMLElement {
+  /** onInput 在松手（change）时提交；onLive 在拖动的每一下调用（不重绘面板，滑块不会被换掉） */
+  private slider(
+    value: number,
+    min: number,
+    max: number,
+    step: number,
+    fmt: (v: number) => string,
+    onInput: (v: number) => void,
+    onLive?: (v: number) => void,
+  ): HTMLElement {
     const wrap = el("div", "slider");
     const range = el("input") as HTMLInputElement;
     range.type = "range";
@@ -301,6 +317,7 @@ export class SettingsPanel {
     range.addEventListener("input", () => {
       out.textContent = fmt(Number(range.value));
       range.style.setProperty("--p", `${((Number(range.value) - min) / (max - min)) * 100}%`);
+      onLive?.(Number(range.value));
     });
     range.addEventListener("change", () => onInput(Number(range.value)));
     range.style.setProperty("--p", `${((value - min) / (max - min)) * 100}%`);
@@ -344,8 +361,39 @@ export class SettingsPanel {
     return sec;
   }
 
+  private interfaceSection(s: EditorSettings): HTMLElement {
+    const sec = this.section("界面");
+    const r = UI_FONT_SIZE_RANGE;
+    sec.append(
+      this.row(
+        "界面字号",
+        "界面文字和图标一起缩放，和代码字号互不影响。快捷键 Ctrl+Alt+= / - / 0",
+        this.slider(
+          s.uiFontSize,
+          r.min,
+          r.max,
+          1,
+          (v) => `${v}px`,
+          (v) => this.change({ uiFontSize: v }),
+          (v) => {
+            applyUiFontSize(v);
+            this.live({ uiFontSize: v });
+          },
+        ),
+      ),
+    );
+    sec.append(
+      this.row(
+        "标题栏渐变",
+        "顶栏左边叠一层当前文件的代表色（取自缩略图），换文件时跟着变",
+        this.toggle(s.titleGradient, (v) => this.change({ titleGradient: v })),
+      ),
+    );
+    return sec;
+  }
+
   private fontSection(s: EditorSettings): HTMLElement {
-    const sec = this.section("字体");
+    const sec = this.section("代码字体");
 
     // 字体选择：预设 + 自定义
     const isPreset = FONT_PRESETS.some((p) => p.id === s.fontFamily);
@@ -392,19 +440,36 @@ export class SettingsPanel {
     fontBox.append(status);
     sec.append(this.row("字体", "中文会自动回退到微软雅黑", fontBox));
 
-    // 字号
-    const sizeBox = el("div", "stepper");
-    const dec = el("button", "icon-btn");
-    dec.innerHTML = icon("minus", 14);
-    dec.title = "缩小 (Ctrl+-)";
-    dec.addEventListener("click", () => this.change({ fontSize: Math.max(FONT_SIZE_RANGE.min, s.fontSize - 1) }));
-    const val = el("span", "stepper-value", `${s.fontSize}px`);
-    const inc = el("button", "icon-btn");
-    inc.innerHTML = icon("plus", 14);
-    inc.title = "放大 (Ctrl+=)";
-    inc.addEventListener("click", () => this.change({ fontSize: Math.min(FONT_SIZE_RANGE.max, s.fontSize + 1) }));
-    sizeBox.append(dec, val, inc);
-    sec.append(this.row("字号", "也可以用 Ctrl+滚轮 或 Ctrl+= / Ctrl+-", sizeBox));
+    // 字号：和界面字号一样是滑动条，拖动时编辑器和下面的字体预览即时跟着变
+    sec.append(
+      this.row(
+        "代码字号",
+        "也可以用 Ctrl+滚轮 或 Ctrl+= / - / 0",
+        this.slider(
+          s.fontSize,
+          FONT_SIZE_RANGE.min,
+          FONT_SIZE_RANGE.max,
+          1,
+          (v) => `${v}px`,
+          (v) => this.change({ fontSize: v }),
+          (v) => {
+            this.live({ fontSize: v });
+            const preview = this.root?.querySelector<HTMLElement>(".font-preview");
+            if (preview) preview.style.fontSize = `${v}px`;
+          },
+        ),
+      ),
+    );
+
+    // 长行怎么显示：折下来（续行和这一行的缩进对齐）还是不折、出横向滚动条
+    const wrapSeg = el("div", "segmented segmented-text");
+    for (const [wrap, label] of [[true, "折行"], [false, "横向滚动"]] as const) {
+      const b = el("button", wrap === s.wordWrap ? "on" : "", label);
+      b.setAttribute("aria-pressed", String(wrap === s.wordWrap));
+      b.addEventListener("click", () => this.change({ wordWrap: wrap }));
+      wrapSeg.append(b);
+    }
+    sec.append(this.row("长行", s.wordWrap ? "在编辑区宽度处折下来，续行和这一行的缩进对齐" : "不折行，超出编辑区宽度时出现横向滚动条", wrapSeg));
 
     sec.append(
       this.row(

@@ -30,6 +30,11 @@ export function applyTheme(theme: ThemeDef, root: HTMLElement = document.documen
   root.dataset.themeKind = theme.dark ? "dark" : "light";
 }
 
+/** 界面字号：写到 root 的 --fs-ui 上，theme.css 里所有字号、图标大小都由它按比例算出来（拖滑块时每一下都调这里，即时生效） */
+export function applyUiFontSize(px: number, root: HTMLElement = document.documentElement): void {
+  root.style.setProperty("--fs-ui", String(px));
+}
+
 /** 读一个设计变量现在的值（比如窗口底色要交给 Tauri，只能给具体的颜色）。 */
 export function themeValue(name: string, root: HTMLElement = document.documentElement): string {
   return getComputedStyle(root).getPropertyValue(name).trim();

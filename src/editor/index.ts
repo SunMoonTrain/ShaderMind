@@ -74,9 +74,10 @@ const baseTheme = EditorView.theme({
   },
   "&.cm-focused": { outline: "none" },
   ".cm-scroller": { overflowX: "auto" },
-  // 左边 6px 的留白放在 content 上而不是每一行上：当前行 / 出错行的底色才从第 0 列开始，
-  // 不会比缩进参考线多伸出去一截
-  ".cm-content": { caretColor: "var(--ed-cursor)", padding: "var(--space-8) 0 var(--space-8) var(--space-6)" },
+  // 行号和代码之间的 --gutter-gap 全部由行号右边的两栏占：折叠箭头（--gutter-gap 减去改动标记那 6px）+ 改动标记（6px），
+  // 代码区自己左边不留白：当前行 / 出错行的底色从第 0 列开始，不会比缩进参考线多伸出去一截
+  // 上下只留 2px：上面紧接标签栏，标签栏这一行的下半截已经是空
+  ".cm-content": { caretColor: "var(--ed-cursor)", padding: "var(--space-2) 0 var(--space-8)" },
   ".cm-line": { padding: "0 var(--space-16) 0 0" },
   // 缩进参考线插件默认往右挪 2px + 半个字符；抵消掉，参考线正好落在列边界上（和 VS Code 一样），
   // 第 0 列的参考线也就和高亮底色的左边缘对齐
@@ -97,9 +98,9 @@ const baseTheme = EditorView.theme({
     paddingLeft: "var(--space-4)",
   },
   ".cm-activeLineGutter": { backgroundColor: "transparent", color: "var(--ed-gutter-active-fg)" },
-  ".cm-lineNumbers .cm-gutterElement": { padding: "0 var(--space-10) 0 var(--space-12)", minWidth: "36px" },
+  ".cm-lineNumbers .cm-gutterElement": { padding: "0 0 0 var(--space-12)", minWidth: "36px" },
   ".cm-foldGutter .cm-gutterElement": {
-    width: "18px",
+    width: "calc(var(--gutter-gap) - 6px)",
     color: "var(--text-secondary)",
     opacity: "0",
     transition: "opacity .15s",
@@ -151,13 +152,13 @@ const baseTheme = EditorView.theme({
   ".cm-gutter-lint .cm-gutterElement": { display: "flex", alignItems: "center", padding: "0" },
 
   // 改动标记（change-markers.ts）：紧挨代码的一栏，3px 宽的竖条；删除是两行之间的红色小三角（和报错的红圆点区分开）
-  ".cm-changeGutter": { width: "9px" },
+  ".cm-changeGutter": { width: "6px" },
   ".cm-changeGutter .cm-gutterElement": { position: "relative", overflow: "visible", cursor: "pointer" },
   ".cm-change": { position: "absolute", inset: "0" },
   ".cm-change-added::before, .cm-change-modified::before": {
     content: '""',
     position: "absolute",
-    left: "2px",
+    left: "1px",
     top: "0",
     bottom: "0",
     width: "3px",
@@ -352,6 +353,8 @@ function reconfigure(s: EditorSettings): Record<keyof typeof compartments, Exten
     tab: [EditorState.tabSize.of(s.tabSize), indentUnit.of(" ".repeat(s.tabSize))],
     wrap: s.wordWrap ? [EditorView.lineWrapping, wrapIndent] : [],
     gutters: [
+      // 问题圆点放在行号左边：行号右边到代码只有 --gutter-gap，留给折叠箭头和改动标记
+      lintGutter({ hoverTime: 200 }),
       s.lineNumbers ? lineNumbers() : [],
       foldGutter({
         markerDOM(open) {
@@ -361,7 +364,6 @@ function reconfigure(s: EditorSettings): Record<keyof typeof compartments, Exten
           return el;
         },
       }),
-      lintGutter({ hoverTime: 200 }),
     ],
     activeLine: s.highlightActiveLine ? [highlightActiveLine(), highlightActiveLineGutter()] : [],
     brackets: s.bracketColors ? bracketColors : [],

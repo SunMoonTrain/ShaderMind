@@ -107,7 +107,8 @@ function body(node: IconNode): string {
     .join("");
 }
 
+/** size 是默认界面字号（14px）下的像素数；实际大小由 CSS 按界面字号缩放（styles.css 的 .icon 读 --icon-size） */
 export function icon(name: IconName | string, size = 16): string {
   const node = (ICONS as Record<string, IconNode>)[name];
-  return `<svg class="icon" width="${size}" height="${size}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${ICON_STROKE}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${node ? body(node) : ""}</svg>`;
+  return `<svg class="icon" width="${size}" height="${size}" style="--icon-size:${size}px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${ICON_STROKE}" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${node ? body(node) : ""}</svg>`;
 }

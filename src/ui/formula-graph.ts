@@ -27,13 +27,17 @@ const KIND_NAMES: Record<GraphNodeKind, string> = {
   inputVar: "输入类变量",
 };
 
-/** 量文字宽度用的字号：和 styles.css 里 .graph-box / .graph-label 的字号是同一组设计变量（theme.css），读不到时用后面的数 */
-const fontPx = (token: string, fallback: number) => parseFloat(themeValue(token)) || fallback;
-const BOX_FONT = fontPx("--fs-secondary", 13);
-const LABEL_FONT = fontPx("--fs-min", 12);
+/**
+ * 量文字宽度用的字号：和 styles.css 里 .graph-box（--fs-secondary）/ .graph-label（--fs-min）是同一组设计变量。
+ * 那些变量是「默认 14 时的像素数 × 界面字号 / 14」的 calc（theme.css），读出来是算式不是数，所以这里用同样的基数乘界面字号的比例；
+ * 每次画图时现读，界面字号改了也对得上。
+ */
+const uiScale = () => (parseFloat(themeValue("--fs-ui")) || 14) / 14;
+const BOX_FONT = () => 13 * uiScale();
+const LABEL_FONT = () => 12 * uiScale();
 /** 名字后面跟着的数据类型：颜色淡，和名字隔开一点（已经是全界面最小字号，不再小一号） */
-const BOX_TYPE_FONT = fontPx("--fs-min", 12);
-const LABEL_TYPE_FONT = fontPx("--fs-min", 12);
+const BOX_TYPE_FONT = LABEL_FONT;
+const LABEL_TYPE_FONT = LABEL_FONT;
 const TYPE_GAP = 5;
 /** 打开时的缩放：图比面板大时不缩得太小，否则字看不清，宁可拖着看 */
 const MIN_AUTO_SCALE = 0.6;
@@ -169,8 +173,9 @@ export class FormulaGraph {
     if (!graph) return;
     const textOf = (node: GraphNode, font: number, typeFont: number) =>
       this.textWidth(node.label, font) + (node.type ? TYPE_GAP + this.textWidth(node.type, typeFont) : 0);
+    const [labelFont, labelTypeFont, boxFont, boxTypeFont] = [LABEL_FONT(), LABEL_TYPE_FONT(), BOX_FONT(), BOX_TYPE_FONT()];
     const layout = layoutGraph(graph, (node) =>
-      node.layer < 0 ? Math.ceil(textOf(node, LABEL_FONT, LABEL_TYPE_FONT)) + 14 : Math.max(Math.ceil(textOf(node, BOX_FONT, BOX_TYPE_FONT)) + 20, 40),
+      node.layer < 0 ? Math.ceil(textOf(node, labelFont, labelTypeFont)) + 14 : Math.max(Math.ceil(textOf(node, boxFont, boxTypeFont)) + 20, 40),
     );
     this.layout = layout;
 

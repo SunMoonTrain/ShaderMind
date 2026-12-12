@@ -5,6 +5,10 @@ export interface EditorSettings {
   /** 字体名（预设 id 或用户自填的任意字体名） */
   fontFamily: string;
   fontSize: number;
+  /** 界面字号（px）：整个界面的文字和图标按它等比例缩放（theme.css 的 --fs-ui），和代码字号 fontSize 互不影响 */
+  uiFontSize: number;
+  /** 标题栏渐变：顶栏左边叠一层当前文件的代表色 */
+  titleGradient: boolean;
   lineHeight: number;
   /** 连字：让 <= != -> 等显示成一个字形（需要字体支持） */
   ligatures: boolean;
@@ -94,10 +98,13 @@ export const DEFAULT_SETTINGS: EditorSettings = {
   theme: DEFAULT_THEME_ID,
   fontFamily: "JetBrains Mono",
   fontSize: 14,
-  lineHeight: 1.6,
+  uiFontSize: 14,
+  titleGradient: true,
+  lineHeight: 1.7,
   ligatures: true,
   tabSize: 4,
-  wordWrap: true,
+  /** 默认不折行：长行出现横向滚动条；打开时续行和原行的缩进对齐（decorations.ts 的 wrapIndent） */
+  wordWrap: false,
   lineNumbers: true,
   highlightActiveLine: true,
   bracketColors: true,
@@ -133,6 +140,7 @@ export const DEFAULT_SETTINGS: EditorSettings = {
 };
 
 export const FONT_SIZE_RANGE = { min: 9, max: 32 };
+export const UI_FONT_SIZE_RANGE = { min: 12, max: 18, default: 14 };
 
 /** 思考强度：空字符串表示不传，用模型的默认值 */
 export const AI_EFFORTS = ["", "low", "medium", "high", "xhigh", "max"] as const;
@@ -257,6 +265,8 @@ export function sanitizeSettings(value: unknown): EditorSettings {
     theme: typeof r.theme === "string" && THEMES.some((t) => t.id === r.theme) ? r.theme : d.theme,
     fontFamily: typeof r.fontFamily === "string" && r.fontFamily.trim() ? r.fontFamily.trim() : d.fontFamily,
     fontSize: Math.round(clampNum(r.fontSize, FONT_SIZE_RANGE.min, FONT_SIZE_RANGE.max, d.fontSize)),
+    uiFontSize: Math.round(clampNum(r.uiFontSize, UI_FONT_SIZE_RANGE.min, UI_FONT_SIZE_RANGE.max, d.uiFontSize)),
+    titleGradient: bool(r.titleGradient, d.titleGradient),
     lineHeight: Math.round(clampNum(r.lineHeight, 1.1, 2.4, d.lineHeight) * 10) / 10,
     ligatures: bool(r.ligatures, d.ligatures),
     tabSize: [2, 4, 8].includes(r.tabSize as number) ? (r.tabSize as number) : d.tabSize,

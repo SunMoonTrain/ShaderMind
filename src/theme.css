@@ -19,36 +19,47 @@
   --font-mono: "JetBrains Mono Variable", "Cascadia Mono", Consolas, monospace;
 
   /* ------------------------------------------------------------ 字号 */
-  /* 按用途分，不按大小排号：改某一类文字的大小只动这里。代码编辑器的字号是设置里单独的一项，不在这里 */
-  --fs-min: 12px; /* 全界面最小：键帽、角标、注脚。任何文字都不能比它小 */
-  --fs-status: 12.5px; /* 状态栏 */
-  --fs-secondary: 13px; /* 次要信息：面板小标题、预览标题栏的读数、纹理槽的说明和小按钮、提示 */
-  --fs-body: 14px; /* 界面正文：文件树、标签页、按钮、菜单、输入框 */
-  --fs-prose: 14px; /* 课文正文 */
-  --fs-title: 16px;
-  --fs-heading: 18px;
+  /*
+   * 界面字号只有一个根变量 --fs-ui（设置里的「界面字号」，12～18，默认 14，由 main.ts 写到 <html> 上；不带单位，按 px 算）。
+   * 下面每一档都是「默认 14 时的像素数 × --ui-scale」，调大调小时整个界面等比例跟着变；组件里只用这些变量，不写死像素字号。
+   * 代码编辑器的字号是设置里单独的一项，不在这里。
+   */
+  --fs-ui: 14;
+  --ui-scale: calc(var(--fs-ui) / 14);
+  /* 按用途分，不按大小排号：改某一类文字的大小只动这里 */
+  --fs-min: calc(12px * var(--ui-scale)); /* 全界面最小：键帽、角标、注脚。任何文字都不能比它小 */
+  --fs-status: calc(12.5px * var(--ui-scale)); /* 状态栏 */
+  --fs-secondary: calc(13px * var(--ui-scale)); /* 次要信息：面板小标题、预览标题栏的读数、纹理槽的说明和小按钮、提示 */
+  --fs-body: calc(14px * var(--ui-scale)); /* 界面正文：文件树、标签页、按钮、菜单、输入框 */
+  --fs-prose: calc(14px * var(--ui-scale)); /* 课文正文 */
+  --fs-title: calc(16px * var(--ui-scale));
+  --fs-heading: calc(18px * var(--ui-scale));
 
-  /* ------------------------------------------------------------ 图标大小 */
-  --icon-sm: 16px; /* 面板标题栏里的小按钮 */
-  --icon-list: 18px; /* 列表里的图标、文件缩略图 */
-  --icon-topbar: 20px; /* 顶栏 */
+  /* ------------------------------------------------------------ 图标大小（和字号一起按 --ui-scale 缩放） */
+  --icon-sm: calc(16px * var(--ui-scale)); /* 面板标题栏里的小按钮 */
+  --icon-list: calc(18px * var(--ui-scale)); /* 列表里的图标、文件缩略图 */
+  --icon-topbar: calc(20px * var(--ui-scale)); /* 顶栏 */
 
   --lh-ui: 1.5;
   --lh-prose: 1.7; /* 课文正文 */
 
-  /* ------------------------------------------------------------ 间距（名字就是像素数） */
+  /*
+   * ------------------------------------------------------------ 间距（名字是界面字号 14 时的像素数）
+   * 间距、内边距、行高、栏高都跟着界面字号等比例缩放（× --ui-scale），字号调大时整个界面一起变宽松；圆角不缩放。
+   * --space-1 是 1px 的细缝，保持 1px，免得小字号时变成模糊的半像素。
+   */
   --space-1: 1px;
-  --space-2: 2px;
-  --space-4: 4px;
-  --space-6: 6px;
-  --space-8: 8px;
-  --space-10: 10px;
-  --space-12: 12px;
-  --space-14: 14px;
-  --space-16: 16px;
-  --space-20: 20px;
-  --space-24: 24px;
-  --space-32: 32px;
+  --space-2: calc(2px * var(--ui-scale));
+  --space-4: calc(4px * var(--ui-scale));
+  --space-6: calc(6px * var(--ui-scale));
+  --space-8: calc(8px * var(--ui-scale));
+  --space-10: calc(10px * var(--ui-scale));
+  --space-12: calc(12px * var(--ui-scale));
+  --space-14: calc(14px * var(--ui-scale));
+  --space-16: calc(16px * var(--ui-scale));
+  --space-20: calc(20px * var(--ui-scale));
+  --space-24: calc(24px * var(--ui-scale));
+  --space-32: calc(32px * var(--ui-scale));
 
   /* ------------------------------------------------------------ 圆角 */
   --radius-xs: 2px;
@@ -59,24 +70,29 @@
   --radius-pill: 999px;
   --radius-round: 50%;
 
-  /* ------------------------------------------------------------ 尺寸 */
-  --topbar-h: 40px;
-  --status-h: 24px;
-  --channels-h: 118px; /* 纹理区展开时（有通道绑了纹理）的高度，含下面的缝 */
-  --channel-bar-h: 32px; /* 纹理区收起时那条细栏的高度 */
+  /* ------------------------------------------------------------ 尺寸（界面字号 14 时的值，同样 × --ui-scale） */
+  --topbar-h: calc(48px * var(--ui-scale));
+  --status-h: calc(28px * var(--ui-scale)); /* 卡片下面不留缝，状态栏本身就是卡片和窗口底边之间的距离 */
   /* 文件缩略图的 1px 内描边：主文字色压到 15%，深色缩略图在暗色背景上也看得出轮廓（每套主题的主文字色不同，跟着变） */
   --thumb-outline: color-mix(in srgb, var(--text-primary) 15%, transparent);
-  --card-gap: var(--space-6); /* 卡片之间、卡片和窗口边之间露出底层的缝 */
-  --card-head-h: 36px; /* 卡片顶部的一行（标签、标题栏、面包屑） */
-  --control-xs: 20px;
-  --control-sm: 24px;
-  --control-md: 28px;
-  --control-lg: 32px;
-  --row-h: 28px; /* 列表里的一行 */
-  --icon-btn: 26px;
+  --window-gap: calc(10px * var(--ui-scale)); /* 窗口边到卡片 */
+  --card-gap: calc(8px * var(--ui-scale)); /* 卡片之间露出底层的缝 */
+  --card-pad: calc(16px * var(--ui-scale)); /* 卡片内边距：卡片里的标题、列表、输入区离卡片边的距离 */
+  /* 卡片标题行（标签栏、「预览」那一行）和下面内容之间再加的空：标题行本身 --card-head-h 高、文字居中，下半截已经是一段空，不再另加 */
+  --card-head-gap: 0px;
+  --card-head-h: calc(40px * var(--ui-scale)); /* 卡片顶部的一行（标签栏、标题栏） */
+  --preview-inset: calc(12px * var(--ui-scale)); /* 预览画面和预览卡片边缘之间 */
+  --gutter-gap: calc(16px * var(--ui-scale)); /* 代码区行号和代码之间（中间是折叠箭头和改动标记两栏） */
+  --tab-gap: calc(4px * var(--ui-scale)); /* 标签页之间 */
+  --tab-pad-x: calc(12px * var(--ui-scale)); /* 每个标签的左右内边距 */
+  --control-xs: calc(20px * var(--ui-scale));
+  --control-sm: calc(24px * var(--ui-scale));
+  --control-md: calc(28px * var(--ui-scale));
+  --control-lg: calc(32px * var(--ui-scale));
+  --row-h: calc(30px * var(--ui-scale)); /* 列表里的一行（文件树） */
+  --icon-btn: calc(26px * var(--ui-scale));
   --grip-w: 1px; /* 拖动手柄悬停时显示的细线 */
-  --tab-line: 2px; /* 当前标签底部的主色细线 */
-  --dot-size: 8px; /* 编译状态小圆点 */
+  --dot-size: calc(8px * var(--ui-scale)); /* 编译状态小圆点 */
   --mac-traffic-w: 94px; /* macOS 上顶栏左边让给系统红绿灯的宽度 */
 
   /* ------------------------------------------------------------ 阴影（颜色随主题，见 --shadow-color） */
@@ -116,6 +132,8 @@
 [data-theme="dark-modern"] {
   --bg-base: #141414;
   --bg-card: #1f1f1f;
+  --bg-sidebar: #0e0e0e; /* 左侧文件树那张卡片：比 --bg-card 深 */
+  --sidebar-hover: #232323; /* 文件树里鼠标悬停的行（深底上 --bg-hover 太淡） */
   --bg-raised: #2b2b2b;
   --bg-hover: #2a2a2a;
   --bg-popup: #252525;
@@ -182,6 +200,8 @@
 [data-theme="one-dark-pro"] {
   --bg-base: #1b1d23;
   --bg-card: #282c34;
+  --bg-sidebar: #16181d; /* 左侧文件树那张卡片：比 --bg-card 深 */
+  --sidebar-hover: #262a32; /* 文件树里鼠标悬停的行（深底上 --bg-hover 太淡） */
   --bg-raised: #333842;
   --bg-hover: #2f343d;
   --bg-popup: #2c313a;
@@ -247,6 +267,8 @@
 [data-theme="tokyo-night"] {
   --bg-base: #13141c;
   --bg-card: #1a1b26;
+  --bg-sidebar: #0e0f16; /* 左侧文件树那张卡片：比 --bg-card 深 */
+  --sidebar-hover: #1c1e2b; /* 文件树里鼠标悬停的行（深底上 --bg-hover 太淡） */
   --bg-raised: #252838;
   --bg-hover: #212332;
   --bg-popup: #1f2130;
@@ -312,6 +334,8 @@
 [data-theme="catppuccin-mocha"] {
   --bg-base: #11111b;
   --bg-card: #1e1e2e;
+  --bg-sidebar: #0b0b12; /* 左侧文件树那张卡片：比 --bg-card 深 */
+  --sidebar-hover: #1f1f2e; /* 文件树里鼠标悬停的行（深底上 --bg-hover 太淡） */
   --bg-raised: #2c2d40;
   --bg-hover: #28293a;
   --bg-popup: #242536;
@@ -377,6 +401,8 @@
 [data-theme="light-modern"] {
   --bg-base: #e9e9eb;
   --bg-card: #ffffff;
+  --bg-sidebar: #f4f4f6; /* 左侧文件树那张卡片：比 --bg-card 深（亮色主题里是比卡片略灰） */
+  --sidebar-hover: #e4e4e8; /* 文件树里鼠标悬停的行（深底上 --bg-hover 太淡） */
   --bg-raised: #efeff1;
   --bg-hover: #ececee;
   --bg-popup: #ffffff;

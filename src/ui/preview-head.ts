@@ -11,6 +11,8 @@ export interface PreviewHead {
   readonly extras: HTMLElement;
   /** 读数最前面再加一项（自由模式里鼠标下的像素坐标） */
   addStat(node: HTMLElement): void;
+  /** 读数和播放控制之间加一个按钮（自由模式的「纹理」） */
+  addAction(node: HTMLElement): void;
   setStats(stats: FrameStats): void;
   setPaused(paused: boolean): void;
 }
@@ -78,6 +80,7 @@ export function previewHead(options: PreviewHeadOptions): PreviewHead {
     el,
     extras,
     addStat: (node) => stats.prepend(node),
+    addAction: (node) => el.insertBefore(node, controls),
     setStats(s) {
       res.textContent = `${s.width}×${s.height}`;
       // fps 的数字按快慢上语义色
