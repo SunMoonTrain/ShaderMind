@@ -10,6 +10,7 @@ import { isLocked } from "./locks";
  * - 单击 `vec2(x, y)` 的 vec2 或括号，弹出二维调节板；
  * - 单击分量全在 0..1 之内的 `vec3(…)` / `vec4(…)`（或它前面的色块），弹出取色板，vec4 带透明度。
  * 拖动时直接改写源码（userEvent 为 input.slider），调用方据此立即重编译。
+ * 单击代码弹出时焦点留在编辑器里：光标还在点的地方，直接打字就是改数字（一改弹窗就关）；点了弹窗才轮到它收按键。
  */
 
 interface SliderState {
@@ -17,6 +18,8 @@ interface SliderState {
   /** 被调节的文本范围：数字本身，或 vecN 括号内的参数列表 */
   from: number;
   to: number;
+  /** 弹出后把焦点给弹窗：只有点色块打开取色板时才要，那时光标不在这个颜色上 */
+  focus?: boolean;
   /** 同一个弹窗期间保持不变，CodeMirror 据此复用 tooltip 的 DOM，拖动不会中断 */
   create: Tooltip["create"];
 }
@@ -136,7 +139,7 @@ export function openColorEditor(view: EditorView, pos: number): boolean {
   if (view.state.field(sliderField, false) === undefined) return false;
   const color = colorLiteralAt(view.state, pos);
   if (!color) return false;
-  view.dispatch({ effects: openSlider.of({ kind: "color", from: color.from, to: color.to }) });
+  view.dispatch({ effects: openSlider.of({ kind: "color", from: color.from, to: color.to, focus: true }) });
   return true;
 }
 
@@ -207,7 +210,7 @@ function createSliderView(view: EditorView) {
 
   if (s.kind === "number") buildNumber(view, dom, view.state.sliceDoc(s.from, s.to).trim());
   else if (s.kind === "vec2") buildVec2(view, dom, view.state.sliceDoc(s.from, s.to));
-  else buildColor(view, dom, colorLiteralAt(view.state, s.from)!);
+  else buildColor(view, dom, colorLiteralAt(view.state, s.from)!, !!s.focus);
   return { dom };
 }
 
@@ -239,7 +242,6 @@ function buildNumber(view: EditorView, dom: HTMLElement, text: string): void {
     write(view, out);
   });
   dom.append(input, labels);
-  requestAnimationFrame(() => input.focus({ preventScroll: true }));
 }
 
 function buildVec2(view: EditorView, dom: HTMLElement, args: string): void {
@@ -299,7 +301,6 @@ function buildVec2(view: EditorView, dom: HTMLElement, args: string): void {
     commit();
   });
   dom.append(pad, readout);
-  requestAnimationFrame(() => pad.focus({ preventScroll: true }));
 }
 
 // ------------------------------------------------------------------ 取色板
@@ -344,7 +345,7 @@ function dragArea(area: HTMLElement, onMove: (fx: number, fy: number) => void): 
   });
 }
 
-function buildColor(view: EditorView, dom: HTMLElement, literal: ColorLiteral): void {
+function buildColor(view: EditorView, dom: HTMLElement, literal: ColorLiteral, focus: boolean): void {
   // 灰色（饱和度为 0）时色相无意义，单独记住，拖饱和度时不会跳回红色
   let [h, s, v] = rgbToHsv(literal.rgb);
   let alpha = literal.alpha;
@@ -407,7 +408,7 @@ function buildColor(view: EditorView, dom: HTMLElement, literal: ColorLiteral): 
       commit();
     });
   }
-  requestAnimationFrame(() => sv.focus({ preventScroll: true }));
+  if (focus) requestAnimationFrame(() => sv.focus({ preventScroll: true }));
 }
 
 // ------------------------------------------------------------------ 扩展
