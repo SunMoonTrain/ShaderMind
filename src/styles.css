@@ -634,6 +634,9 @@ button.explorer-row.active:hover { background: color-mix(in srgb, var(--accent) 
 }
 .compile-dot.pass { background: var(--success); }
 .compile-dot.error { background: var(--error); }
+/* 后台编译改过的代码：0.3 秒以内编完的不闪 */
+.compile-dot.busy { animation: compile-dot-busy .8s ease-in-out .3s infinite alternate; }
+@keyframes compile-dot-busy { to { opacity: .2; } }
 .lesson-tabs .compile-dot { margin-left: auto; }
 
 /* 在定义处 F12：用法列表 */

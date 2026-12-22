@@ -43,6 +43,7 @@ import { connectFileOpens, tauriFileOpenBridge } from "./file-open";
 import { THEMES, applyTheme, applyUiFontSize, findTheme, themeValue } from "./editor/themes";
 import type { FormulaTarget, FormulaView } from "./formula/view";
 import { DEFAULT_SHADER, type ShaderDiagnostic } from "./glsl";
+import { LatestJob } from "./latest-job";
 import { ThumbStore, thumbKey } from "./thumbs";
 import { CHANNEL_COUNT, Renderer } from "./renderer";
 import { FONT_SIZE_RANGE, UI_FONT_SIZE_RANGE, sanitizeSettings, type EditorSettings } from "./settings";
@@ -454,7 +455,7 @@ async function main(): Promise<void> {
   el.tabs.append(dot.el);
   /** 上一次编译有没有报错：从报错变成通过时一定提示 */
   let lastCompileFailed = false;
-  /** 预览现在画的是哪份代码编出来的（编译不过时是没编过去的那份）：保存时用来判断要不要先编一次再截缩略图 */
+  /** 报错和预览对应的是哪份代码（编译不过时是没编过去的那份；编完时代码又改了是 null）：保存时用来判断要不要先编一次再截缩略图 */
   let compiledSource: string | null = null;
 
   /** quiet：不是改代码触发的编译（换标签、打开文件、启动），通过了不用特地说；刚从报错变成通过的照样说 */
@@ -476,16 +477,16 @@ async function main(): Promise<void> {
   const compilingBox = compilingHint();
   el.canvasWrap.append(compilingBox);
   let compilingTimer = 0;
-  /** 每次编译加一：后台编译编完时号对不上，说明后面又编过，提示归后来的那次管 */
-  let compileTicket = 0;
 
   function hideCompiling(): void {
     clearTimeout(compilingTimer);
     compilingBox.hidden = true;
+    dot.setBusy(false);
   }
 
+  /** 同步编译，界面会卡到编完为止：只给要马上拿到报错、接着截图的地方用（AI 助手） */
   function compileNow(): ShaderDiagnostic[] {
-    compileTicket++;
+    compileJob.cancel();
     hideCompiling();
     // 显卡上下文丢了编译不了：报错和公式视图先不动，恢复后 onContextChange 里再编
     if (renderer.isContextLost()) return [];
@@ -496,33 +497,53 @@ async function main(): Promise<void> {
     return diagnostics;
   }
 
-  /**
-   * 打开文件、换标签、启动时用：在后台编译，界面不卡；编得久就在预览上盖「正在编译」。
-   * 编完之前又编过别的（打字触发的编译、又换了标签），这次的结果丢掉。
-   */
-  function compileInBackground(): void {
-    const ticket = ++compileTicket;
+  /** 排着的编译是哪种：打开文件、换标签、启动是 true；改了代码是 false */
+  let compilingOpened = false;
+  /** 后台编译编辑器里现在的代码。编的时候界面不卡，画面照旧画上一份，编完换上 */
+  const compileJob = new LatestJob(async (wanted) => {
     hideCompiling();
+    // 上下文丢了：恢复后 onContextChange 里再编
     if (renderer.isContextLost()) return;
-    compilingTimer = window.setTimeout(() => (compilingBox.hidden = false), COMPILING_HINT_DELAY);
+    if (compilingOpened) compilingTimer = window.setTimeout(() => (compilingBox.hidden = false), COMPILING_HINT_DELAY);
+    else dot.setBusy(true);
     const source = editor.getSource();
-    void renderer.compileAsync(source).then((diagnostics) => {
-      if (ticket !== compileTicket) return;
-      hideCompiling();
-      if (diagnostics) compiledSource = source;
-      if (diagnostics) compiled(diagnostics, true);
-    });
+    // 公式不用等编译
+    formula?.update();
+    const diagnostics = await renderer.compileAsync(source);
+    if (!wanted()) return;
+    hideCompiling();
+    if (!diagnostics) return;
+    if (source === editor.getSource()) {
+      compiledSource = source;
+      compiled(diagnostics, compilingOpened);
+      return;
+    }
+    // 编的时候代码又改了：画面先跟上，报错的行号对不上了，等下一份编完再说
+    compiledSource = null;
+    if (!diagnostics.some((d) => d.severity === "error")) everCompiled = true;
+  });
+
+  /** 打开文件、换标签、启动时用：顶掉正在编的；编得久就在预览上盖「正在编译」 */
+  function compileOpened(): void {
+    compilingOpened = true;
+    compileJob.start();
   }
 
-  const scheduleCompile = debounce(compileNow, () => settings.compileDelay);
+  /** 改了代码时用：正在编的编完再编最新的；编得久时标签栏右边的小圆点闪，不挡画面 */
+  function compileEdited(): void {
+    compilingOpened = false;
+    compileJob.request();
+  }
 
-  // 拖动调值时每帧最多编译一次，画面跟手
+  const scheduleCompile = debounce(compileEdited, () => settings.compileDelay);
+
+  // 拖动调值时不等停手，画面跟手
   let compileFrame = 0;
   function compileNextFrame(): void {
     if (compileFrame) return;
     compileFrame = requestAnimationFrame(() => {
       compileFrame = 0;
-      compileNow();
+      compileEdited();
     });
   }
 
@@ -766,7 +787,7 @@ async function main(): Promise<void> {
             showCursor(info);
             formula?.cursorMoved();
           },
-          onCompiled: () => formula?.update(),
+          onSourceChange: () => formula?.update(),
           onLessonPageChange: () => syncFormula(),
           onFileChange: updateFileWidget,
         });
@@ -986,7 +1007,7 @@ async function main(): Promise<void> {
     tab.scroll = undefined;
     updateFileLabel();
     revealActiveTab();
-    compileInBackground();
+    compileOpened();
     scheduleSave();
   }
 
@@ -1078,9 +1099,14 @@ async function main(): Promise<void> {
    */
   function thumbOnSave(tab: Tab, path: string, content: string): void {
     if (tab !== active || courseActive || renderer.isContextLost()) return thumbs.want([path]);
-    if (compiledSource !== content || editor.getSource() !== content) {
-      if (editor.getSource() !== content) return thumbs.want([path]);
-      compileNow();
+    if (editor.getSource() !== content) return thumbs.want([path]);
+    if (compiledSource !== content) {
+      compileEdited();
+      void compileJob.idle().then(() => {
+        if (compiledSource === content) thumbOnSave(tab, path, content);
+        else thumbs.want([path]);
+      });
+      return;
     }
     if (lastCompileFailed) return void thumbs.saved(path, content, "failed");
     const shot = renderer.capture(captureWidth(el.canvas), 1);
@@ -1473,7 +1499,7 @@ async function main(): Promise<void> {
     })),
     { id: "time.toggle", category: "播放", title: renderer.isPaused() ? "继续时间" : "暂停时间", keys: "空格", aliases: "pause play", run: togglePause },
     { id: "time.reset", category: "播放", title: "时间归零", keys: "Ctrl+R", aliases: "reset time", run: resetTime },
-    { id: "build.compile", category: "编译", title: "立即编译", aliases: "compile", run: compileNow },
+    { id: "build.compile", category: "编译", title: "立即编译", aliases: "compile", run: compileEdited },
     { id: "edit.find", category: "编辑", title: "查找", keys: "Ctrl+F", aliases: "find search", run: inEditor(openSearchPanel) },
     { id: "edit.replace", category: "编辑", title: "替换", keys: "Ctrl+H", aliases: "replace", run: inEditor(openSearchPanel) },
     { id: "edit.gotoLine", category: "编辑", title: "跳转到行…", keys: "Ctrl+G", aliases: "goto line", run: inEditor(gotoLine) },
@@ -1962,7 +1988,7 @@ async function main(): Promise<void> {
   renderer.onContextChange = (lost) => {
     previewLost.hidden = !lost;
     if (lost) el.previewBadge.hidden = true;
-    else compileNow();
+    else compileEdited();
   };
 
   renderer.setPaused(config.paused);
@@ -1973,7 +1999,7 @@ async function main(): Promise<void> {
   syncAssistant();
   syncFormula();
   syncCourseButton();
-  compileInBackground();
+  compileOpened();
   renderer.start();
   editor.focus();
 

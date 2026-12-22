@@ -152,6 +152,7 @@ export class Renderer {
   /** program 和 probe 是照什么编的：显卡上下文恢复后照着重新编译 */
   private programSource: ProgramSource | null = null;
   private probeSource: ProgramSource | null = null;
+  private probeGeneration = 0;
   /** 探针的配色，见 formula/paint.ts 的 paintUniform */
   private probePaint: [number, number, number] = [0, 0, 1];
   /** 公式视图的节点预览：另一份程序，画进自己的浮点纹理，不影响画布。上下文丢了就没了，由公式视图重新编译 */
@@ -354,26 +355,33 @@ export class Renderer {
     );
   }
 
-  /** 等后台编译编完。编完之前不要了（wanted 变成 false，或者渲染器拆了）就把它删掉，返回 false */
+  /**
+   * 等后台编译编完。编完之前不要了（wanted 变成 false，或者渲染器拆了）马上返回 false，但程序等编完再删：
+   * Direct3D 上删一个正在编的程序会等它编完，画面跟着停住
+   */
   private whenLinked(pending: PendingLink, wanted: () => boolean): Promise<boolean> {
     const gl = this.gl;
     const epoch = this.contextEpoch;
     return new Promise((resolve) => {
+      const started = performance.now();
+      let dropped = false;
       const poll = () => {
-        if (!wanted() || this.disposed) {
-          if (epoch === this.contextEpoch && !gl.isContextLost()) {
-            gl.deleteShader(pending.stage);
-            gl.deleteProgram(pending.program);
-          }
+        // 上下文丢了，程序跟着没了
+        const gone = this.disposed || epoch !== this.contextEpoch || gl.isContextLost();
+        if (gone || !wanted()) {
+          dropped = true;
           resolve(false);
-          return;
+          if (gone) return;
         }
         // 用 setTimeout 不用 rAF：窗口最小化时 rAF 停了，编完的结果也要能接上
         if (this.parallel && !gl.getProgramParameter(pending.program, this.parallel.COMPLETION_STATUS_KHR)) {
-          setTimeout(poll, 16);
+          // 头 0.1 秒问得勤：拖滑条时简单的着色器一帧就编完，等 16 毫秒画面就慢一拍
+          setTimeout(poll, performance.now() - started < 100 ? 4 : 16);
           return;
         }
-        resolve(true);
+        if (!dropped) return resolve(true);
+        gl.deleteShader(pending.stage);
+        gl.deleteProgram(pending.program);
       };
       poll();
     });
@@ -400,17 +408,27 @@ export class Renderer {
   }
 
   /**
-   * 编译探针版代码，成功就让预览显示它；用户的 program 不动。失败时返回诊断，显示的内容不变。
+   * 在后台编译探针版代码，编好就让预览显示它；用户的 program 不动，编好之前显示的内容不变。编不过返回诊断，显示的内容也不变。
    * paintUniform：代码里管配色的 uniform 叫什么，值由 setProbePaint 给。
+   * 编完之前又编过别的探针、clearProbe 过，或者渲染器拆了，返回 null，调用方什么也别做。
    * 显卡上下文丢了时先记下、返回空数组，恢复后再编（编不过就不显示探针）。
    */
-  compileProbe(probeSource: string, paintUniform?: string): ShaderDiagnostic[] {
-    const linked = this.link(probeSource, this.alphaMode, paintUniform);
+  async compileProbe(probeSource: string, paintUniform?: string): Promise<ShaderDiagnostic[] | null> {
+    const generation = ++this.probeGeneration;
+    const epoch = this.contextEpoch;
+    const alpha = this.alphaMode;
+    const pending = this.startLink(probeSource, alpha);
+    if (pending && !(await this.whenLinked(pending, () => generation === this.probeGeneration && epoch === this.contextEpoch))) {
+      if (generation !== this.probeGeneration || this.disposed) return null;
+      // 编到一半上下文丢了：重来一遍，还没恢复的话就只记下代码
+      return this.compileProbe(probeSource, paintUniform);
+    }
+    const linked = pending && this.finishLink(pending, paintUniform);
     if (Array.isArray(linked)) return linked;
     this.clearProbe();
     // linked 为 null 是上下文丢了：只记下代码
     this.probe = linked;
-    this.probeSource = { source: probeSource, alpha: this.alphaMode, extra: paintUniform };
+    this.probeSource = { source: probeSource, alpha, extra: paintUniform };
     return [];
   }
 
@@ -419,8 +437,9 @@ export class Renderer {
     this.probePaint = paint;
   }
 
-  /** 退出探针，预览回到用户的代码 */
+  /** 退出探针，预览回到用户的代码；正在编的探针也不要了 */
   clearProbe(): void {
+    this.probeGeneration++;
     this.probeSource = null;
     if (!this.probe) return;
     this.gl.deleteProgram(this.probe.program);

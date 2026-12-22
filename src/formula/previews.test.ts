@@ -64,14 +64,23 @@ function setup(requests: PreviewRequest[] = [{ key: "a#1", width: 40, height: 40
   const renderer = new StubRenderer();
   const frames: PreviewFrame[] = [];
   const states: [boolean, string | null][] = [];
+  const editor = { source: null as string | null };
+  let parsed = "";
   const previews = new Previews(renderer as unknown as Renderer, {
+    // 没有另外指定时，编辑器里就是刚解析过的那份
+    getSource: () => editor.source ?? parsed,
     requests: () => requests,
     onFrame: (frame) => frames.push(frame),
     onState: (fresh, problem) => states.push([fresh, problem]),
     onClock: () => {},
   });
+  const setSource = previews.setSource.bind(previews);
+  previews.setSource = (next) => {
+    parsed = next?.source ?? parsed;
+    setSource(next);
+  };
   previews.setRunning(true);
-  return { renderer, previews, frames, states, requests };
+  return { renderer, previews, frames, states, requests, editor };
 }
 
 beforeEach(() => {
@@ -90,6 +99,18 @@ beforeEach(() => {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("什么时候编译", () => {
+  it("大预览编得久、编完时代码又改了：不编，等停下来", async () => {
+    const { renderer, previews, editor } = setup();
+    renderer.compiled = { source: SOURCE, alpha: "opaque" };
+    editor.source = SOURCE + " ";
+    previews.setSource(parse(SOURCE));
+    await run(1500);
+    expect(renderer.codes).toHaveLength(0);
+    editor.source = SOURCE;
+    await run(40);
+    expect(renderer.codes).toHaveLength(1);
+  });
+
   it("停手半秒、大预览编好同一份代码以后才编", async () => {
     const { renderer, previews, states } = setup();
     renderer.compiled = null;

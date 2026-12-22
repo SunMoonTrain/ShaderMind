@@ -48,6 +48,8 @@ export interface PreviewFrame {
 }
 
 export interface PreviewsOptions {
+  /** 编辑器里现在的代码：和解析过的对不上，说明还在改 */
+  getSource(): string;
   /** 现在要画哪些：看得见的节点、正在探的那一个。越靠前越先画 */
   requests(): PreviewRequest[];
   onFrame(frame: PreviewFrame): void;
@@ -208,6 +210,8 @@ export class Previews {
     if (!wanted || this.fresh || now - wanted.since < SETTLE_MS) return;
     if (this.compiling?.source === wanted.source || this.failed?.source === wanted.source) return;
     if (renderer.compiled?.source !== wanted.source) return;
+    // 大预览编得久的时候，编完时早就过了半秒，但可能还在打字、拖滑条
+    if (this.options.getSource() !== wanted.source) return;
     void this.compile(wanted.source, wanted.skeleton);
   }
 

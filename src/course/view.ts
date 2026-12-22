@@ -17,6 +17,7 @@ import { CHANNEL_COUNT, Clock, Renderer } from "../renderer";
 import type { EditorSettings } from "../settings";
 import { gpuLostHint } from "../ui/gpu-lost";
 import { icon } from "../ui/icons";
+import { LatestJob } from "../latest-job";
 import { compileDot } from "../ui/compile-dot";
 import { previewHead, type PreviewHead } from "../ui/preview-head";
 import { statusStrip } from "../ui/status-strip";
@@ -74,8 +75,8 @@ export interface CourseHost {
   exit(): void;
   /** 状态栏上的光标位置（光标动了，公式视图也跟着高亮） */
   onCursor(info: CursorInfo): void;
-  /** 课页的预览编译了一次：公式视图跟着重新解析 */
-  onCompiled(): void;
+  /** 课页的代码改了，正要编译或者刚编完：公式视图跟着重新解析 */
+  onSourceChange(): void;
   /** 进了课页或回了地图：公式视图跟着出现或藏起来（见 formulaTarget） */
   onLessonPageChange(): void;
   /** 换了题、进了课页或回了地图：顶栏的文件小部件跟着换（见 fileLabel） */
@@ -197,6 +198,8 @@ export class CourseView {
   private onLessonPage = false;
   private compileTimer = 0;
   private compileFrame = 0;
+  /** 改了代码：在后台编译，界面不卡，编得久时小圆点闪。换题、翻译前的预检要马上有结果，走 compilePreview */
+  private readonly compileJob = new LatestJob((wanted) => this.compileEdited(wanted));
   private saveTimer = 0;
   private toastTimer = 0;
   /** 正在加载课或题时不响应编辑器的改动（load 不触发 onChange，这里是保险） */
@@ -396,6 +399,7 @@ export class CourseView {
     clearTimeout(this.compileTimer);
     clearTimeout(this.toastTimer);
     cancelAnimationFrame(this.compileFrame);
+    this.compileJob.cancel();
     this.editor.destroy();
     this.preview.dispose();
     this.target.dispose();
@@ -987,12 +991,12 @@ export class CourseView {
       if (!this.compileFrame) {
         this.compileFrame = requestAnimationFrame(() => {
           this.compileFrame = 0;
-          this.compilePreview();
+          this.compileJob.request();
         });
       }
     } else {
       clearTimeout(this.compileTimer);
-      this.compileTimer = window.setTimeout(() => this.compilePreview(), this.host.settings().compileDelay);
+      this.compileTimer = window.setTimeout(() => this.compileJob.request(), this.host.settings().compileDelay);
     }
     if (this.tab === "example") return;
     const files = this.exercise(this.tab)!;
@@ -1016,9 +1020,29 @@ export class CourseView {
    * quiet：不是改代码触发的（刚换到这道题、显卡恢复后重编），通过了不用特地说；刚从报错变成通过的照样说。
    */
   private compilePreview(quiet = false): ShaderDiagnostic[] {
+    this.compileJob.cancel();
+    this.dot.setBusy(false);
     // 显卡上下文丢了编译不了：报错和公式视图先不动，恢复后再编
     if (this.preview.isContextLost()) return [];
     const diagnostics = this.preview.compile(this.editor.getSource());
+    this.reportCompiled(diagnostics, quiet);
+    return diagnostics;
+  }
+
+  private async compileEdited(wanted: () => boolean): Promise<void> {
+    if (this.preview.isContextLost()) return;
+    this.dot.setBusy(true);
+    const source = this.editor.getSource();
+    // 公式不用等编译
+    this.host.onSourceChange();
+    const diagnostics = await this.preview.compileAsync(source);
+    if (!wanted()) return;
+    this.dot.setBusy(false);
+    // 编的时候代码又改了：画面先跟上，报错等下一份编完再说
+    if (diagnostics && source === this.editor.getSource()) this.reportCompiled(diagnostics, false);
+  }
+
+  private reportCompiled(diagnostics: ShaderDiagnostic[], quiet: boolean): void {
     this.editor.setProblems(diagnostics);
     const errors = diagnostics.filter((d) => d.severity === "error");
     if (errors.length) {
@@ -1033,8 +1057,7 @@ export class CourseView {
     }
     this.compileFailed = errors.length > 0;
     this.dot.set(errors.length);
-    this.host.onCompiled();
-    return diagnostics;
+    this.host.onSourceChange();
   }
 
   private scheduleSave(): void {

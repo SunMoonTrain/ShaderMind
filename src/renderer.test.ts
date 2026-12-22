@@ -39,7 +39,7 @@ afterEach(() => {
 });
 
 describe("显卡上下文丢了", () => {
-  it("编译、探针、换图、画、读回都不碰 GL，也不抛错", () => {
+  it("编译、探针、换图、画、读回都不碰 GL，也不抛错", async () => {
     const { gl, renderer, changes } = setup();
     expect(renderer.compile(A)).toEqual([]);
     renderer.start();
@@ -52,7 +52,7 @@ describe("显卡上下文丢了", () => {
     // 编不了：不报编译错，返回空数组
     expect(renderer.compile(B)).toEqual([]);
     expect(renderer.compile(BAD)).toEqual([]);
-    expect(renderer.compileProbe(C)).toEqual([]);
+    expect(await renderer.compileProbe(C)).toEqual([]);
     renderer.clearProbe();
     renderer.setChannelImage(0, image(4, 2), { wrap: "clamp" });
     renderer.setChannelParams(1, { filter: "nearest" });
@@ -64,12 +64,12 @@ describe("显卡上下文丢了", () => {
     expect(gl.misuse).toEqual([]);
   });
 
-  it("丢了、丢失事件还没到的时候也不抛错", () => {
+  it("丢了、丢失事件还没到的时候也不抛错", async () => {
     const { gl, renderer, changes } = setup();
     renderer.compile(A);
     gl.lost = true;
     expect(renderer.compile(B)).toEqual([]);
-    expect(renderer.compileProbe(C)).toEqual([]);
+    expect(await renderer.compileProbe(C)).toEqual([]);
     renderer.setChannelImage(0, image(4, 2));
     expect(renderer.renderToPixels(8, 8, 1)).toBeNull();
     expect(changes).toEqual([]);
@@ -139,10 +139,10 @@ describe("显卡上下文丢了", () => {
     expect(gl.misuse).toEqual([]);
   });
 
-  it("探针也照丢之前的重新编译；丢的时候换的、退出的，恢复后照新的来", () => {
+  it("探针也照丢之前的重新编译；丢的时候换的、退出的，恢复后照新的来", async () => {
     const { gl, renderer } = setup();
     renderer.compile(A);
-    renderer.compileProbe(B);
+    await renderer.compileProbe(B);
     renderer.start();
     gl.loseContext();
     gl.restoreContext();
@@ -150,7 +150,7 @@ describe("显卡上下文丢了", () => {
     expect(gl.draws.at(-1)).toContain("shader-b");
 
     gl.loseContext();
-    renderer.compileProbe(C);
+    await renderer.compileProbe(C);
     gl.restoreContext();
     nextFrame(32);
     expect(gl.draws.at(-1)).toContain("shader-c");
@@ -259,6 +259,77 @@ describe("后台编译（compileAsync）", () => {
     await vi.runAllTimersAsync();
     expect(await result).toBeNull();
     expect(gl.misuse).toEqual([]);
+  });
+
+  it("作废的等编完再删：Direct3D 上删正在编的程序会等它编完，画面跟着停住", async () => {
+    const { gl, renderer } = setupParallel();
+    const deleted = vi.spyOn(gl, "deleteProgram");
+    const first = renderer.compileAsync(A);
+    const second = renderer.compileAsync(B);
+    await vi.advanceTimersByTimeAsync(4);
+    expect(await first).toBeNull();
+    expect(deleted).not.toHaveBeenCalled();
+    await vi.runAllTimersAsync();
+    expect(await second).toEqual([]);
+    expect(deleted).toHaveBeenCalledTimes(1);
+    expect(gl.misuse).toEqual([]);
+  });
+
+  it("探针也在后台编：编完之前画面不变；编不过还是原来的探针", async () => {
+    const { gl, renderer } = setupParallel();
+    renderer.compile(A);
+    renderer.start();
+    const result = renderer.compileProbe(B);
+    nextFrame(16);
+    expect(gl.draws.at(-1)).toContain("shader-a");
+    await vi.runAllTimersAsync();
+    expect(await result).toEqual([]);
+    nextFrame(32);
+    expect(gl.draws.at(-1)).toContain("shader-b");
+
+    const bad = renderer.compileProbe(BAD);
+    await vi.runAllTimersAsync();
+    expect((await bad)?.length).toBeGreaterThan(0);
+    nextFrame(48);
+    expect(gl.draws.at(-1)).toContain("shader-b");
+    expect(gl.misuse).toEqual([]);
+  });
+
+  it("探针编完之前换了一个，或者退出了：前一个作废；用户的代码同时在编，互不影响", async () => {
+    const { gl, renderer } = setupParallel();
+    renderer.start();
+    const user = renderer.compileAsync(A);
+    const first = renderer.compileProbe(B);
+    const second = renderer.compileProbe(C);
+    await vi.runAllTimersAsync();
+    expect([await user, await first, await second]).toEqual([[], null, []]);
+    nextFrame(16);
+    expect(gl.draws.at(-1)).toContain("shader-c");
+
+    const third = renderer.compileProbe(B);
+    renderer.clearProbe();
+    await vi.runAllTimersAsync();
+    expect(await third).toBeNull();
+    nextFrame(32);
+    expect(gl.draws.at(-1)).toContain("shader-a");
+    expect(gl.misuse).toEqual([]);
+  });
+
+  it("探针编到一半显卡上下文丢了：恢复后接着显示这个探针，不管恢复得早还是晚", async () => {
+    for (const late of [false, true]) {
+      const { gl, renderer } = setupParallel();
+      renderer.compile(A);
+      renderer.start();
+      const result = renderer.compileProbe(B);
+      gl.loseContext();
+      if (!late) gl.restoreContext();
+      await vi.runAllTimersAsync();
+      expect(await result).toEqual([]);
+      if (late) gl.restoreContext();
+      nextFrame(16);
+      expect(gl.draws.at(-1)).toContain("shader-b");
+      expect(gl.misuse).toEqual([]);
+    }
   });
 
   it("没有这个扩展时退回同步编译", async () => {
