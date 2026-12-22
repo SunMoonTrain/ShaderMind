@@ -4,6 +4,7 @@ import type { Graph, GraphNode } from "./model";
  * 依赖图的布局：从左到右，一层一列，layer 为 0 的在最左边，输出在最右边。
  * 分层已经在建图时算好了（node.layer），这里只决定每列里的上下顺序和坐标。
  * 跨层的连线在中间每一列放一个看不见的占位点，排序时一起算，这样线才不会从别的盒子上穿过去。
+ * 同一个来源的线共用占位点，合成一根干线，走到要拐去使用者的地方再分叉。
  */
 
 /** 只有名字的盒子的高度 */
@@ -21,7 +22,13 @@ const MARGIN = 10;
 const MIN_LABEL_ROW = 240;
 const SORT_SWEEPS = 8;
 const TRANSPOSE_PASSES = 8;
-const PLACE_SWEEPS = 8;
+/** 前几遍只看一边的邻居，把盒子拉到大致的位置；后几遍两边一起看，收细节 */
+const PLACE_SWEEPS = 24;
+const ONE_SIDED_SWEEPS = 16;
+/** 图最多比最高的那一列高出多少 */
+const HEIGHT_SLACK = 1.05;
+/** 摆位置时占位点的分量：干线拉直比盒子对齐更要紧 */
+const DUMMY_WEIGHT = 2;
 
 export interface Size {
   width: number;
@@ -46,7 +53,12 @@ export interface PlacedEdge {
 
 export interface GraphLayout extends Size {
   nodes: Map<string, PlacedNode>;
+  /** 每条依赖单独一条完整的路径：高亮用 */
   edges: PlacedEdge[];
+  /** 每个来源一条路径，画它全部的线，重合的部分只画一次：平时画这个 */
+  trunks: { from: string; path: string }[];
+  /** 相邻两列之间一共有多少对线交叉 */
+  crossings: number;
 }
 
 interface Item extends Size {
@@ -147,37 +159,52 @@ function spacing(a: Item, b: Item): number {
 const pitch = (a: Item, b: Item) => (a.height + b.height) / 2 + spacing(a, b);
 
 /**
- * 按想要的位置摆一列，不能重叠、不能换顺序。从上往下推一遍、从下往上推一遍，取平均：
- * 两种摆法都不重叠，平均以后也不重叠，而且不偏向任何一边。
+ * 把一列摆进 0 到 height 之间，不重叠、不换顺序，离想要的位置总偏差（按 weight 加权的平方和）最小。
+ * 第 i 个的中心写成 shift + offset[i]，offset 是紧挨着摆时的位置，「不重叠」就变成 shift 不能变小：
+ * 这是保序回归，从上往下把顺序反了的相邻几个并成一块、取平均就是最优解；再夹到上下界里仍然是最优的
  */
-function placeColumn(column: Item[], desired: number[]): void {
-  const fromTop: number[] = [];
-  const fromBottom: number[] = [];
-  column.forEach((item, i) => (fromTop[i] = i === 0 ? desired[0] : Math.max(desired[i], fromTop[i - 1] + pitch(column[i - 1], item))));
-  for (let i = column.length - 1; i >= 0; i--) {
-    fromBottom[i] = i === column.length - 1 ? desired[i] : Math.min(desired[i], fromBottom[i + 1] - pitch(column[i], column[i + 1]));
+function placeColumn(column: Item[], desired: number[], height: number): void {
+  if (!column.length) return;
+  const offset = [column[0].height / 2];
+  for (let i = 1; i < column.length; i++) offset[i] = offset[i - 1] + pitch(column[i - 1], column[i]);
+  const last = column.length - 1;
+  const most = Math.max(0, height - offset[last] - column[last].height / 2);
+
+  const blocks: { shift: number; weight: number; count: number }[] = [];
+  column.forEach((item, i) => {
+    let block = { shift: desired[i] - offset[i], weight: item.id === null ? DUMMY_WEIGHT : 1, count: 1 };
+    while (blocks.length && blocks[blocks.length - 1].shift >= block.shift) {
+      const above = blocks.pop()!;
+      const weight = above.weight + block.weight;
+      block = { shift: (above.shift * above.weight + block.shift * block.weight) / weight, weight, count: above.count + block.count };
+    }
+    blocks.push(block);
+  });
+  let i = 0;
+  for (const { shift, count } of blocks) {
+    const y = Math.min(most, Math.max(0, shift));
+    for (const end = i + count; i < end; i++) column[i].y = y + offset[i];
   }
-  column.forEach((item, i) => (item.y = (fromTop[i] + fromBottom[i]) / 2));
 }
 
+/** 图的高度由最高的那一列定，每一列都摆在这个范围里，盒子尽量靠近它连着的盒子 */
 function placeColumns(columns: Item[][]): void {
-  for (const column of columns) {
-    column.forEach((item, i) => (item.y = i === 0 ? 0 : column[i - 1].y + pitch(column[i - 1], item)));
-    const middle = column.length ? (column[0].y + column[column.length - 1].y) / 2 : 0;
-    for (const item of column) item.y -= middle;
-  }
+  const packed = (column: Item[]) => column.reduce((sum, item, i) => sum + item.height + (i ? spacing(column[i - 1], item) : 0), 0);
+  const height = Math.max(...columns.map(packed)) * HEIGHT_SLACK;
+  for (const column of columns) placeColumn(column, column.map(() => height / 2), height);
   for (let sweep = 0; sweep < PLACE_SWEEPS; sweep++) {
     const toLeft = sweep % 2 === 0;
     for (const c of sweepOrder(columns.length, toLeft)) {
-      placeColumn(columns[c], columns[c].map((item) => {
-        const neighbors = toLeft ? item.rights : item.lefts;
+      const desired = columns[c].map((item) => {
+        const neighbors = sweep >= ONE_SIDED_SWEEPS ? [...item.lefts, ...item.rights] : toLeft ? item.rights : item.lefts;
         return neighbors.length ? mean(neighbors, (n) => n.y) : item.y;
-      }));
+      });
+      placeColumn(columns[c], desired, height);
     }
   }
 }
 
-/** 一个盒子的一条边上要接好几根线时错开，顺序和线的另一头一致，免得在盒子旁边就交叉 */
+/** 一个盒子的左边要接好几根线时错开，顺序和线的另一头一致，免得在盒子旁边就交叉 */
 function ports(item: Item, others: Item[]): Map<Item, number> {
   const sorted = [...others].sort((a, b) => a.y - b.y);
   const span = Math.max(item.height - 12, 0);
@@ -192,7 +219,9 @@ function curve(x0: number, y0: number, x1: number, y1: number): string {
 /** sizeOf：盒子和灰标签各多大（灰标签的高度不看，固定 LABEL_HEIGHT） */
 export function layoutGraph(graph: Graph, sizeOf: (node: GraphNode) => Size): GraphLayout {
   const boxes = graph.nodes.filter((node) => node.layer >= 0);
-  const labels = graph.nodes.filter((node) => node.layer < 0);
+  const isFunction = (node: GraphNode) => node.kind === "function";
+  const grays = graph.nodes.filter((node) => node.layer < 0);
+  const labels = [...grays.filter((node) => !isFunction(node)), ...grays.filter(isFunction)];
   const topLayer = Math.max(0, ...boxes.map((node) => node.layer));
   const columns: Item[][] = Array.from({ length: topLayer + 1 }, () => []);
   const items = new Map<string, Item>();
@@ -203,15 +232,20 @@ export function layoutGraph(graph: Graph, sizeOf: (node: GraphNode) => Size): Gr
   };
   for (const node of boxes) items.set(node.id, add(node.id, sizeOf(node), node.layer));
 
-  // 跨层的线：中间每列一个占位点。items 从依赖（左）排到使用者（右）
+  // 跨层的线：中间每列一个占位点，同一个来源的共用。items 从依赖（左）排到使用者（右）
   const chains: { from: string; to: string; items: Item[] }[] = [];
+  const dummies = new Map<string, Item[]>();
   for (const node of boxes) {
     for (const dep of node.deps) {
+      const source = items.get(dep)!;
       const user = items.get(node.id)!;
-      const chain = [items.get(dep)!];
-      for (let c = chain[0].column + 1; c < user.column; c++) chain.push(add(null, { width: 0, height: 0 }, c));
+      const passed = dummies.get(dep) ?? [];
+      dummies.set(dep, passed);
+      const chain = [source];
+      for (let c = source.column + 1; c < user.column; c++) chain.push((passed[c] ??= add(null, { width: 0, height: 0 }, c)));
       chain.push(user);
       for (let i = 0; i + 1 < chain.length; i++) {
+        if (chain[i].rights.includes(chain[i + 1])) continue;
         chain[i].rights.push(chain[i + 1]);
         chain[i + 1].lefts.push(chain[i]);
       }
@@ -223,7 +257,7 @@ export function layoutGraph(graph: Graph, sizeOf: (node: GraphNode) => Size): Gr
   placeColumns(columns);
 
   const all = columns.flat();
-  const top = Math.min(0, ...all.map((item) => item.y - item.height / 2));
+  const top = Math.min(...all.map((item) => item.y - item.height / 2));
   for (const item of all) item.y += MARGIN - top;
   const bottom = Math.max(MARGIN, ...all.map((item) => item.y + item.height / 2));
 
@@ -244,28 +278,25 @@ export function layoutGraph(graph: Graph, sizeOf: (node: GraphNode) => Size): Gr
   }
 
   const leftPorts = new Map<Item, Map<Item, number>>();
-  const rightPorts = new Map<Item, Map<Item, number>>();
-  for (const item of all) {
-    if (item.id === null) continue;
-    leftPorts.set(item, ports(item, item.lefts));
-    rightPorts.set(item, ports(item, item.rights));
+  for (const item of all) if (item.id !== null) leftPorts.set(item, ports(item, item.lefts));
+  // 从一个盒子或占位点到右边一列的一个盒子或占位点。只在列和列之间的空地上拐弯，在列里走水平的直线：
+  // 窄盒子的线不会斜着擦过同一列的宽盒子。一个来源的线都从盒子右边的正中间出去
+  const start = (from: Item) => `M ${from.id === null ? columnRight[from.column] : centerX(from) + from.width / 2} ${from.y} L ${columnRight[from.column]} ${from.y}`;
+  const step = (from: Item, to: Item) => {
+    const y = to.id === null ? to.y : leftPorts.get(to)!.get(from)!;
+    const end = to.id === null ? columnRight[to.column] : centerX(to) - to.width / 2;
+    return `${curve(columnRight[from.column], from.y, columnLeft[to.column], y)} L ${end} ${y}`;
+  };
+  const edges: PlacedEdge[] = chains.map((chain) => ({
+    from: chain.from,
+    to: chain.to,
+    path: [start(chain.items[0]), ...chain.items.slice(1).map((item, i) => step(chain.items[i], item))].join(" "),
+  }));
+  const trunks: GraphLayout["trunks"] = [];
+  for (const [from, passed] of dummies) {
+    const parts = [items.get(from)!, ...passed.filter((item) => item !== undefined)].flatMap((item) => item.rights.map((right) => `${start(item)} ${step(item, right)}`));
+    trunks.push({ from, path: parts.join(" ") });
   }
-  // 只在列和列之间的空地上拐弯，在列里走水平的直线：窄盒子的线不会斜着擦过同一列的宽盒子
-  const edges: PlacedEdge[] = chains.map((chain) => {
-    const first = chain.items[0];
-    const last = chain.items[chain.items.length - 1];
-    let x = columnRight[first.column];
-    let y = rightPorts.get(first)!.get(chain.items[1])!;
-    let path = `M ${centerX(first) + first.width / 2} ${y} L ${x} ${y}`;
-    for (const dummy of chain.items.slice(1, -1)) {
-      path += ` ${curve(x, y, columnLeft[dummy.column], dummy.y)} L ${columnRight[dummy.column]} ${dummy.y}`;
-      x = columnRight[dummy.column];
-      y = dummy.y;
-    }
-    const end = leftPorts.get(last)!.get(chain.items[chain.items.length - 2])!;
-    path += ` ${curve(x, y, columnLeft[last.column], end)} L ${centerX(last) - last.width / 2} ${end}`;
-    return { from: chain.from, to: chain.to, path };
-  });
 
   // 灰标签：图的下方，放不下就折行
   const rowLimit = Math.max(contentWidth, MIN_LABEL_ROW);
@@ -295,5 +326,5 @@ export function layoutGraph(graph: Graph, sizeOf: (node: GraphNode) => Size): Gr
   }
 
   const height = labels.length ? y - LABEL_GAP + MARGIN : bottom + MARGIN;
-  return { nodes: placed, edges, width: contentWidth + 2 * MARGIN, height };
+  return { nodes: placed, edges, trunks, crossings: countCrossings(columns), width: contentWidth + 2 * MARGIN, height };
 }

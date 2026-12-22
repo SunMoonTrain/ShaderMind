@@ -119,6 +119,8 @@ export class FormulaGraph {
   private layout: GraphLayout | null = null;
   private signature = "";
   private selected: string | null = null;
+  /** 鼠标指着的盒子：指着的时候只亮它的线，挪开了换回选中的 */
+  private hovered: string | null = null;
   private probeKey: string | null = null;
   private view = { x: 0, y: 0, scale: 1 };
   /** 用户自己拖过或缩放过：之后面板大小变了也不再自动摆放 */
@@ -243,6 +245,7 @@ export class FormulaGraph {
     this.content.replaceChildren();
     this.groups.clear();
     this.layout = null;
+    this.hovered = null;
     for (const id of this.pictures.keys()) if (!this.nodes.has(id)) this.pictures.delete(id);
     if (!graph) return;
     const textOf = (node: GraphNode, font: number, typeFont: number) => {
@@ -260,13 +263,8 @@ export class FormulaGraph {
     this.layout = layout;
 
     const edges = svg("g", "graph-edges");
-    for (const edge of layout.edges) {
-      const path = svg("path", "graph-edge");
-      path.setAttribute("d", edge.path);
-      path.dataset.from = edge.from;
-      path.dataset.to = edge.to;
-      edges.append(path);
-    }
+    for (const trunk of layout.trunks) edges.append(this.edgeEl(trunk.path));
+    const lit = svg("g", "graph-lit");
     const temp = svg("g", "graph-temp");
     const items = svg("g", "graph-nodes");
     for (const node of graph.nodes) {
@@ -300,7 +298,13 @@ export class FormulaGraph {
       if (node.layer >= 0 && previewOf(node)) group.append(this.pictureEl(node, place.width));
       items.append(group);
     }
-    this.content.append(edges, items, temp);
+    this.content.append(edges, lit, items, temp);
+  }
+
+  private edgeEl(path: string, cls = ""): SVGPathElement {
+    const edge = svg("path", `graph-edge${cls}`);
+    edge.setAttribute("d", path);
+    return edge;
   }
 
   // ------------------------------------------------------------ 预览
@@ -512,6 +516,13 @@ export class FormulaGraph {
       press = null;
       this.surface.classList.remove("panning");
     };
+    // 拖着图走的时候不换
+    this.surface.addEventListener("pointerover", (event) => {
+      if (press) return;
+      const id = (event.target as Element).closest<SVGGElement>(".graph-box")?.dataset.id ?? null;
+      this.hover(id);
+    });
+    this.surface.addEventListener("pointerleave", () => this.hover(null));
     this.surface.addEventListener("pointerup", release);
     this.surface.addEventListener("pointercancel", release);
     this.surface.addEventListener(
@@ -533,7 +544,7 @@ export class FormulaGraph {
 
   // ------------------------------------------------------------ 选中
 
-  /** 递归依赖的盒子和灰标签 */
+  /** 递归依赖的盒子和灰标签（包括函数） */
   private closure(id: string): { boxes: Set<string>; inputs: Set<string> } {
     const boxes = new Set<string>();
     const inputs = new Set<string>();
@@ -546,7 +557,7 @@ export class FormulaGraph {
           visit(dep);
         }
       }
-      for (const input of node.inputs) {
+      for (const input of [...node.inputs, ...node.helpers]) {
         if (!inputs.has(input)) {
           inputs.add(input);
           visit(input);
@@ -580,7 +591,7 @@ export class FormulaGraph {
     const isLabel = node.layer < 0;
     const { boxes, inputs } = isLabel ? { boxes: new Set(node.users), inputs: new Set(node.users) } : this.closure(node.id);
     // 选中靠上的盒子时，递归依赖差不多就是整张图：只有公式里直接写到的那几个用强调色，才看得出它由谁组成
-    const direct = new Set(isLabel ? node.users : [...node.deps, ...node.inputs]);
+    const direct = new Set(isLabel ? node.users : [...node.deps, ...node.inputs, ...node.helpers]);
     this.content.classList.add("has-selection");
     this.content.querySelectorAll<SVGGElement>("[data-id]").forEach((group) => {
       const groupId = group.dataset.id!;
@@ -588,15 +599,27 @@ export class FormulaGraph {
       group.classList.toggle("related", this.nodes.get(groupId)!.layer < 0 ? inputs.has(groupId) : boxes.has(groupId));
       group.classList.toggle("direct", direct.has(groupId));
     });
-    this.content.querySelectorAll<SVGPathElement>(".graph-edge").forEach((path) => {
-      // 依赖的盒子之间的线：两头都在依赖里（或者就是选中的盒子）
-      path.classList.toggle("related", !isLabel && (path.dataset.from === node.id || boxes.has(path.dataset.from!)) && boxes.has(path.dataset.to!));
-      const isDirect = !isLabel && path.dataset.from === node.id;
-      path.classList.toggle("direct", isDirect);
-      // 画在别的线上面
-      if (isDirect) path.parentNode?.append(path);
-    });
+    this.lightLines();
     this.drawLabelLines(isLabel ? node : null);
+  }
+
+  private hover(id: string | null): void {
+    if (id === this.hovered) return;
+    this.hovered = id;
+    this.lightLines();
+  }
+
+  /** 平时所有线都很淡，只有一个盒子直接的进线和出线亮起来，画在别的线上面。再往上游的不亮：选中输出时那就是整张图 */
+  private lightLines(): void {
+    const lit = this.content.querySelector(".graph-lit");
+    const { layout } = this;
+    if (!lit || !layout) return;
+    const id = this.hovered ?? this.selected;
+    const cls = id === this.selected ? " selected" : " hovered";
+    lit.replaceChildren(
+      ...layout.edges.filter((edge) => edge.from === id).map((edge) => this.edgeEl(edge.path, cls)),
+      ...layout.trunks.filter((trunk) => trunk.from === id).map((trunk) => this.edgeEl(trunk.path, cls)),
+    );
   }
 
   /** 灰标签平时不画线，选中时才临时画出连到直接使用者的线 */
@@ -612,13 +635,11 @@ export class FormulaGraph {
     for (const user of node.users) {
       const to = layout.nodes.get(user);
       if (!to) continue;
-      const path = svg("path", "graph-edge related temp");
       const x1 = to.x + to.width / 2;
       const y1 = this.nodes.get(user)!.layer < 0 ? to.y : to.y + to.height;
       // 连到旁边的灰标签时往上拱一下，否则线贴着标签走，看不出来
       const bend = this.nodes.get(user)!.layer < 0 ? y0 - 18 : (y0 + y1) / 2;
-      path.setAttribute("d", `M ${x0} ${y0} C ${x0} ${bend}, ${x1} ${bend}, ${x1} ${y1}`);
-      temp.append(path);
+      temp.append(this.edgeEl(`M ${x0} ${y0} C ${x0} ${bend}, ${x1} ${bend}, ${x1} ${y1}`, " selected"));
     }
   }
 
@@ -657,8 +678,9 @@ export class FormulaGraph {
       parts.push(rows);
     }
     if (node.flows.length) parts.push(this.flowLine(node));
-    // 灰标签只依赖灰标签，没有「依赖：」这一行
-    if (node.layer >= 0) parts.push(this.linkLine("依赖：", node.deps));
+    // 灰标签只依赖灰标签，没有「依赖：」这一行；函数自己读 vUV 时例外
+    if (node.layer >= 0 || node.deps.length) parts.push(this.linkLine("依赖：", node.deps));
+    if (node.helpers.length) parts.push(this.linkLine("用到的函数：", node.helpers));
     if (node.inputs.length) parts.push(this.linkLine("输入：", node.inputs));
     parts.push(this.linkLine("被谁用：", node.users));
     this.detail.replaceChildren(...parts);

@@ -22,13 +22,43 @@ const node = (id: string, layer: number, deps: string[] = [], inputs: string[] =
   rows: [],
   deps,
   inputs,
+  helpers: [],
   users: [],
   flows: [],
   layer,
 });
 
-/** 函数盒子只有名字，矮一些；其余的带图 */
-const size = (n: GraphNode) => ({ width: n.label.length * 8 + 20, height: n.kind === "function" ? BOX_HEIGHT : 100 });
+/** 数组这些画不出来的只有名字，矮一些；其余的带图 */
+const size = (n: GraphNode) => ({ width: n.label.length * 8 + 20, height: n.label.startsWith("arr") ? BOX_HEIGHT : 100 });
+
+/** 一条路径上的点：直线取两头，曲线取两头和控制点之间的几个点 */
+function points(path: string): [number, number][] {
+  const out: [number, number][] = [];
+  let [x, y] = [0, 0];
+  for (const [, command, rest] of path.matchAll(/([MLC])([^MLC]*)/g)) {
+    const n = rest.match(/-?[\d.]+/g)!.map(Number);
+    const [u, v] = n.slice(-2);
+    for (let i = 1; command !== "M" && i <= 10; i++) {
+      const t = i / 10;
+      const mix = (a: number, b: number, c: number, d: number) => (1 - t) ** 3 * a + 3 * (1 - t) ** 2 * t * b + 3 * (1 - t) * t * t * c + t ** 3 * d;
+      out.push(command === "C" ? [mix(x, n[0], n[2], u), mix(y, n[1], n[3], v)] : [x + (u - x) * t, y + (v - y) * t]);
+    }
+    [x, y] = [u, v];
+  }
+  return out;
+}
+
+/** 线不从别的盒子上穿过 */
+function expectClear(layout: GraphLayout): void {
+  for (const edge of layout.edges) {
+    expect(edge.from).not.toBe(edge.to);
+    for (const box of layout.nodes.values()) {
+      if (box.id === edge.from || box.id === edge.to) continue;
+      const inside = points(edge.path).some(([x, y]) => x > box.x + 0.01 && x < box.x + box.width - 0.01 && y > box.y + 0.01 && y < box.y + box.height - 0.01);
+      expect(inside, `${edge.to} → ${edge.from} 穿过 ${box.id}`).toBe(false);
+    }
+  }
+}
 
 function expectNoOverlap(layout: GraphLayout): void {
   const placed = [...layout.nodes.values()];
@@ -96,6 +126,42 @@ describe("布局", () => {
     }
   });
 
+  it("同一个来源的线合成一根干线：重合的部分只画一次，中间只占一个位置", () => {
+    const graph: Graph = {
+      top: "t",
+      nodes: [node("t", 4, ["c", "s"]), node("c", 3, ["b", "s"]), node("b", 2, ["a", "s"]), node("a", 1, ["r"]), node("r", 0), node("s", 0)],
+    };
+    const layout = layoutGraph(graph, size);
+    const trunk = layout.trunks.find((t) => t.from === "s")!;
+    // s 走到第 3 列为止：每两列之间一段，中间三列各分出一个使用者，多两个弯
+    const bends = trunk.path.match(/C [^L]*/g)!;
+    expect(new Set(bends).size).toBe(bends.length);
+    expect(bends).toHaveLength(6);
+    // 三条完整路径里重复的段比干线多
+    const separate = layout.edges.filter((e) => e.to === "s").flatMap((e) => e.path.match(/C [^L]*/g)!);
+    expect(new Set(separate)).toEqual(new Set(bends));
+    expect(separate.length).toBeGreaterThan(bends.length);
+    expectClear(layout);
+  });
+
+  it("图的高度由最高的一列定，最多多出 5%，别的列都在这个范围里", () => {
+    // 右边一列 6 个，都连着左边同一个：没有上限的话左边的会把图往外推
+    const many = Array.from({ length: 6 }, (_, i) => node(`m${i}`, 1, ["s"]));
+    const far = Array.from({ length: 5 }, (_, i) => node(`n${i}`, 2, ["m0"]));
+    const { nodes } = layoutGraph({ top: "t", nodes: [node("t", 3, [...many, ...far].map((n) => n.id)), ...many, ...far, node("s", 0)] }, size);
+    const placed = [...nodes.values()];
+    const height = Math.max(...placed.map((n) => n.y + n.height)) - Math.min(...placed.map((n) => n.y));
+    // 第 2 列：5 个盒子加 6 根从 m 直接到 t 的线，第 1 列 6 个盒子
+    expect(height).toBeLessThanOrEqual((6 * 100 + 5 * 12) * 1.05 + 1e-6);
+  });
+
+  it("函数排在灰标签的最后", () => {
+    const fn: GraphNode = { ...node("fn", -1), kind: "function" };
+    const { nodes } = layoutGraph({ top: "a", nodes: [node("a", 0), fn, node("x", -1), node("y", -1)] }, size);
+    expect(nodes.get("fn")!.x).toBeGreaterThan(nodes.get("y")!.x);
+    expect(nodes.get("y")!.x).toBeGreaterThan(nodes.get("x")!.x);
+  });
+
   it("灰标签太多时折行，不把图撑宽", () => {
     const labels = Array.from({ length: 40 }, (_, i) => node(`label${i}`, -1));
     const { nodes, width: total } = layoutGraph({ top: "a", nodes: [node("a", 0), ...labels] }, size);
@@ -108,6 +174,7 @@ describe("布局", () => {
     if (!outcome.ok || !outcome.skeleton?.graph) throw new Error("没有图");
     const layout = layoutGraph(outcome.skeleton.graph, size);
     expectNoOverlap(layout);
+    expectClear(layout);
     expect(layout.nodes.size).toBe(outcome.skeleton.graph.nodes.length);
     expect(layout.edges.length).toBe(outcome.skeleton.graph.nodes.reduce((sum, n) => sum + n.deps.length, 0));
   });

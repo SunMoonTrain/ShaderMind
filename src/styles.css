@@ -1282,19 +1282,17 @@ button.explorer-row.active:hover { background: color-mix(in srgb, var(--accent) 
   text-align: center;
 }
 .graph-message[hidden] { display: none; }
-.graph-edge { fill: none; stroke: color-mix(in srgb, var(--text-secondary) 60%, transparent); stroke-width: 1.2; }
-/* 三档：公式里直接写到的用强调色；递归依赖的线淡一点（图大了以后全是线）；其余更淡 */
-.has-selection .graph-edge { opacity: .15; }
-.has-selection .graph-edge.related { opacity: .6; }
-.has-selection .graph-edge.direct { opacity: 1; }
-.has-selection .graph-edge.direct { stroke: var(--accent); stroke-width: 1.6; }
+.graph-edge { fill: none; stroke: color-mix(in srgb, var(--text-secondary) 40%, transparent); stroke-width: 1.2; }
+/* 平时都很淡；鼠标指着的、选中的盒子只亮它直接的进线和出线 */
+.graph-edge.selected, .graph-edge.hovered { stroke-width: 1.6; vector-effect: non-scaling-stroke; }
+.graph-edge.selected { stroke: var(--accent); }
+.graph-edge.hovered { stroke: var(--text-primary); }
 .graph-box, .graph-label { cursor: pointer; }
 .graph-box text.start, .graph-label text.start { text-anchor: start; }
 .graph-box text, .graph-label text { text-anchor: middle; dominant-baseline: central; pointer-events: none; font-family: var(--font-mono); }
 .graph-box > rect { fill: var(--bg-raised); stroke: color-mix(in srgb, var(--text-secondary) 45%, var(--border)); }
 .graph-box > text { font-size: var(--fs-secondary); fill: var(--text-primary); }
 .graph-box.kind-output > rect { stroke-width: 1.6; stroke: var(--text-secondary); }
-.graph-box.kind-function > rect { fill: color-mix(in srgb, var(--text-secondary) 14%, var(--bg-raised)); }
 .graph-box.kind-block > rect { stroke-dasharray: 4 3; }
 .graph-label rect { fill: color-mix(in srgb, var(--text-secondary) 12%, transparent); stroke: none; }
 .graph-label text { font-size: var(--fs-min); fill: var(--text-secondary); }

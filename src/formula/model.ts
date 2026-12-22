@@ -79,8 +79,8 @@ export interface ProbeTarget {
 export const OUTPUT_KEY = "output";
 
 /**
- * 依赖图里的东西。盒子：输出、变量、坐标（只靠 fragCoord、vUV 和常量算出来的变量）、辅助函数、代码块；
- * 灰标签：输入类变量（整个画面都一样）。内建输入里 fragCoord、vUV 是盒子，其余是灰标签。
+ * 依赖图里的东西。盒子：输出、变量、坐标（只靠 fragCoord、vUV 和常量算出来的变量）、代码块；
+ * 灰标签：输入类变量（整个画面都一样）、辅助函数。内建输入里 fragCoord、vUV 是盒子，其余是灰标签。
  */
 export type GraphNodeKind = "output" | "variable" | "coordinate" | "function" | "block" | "builtin" | "inputVar";
 
@@ -113,8 +113,10 @@ export interface GraphNode {
   rows: GraphRow[];
   /** 直接依赖的盒子 */
   deps: string[];
-  /** 直接依赖的灰标签（layer 是 -1 的） */
+  /** 直接依赖的灰标签（layer 是 -1 的），不含函数 */
   inputs: string[];
+  /** 直接用到的辅助函数 */
+  helpers: string[];
   /** 直接用到它的盒子和灰标签 */
   users: string[];
   /** 代码块：块里赋值、块外用到的变量 */
@@ -123,7 +125,10 @@ export interface GraphNode {
   flowProbes: (ProbeTarget | null)[];
   /** flows 每个变量的数据类型 */
   flowTypes: (string | null)[];
-  /** 第几列：到叶子的最长路径，fragCoord、vUV 是 0。灰标签不参与分层，是 -1 */
+  /**
+   * 第几列。先按到叶子的最长路径算，再把没有依赖、只有一个依赖的盒子挪到最早用到它的那一列的左边。
+   * 灰标签不参与分层，是 -1
+   */
   layer: number;
 }
 

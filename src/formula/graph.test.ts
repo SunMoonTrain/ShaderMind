@@ -24,6 +24,7 @@ const get = (graph: Graph, label: string): GraphNode => {
 };
 const labelsOf = (graph: Graph, ids: string[]) => ids.map((id) => graph.nodes.find((n) => n.id === id)!.label).sort();
 const depsOf = (graph: Graph, label: string) => labelsOf(graph, get(graph, label).deps);
+const helpersOf = (graph: Graph, label: string) => labelsOf(graph, get(graph, label).helpers);
 const inputsOf = (graph: Graph, label: string) => labelsOf(graph, get(graph, label).inputs);
 const usersOf = (graph: Graph, label: string) => labelsOf(graph, get(graph, label).users);
 const boxes = (graph: Graph) => graph.nodes.filter((n) => n.layer >= 0).map((n) => n.label).sort();
@@ -41,9 +42,13 @@ function expectLayered(graph: Graph): void {
   for (const node of graph.nodes) {
     if (node.layer < 0) continue;
     for (const dep of node.deps) expect(byId.get(dep)!.layer).toBeLessThan(node.layer);
-    const heights = node.deps.map((dep) => byId.get(dep)!.layer);
-    expect(node.layer).toBe(heights.length ? Math.max(...heights) + 1 : 0);
+    // 两个以上依赖的紧跟着最右边的那个依赖；别的紧挨着最早用到它的，像素坐标留在最左边
+    const users = node.users.map((id) => byId.get(id)!.layer).filter((layer) => layer >= 0);
+    if (node.deps.length > 1) expect(node.layer, node.label).toBe(Math.max(...node.deps.map((dep) => byId.get(dep)!.layer)) + 1);
+    else if (node.kind === "builtin" && node.label !== "vUV") expect(node.layer, node.label).toBe(0);
+    else if (users.length) expect(node.layer, node.label).toBe(Math.min(...users) - 1);
   }
+  expect(new Set(graph.nodes.map((n) => n.id)).size).toBe(graph.nodes.length);
   expect(byId.get(graph.top)!.layer).toBe(Math.max(...graph.nodes.map((n) => n.layer)));
 }
 
@@ -80,7 +85,8 @@ describe("液态玻璃", () => {
     expect(plain(get(graph, "sh").tex[0])).toBe("\\mathrmsh = \\mathrmsdGlass(p + (0, 0.06))");
     expect(plain(get(graph, "mask").tex[0])).toBe("\\mathrmmask = S(\\mathrmpx, -\\mathrmpx, d)");
     expect(plain(get(graph, "band").tex[0])).toContain("\\mathrmband = \\mathrme^");
-    expect(depsOf(graph, "col")).toEqual(["bg", "glass", "mask", "sh", "uv"]);
+    expect(depsOf(graph, "col")).toEqual(["glass", "mask", "sh", "uv"]);
+    expect(helpersOf(graph, "col")).toEqual(["bg"]);
     for (const node of graph.nodes) expect(node.where, node.label).toEqual([]);
   });
 
@@ -92,10 +98,11 @@ describe("液态玻璃", () => {
     expect(lines[3]).toContain("\\mathrmband \\mathrmspec");
   });
 
-  it("折射循环是一个代码块，依赖里有 bg；块内的 sp、disp、c 不在图上", () => {
+  it("折射循环是一个代码块，用到的函数里有 bg；块内的 sp、disp、c 不在图上", () => {
     const loop = get(graph, LOOP);
     expect(loop.kind).toBe("block");
-    expect(depsOf(graph, LOOP)).toEqual(["bg", "center", "k", "n", "p"]);
+    expect(depsOf(graph, LOOP)).toEqual(["center", "k", "n", "p"]);
+    expect(helpersOf(graph, LOOP)).toEqual(["bg"]);
     expect(loop.flows).toEqual(["refr"]);
     for (const local of ["sp", "disp", "c", "refr"]) expect(find(graph, local)).toBeUndefined();
     expect(usersOf(graph, LOOP)).toEqual(["glass"]);
@@ -104,7 +111,7 @@ describe("液态玻璃", () => {
     expect(rows.filter((r) => r.kind === "assign").map((r) => (r as AssignRow).name)).toEqual(["c", "disp", "sp", "refr", "c"]);
   });
 
-  it("sdGlass 和 bg 各只有一个盒子", () => {
+  it("sdGlass 和 bg 各只有一个灰标签", () => {
     expect(graph.nodes.filter((n) => n.label === "sdGlass")).toHaveLength(1);
     expect(graph.nodes.filter((n) => n.label === "bg")).toHaveLength(1);
     expect(usersOf(graph, "sdGlass")).toEqual(["d", "n", "sh"]);
@@ -119,7 +126,7 @@ describe("液态玻璃", () => {
   it("坐标是盒子：fragCoord 在最左边一列，uv 紧跟着；整个画面都一样的 px、scale 还是灰标签", () => {
     expect(get(graph, "center").kind).toBe("variable");
     expect(get(graph, "p").kind).toBe("variable");
-    expect(grays(graph)).toEqual(["L", "e", "iMouse", "iResolution", "iTime", "px", "scale"].sort());
+    expect(grays(graph)).toEqual(["L", "bg", "e", "iMouse", "iResolution", "iTime", "palette", "px", "scale", "sdGlass"]);
     expect(get(graph, "px").kind).toBe("inputVar");
     expect(get(graph, "iTime").kind).toBe("builtin");
     expect(get(graph, "uv").kind).toBe("coordinate");
@@ -146,12 +153,14 @@ describe("液态玻璃", () => {
     expect(plain(tex[1])).toContain("n^\\textcolor#888888(1)");
   });
 
-  it("辅助函数：f(参数) = 返回表达式，局部变量列在其中，调用的函数是子节点", () => {
+  it("辅助函数：f(参数) = 返回表达式，局部变量列在其中；不分层，调用的函数另列", () => {
     const sd = get(graph, "sdGlass");
     expect(sd.kind).toBe("function");
     expect(plain(sd.tex[0]).startsWith("\\mathrmsdGlass(p) = ")).toBe(true);
     expect(sd.rows.map((r) => (r as AssignRow).name)).toEqual(["q"]);
-    expect(depsOf(graph, "bg")).toEqual(["palette"]);
+    expect(sd.layer).toBe(-1);
+    expect(depsOf(graph, "bg")).toEqual([]);
+    expect(helpersOf(graph, "bg")).toEqual(["palette"]);
     expect(inputsOf(graph, "bg")).toEqual(["iTime"]);
     const loopRow = get(graph, "bg").rows.find((r): r is BlockRow => r.kind === "block")!;
     expect(loopRow.unfolded).toBe(true);
@@ -604,6 +613,16 @@ describe("起点：fragColor 走自己的赋值链", () => {
   });
 });
 
+describe("第几列", () => {
+  it("没有依赖、只有一个依赖的，挨着最早用到它的那一列；两个依赖以上的、像素坐标不挪", () => {
+    const graph = graphBody(
+      "float late = iTime * 2.0 * 3.0 * 4.0 * 5.0;\nvec2 a = fragCoord * iTime;\nvec2 b = a * a + a;\nvec2 c = b * b + b;\nvec2 one = fragCoord + iTime;\nvec2 two = a + fragCoord * iTime;\nvec2 d = c * late + one * two;\nfragColor = vec4(d, d);",
+    );
+    const layers = Object.fromEntries(graph.nodes.filter((n) => n.layer >= 0).map((n) => [n.label, n.layer]));
+    expect(layers).toEqual({ fragCoord: 0, a: 1, b: 2, two: 2, c: 3, late: 3, one: 3, d: 4, fragColor: 5 });
+  });
+});
+
 describe("内建输入和输入类", () => {
   it("内建输入来自着色器头部，清单外的名字不算", () => {
     for (const [, name] of FRAGMENT_HEADER.matchAll(/^uniform\s+\w+\s+(\w+)/gm)) {
@@ -707,9 +726,10 @@ describe("合并只被用一次的短变量（画不出图的才并）", () => {
     expect(get(graph, "b").where.map(plain)).toEqual(["a = \\mathrmiFrame + 1 + 1 + 1"]);
   });
 
-  it("顶层盒子、函数盒子、代码块盒子不并", () => {
+  it("顶层盒子、代码块盒子不并；函数不是盒子", () => {
     const graph = graphBody("float a = 0.0;\nfor (int i = 0; i < 2; i++) a += f(1.0);\nfragColor = vec4(a);", "float f(float x) { return x; }");
-    expect(boxes(graph)).toEqual(["f", "fragColor", `循环 · 第 ${lineOf(2)} 行`]);
+    expect(boxes(graph)).toEqual(["fragColor", `循环 · 第 ${lineOf(2)} 行`]);
+    expect(grays(graph)).toContain("f");
   });
 });
 
@@ -867,7 +887,7 @@ describe("if 和循环", () => {
         `vec3 p = vec3(iTime) * 2.0 * 3.0 * 4.0 * 5.0;\nif (iTime > 1.0) {\n  float k = ${C};\n  f(p * k, p);\n}\nfragColor = vec4(p, p.x);`,
         "float f(vec3 ro, out vec3 hit) { hit = ro; return 1.0; }",
       );
-      expect(depsOf(graph, "p")).toContain("f");
+      expect(helpersOf(graph, "p")).toEqual(["f"]);
       expect(get(graph, "p").tex.at(-1)).toContain("\\begin{cases}");
       expectLayered(graph);
     });
@@ -981,7 +1001,8 @@ describe("函数调用写的变量", () => {
     const source = wrap("vec3 ro = vec3(iTime) * 2.0 * 3.0 * 4.0 * 5.0;\nvec3 p;\nf(ro, p);\nvec3 d = p * 2.0 * 3.0 * 4.0 * 5.0;\nfragColor = vec4(d, 1.0);", OUT);
     const graph = graphOf(source);
     expect(get(graph, "p").kind).toBe("variable");
-    expect(depsOf(graph, "p")).toEqual(["f", "ro"]);
+    expect(depsOf(graph, "p")).toEqual(["ro"]);
+    expect(helpersOf(graph, "p")).toEqual(["f"]);
     expect(plain(get(graph, "p").tex[0])).toBe("p \\leftarrow \\mathrmf(\\mathrmro, p)");
     const outcome = buildFormula(source);
     const names = outcome.ok ? outcome.skeleton!.rows.filter((r): r is AssignRow => r.kind === "assign").map((r) => r.name) : [];
@@ -998,18 +1019,37 @@ describe("函数调用写的变量", () => {
     const graph = graphBody("vec2 p = fragCoord * iTime * 2.0 * 3.0;\nswap(p);\nfragColor = vec4(p, p);", "void swap(inout vec2 a) { a = a.yx; }");
     expect(plain(get(graph, "p").tex[0])).toContain("p \\leftarrow \\mathrmswap(");
     expect(plain(get(graph, "p").tex[0])).toContain("\\mathrmiTime");
-    expect(depsOf(graph, "p")).toEqual(["fragCoord", "swap"]);
+    expect(depsOf(graph, "p")).toEqual(["fragCoord"]);
+    expect(helpersOf(graph, "p")).toEqual(["swap"]);
   });
 
-  it("函数写的全局变量：读它的盒子依赖那个函数，函数调用的函数写的也算", () => {
+  it("函数连着写同一个变量、又没法收成一个盒子：名字带行号分开，不会并成一个自己连自己", () => {
+    const graph = graphBody(
+      "vec3 col = vec3(fragCoord, iTime);\nfloat H = iTime * 2.0 * 3.0 * 4.0;\nstep3(col, H);\nstep3(col, H);\nstep3(col, H);\nfragColor = vec4(col, H);",
+      "void step3(inout vec3 c, inout float h) { c *= h; h += c.x; }",
+    );
+    for (const node of graph.nodes) expect(node.deps, node.label).not.toContain(node.id);
+    expect(new Set(graph.nodes.map((n) => n.label)).size).toBe(graph.nodes.length);
+    expect(graph.nodes.filter((n) => /· 第 [45] 行$/.test(n.label)).length).toBeGreaterThan(0);
+    expectLayered(graph);
+  });
+
+  it("函数写的全局变量：写它的盒子用到那个函数，函数调用的函数写的也算", () => {
     const graph = graphBody(
       "float t = trace(iTime);\nvec3 glow = vec3(accum) * 2.0 * 3.0 * 4.0;\nfragColor = vec4(glow, t);",
       "float accum;\nfloat inner(float x) { accum += x; return x; }\nfloat trace(float x) { accum = 0.0; return inner(x); }",
     );
-    expect(depsOf(graph, "accum")).toEqual(["trace"]);
+    expect(helpersOf(graph, "accum")).toEqual(["trace"]);
     expect(plain(get(graph, "accum").tex[0])).toBe("\\mathrmaccum \\leftarrow \\mathrmtrace(\\mathrmiTime)");
     expect(depsOf(graph, "glow")).toEqual(["accum"]);
-    expect(depsOf(graph, "trace")).toEqual(["inner"]);
+    expect(helpersOf(graph, "trace")).toEqual(["inner"]);
+  });
+
+  it("函数自己读 vUV：不是盒子，线连到用它的盒子上", () => {
+    const graph = graphBody("float a = f(iTime) * 2.0;\nfragColor = vec4(a, a * a, a, 1.0);", "float g() { return vUV.x; }\nfloat f(float x) { return x * g(); }");
+    expect(depsOf(graph, "a")).toEqual(["vUV"]);
+    expect(depsOf(graph, "g")).toEqual(["vUV"]);
+    expectLayered(graph);
   });
 
   it("没人写的全局变量和全局常量是常量", () => {
@@ -1020,14 +1060,14 @@ describe("函数调用写的变量", () => {
   });
 });
 
-describe("辅助函数盒子", () => {
+describe("辅助函数", () => {
   it("循环和复杂 if 逐行显示，标注未折叠，不出独立盒子", () => {
     const graph = graphBody(
       "fragColor = vec4(f(iTime));",
       "float f(float x) {\n  float s = 0.0;\n  for (int i = 0; i < 3; i++) { s += x; if (s > 1.0) break; }\n  if (s > 2.0) { s = 1.0; return s; }\n  return s * 2.0;\n}",
     );
     const fn = get(graph, "f");
-    expect(boxes(graph)).toEqual(["f", "fragColor"]);
+    expect(boxes(graph)).toEqual(["fragColor"]);
     expect(plain(fn.tex[0])).toBe("\\mathrmf(x) = 2 s");
     const code = fn.rows.filter((r): r is BlockRow => r.kind === "block");
     expect(code.map((r) => r.text)).toEqual(["for (int i = 0; i < 3; i++)", "if (s > 1.0)", "break;", "if (s > 2.0)", "return s;"]);

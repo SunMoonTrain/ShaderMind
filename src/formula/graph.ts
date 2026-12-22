@@ -281,6 +281,8 @@ class GraphBuilder implements TexEnv {
   private readonly builtins = new Set<string>();
   /** 每个像素不一样的输入（fragCoord、vUV）：它们自己，和用到它们的输入类变量，在图上是盒子 */
   private readonly coordinates = new Set<string>();
+  /** 注入的坐标（vUV），不是 mainImage 的参数 */
+  private readonly varyings: Set<string>;
   private readonly mutableGlobals = new Map<string, Sym>();
 
   private readonly scopes: Map<string, Sym>[] = [new Map(), new Map()];
@@ -313,6 +315,7 @@ class GraphBuilder implements TexEnv {
     this.functions = this.detail.functions;
     this.structs = this.detail.structs;
     const { uniforms, varyings } = headerInputs();
+    this.varyings = varyings;
     uniforms.forEach((name) => this.builtins.add(name));
     varyings.forEach((name) => {
       this.builtins.add(name);
@@ -1067,11 +1070,24 @@ class GraphBuilder implements TexEnv {
     }
   }
 
-  /** 直接用到的内建输入 */
+  /**
+   * 直接用到的内建输入。函数不是盒子，它自己读的坐标（vUV）算在用它的盒子上：
+   * 不然图上看不出这个盒子跟着坐标变，vUV 也没有线连着
+   */
   private builtinsOf(draft: Draft): Set<string> {
     const out = new Set<string>(draft.fn ? this.info.get(draft.fn)!.inputs : []);
     draft.block?.sink.inputs.forEach((name) => out.add(name));
     for (const version of draft.versions) version.sink.inputs.forEach((name) => out.add(name));
+    if (draft.fn) return out;
+    const seen = new Set<string>();
+    const visit = (name: string) => {
+      const info = this.info.get(name);
+      if (!info || seen.has(name)) return;
+      seen.add(name);
+      for (const input of info.inputs) if (this.coordinates.has(input)) out.add(input);
+      info.calls.forEach(visit);
+    };
+    for (const dep of this.depsOf(draft)) if (dep.fn) visit(dep.fn);
     return out;
   }
 
@@ -1097,14 +1113,15 @@ class GraphBuilder implements TexEnv {
     }, own);
   }
 
+  /** 到叶子的最长路径。函数和输入类是灰标签，不算 */
   private height(draft: Draft, memo: Map<Draft, number>): number {
     const known = memo.get(draft);
     if (known !== undefined) return known;
-    memo.set(draft, 0); // 函数互相调用是编不过的，但别在这里死循环
+    memo.set(draft, 0); // 建图时已经保证没有环，万一有也别在这里死循环
     // fragCoord、vUV 是最左边一列的盒子，用到它们的至少在第二列
     let value = this.usesCoordinates(draft) ? 1 : 0;
     for (const dep of this.depsOf(draft)) {
-      if (dep.kind !== "inputVar") value = Math.max(value, this.height(dep, memo) + 1);
+      if (dep.kind !== "inputVar" && dep.kind !== "function") value = Math.max(value, this.height(dep, memo) + 1);
     }
     memo.set(draft, value);
     return value;
@@ -1372,7 +1389,7 @@ class GraphBuilder implements TexEnv {
   private assemble(drafts: Draft[], top: Draft): Graph {
     const ids = new Map<Draft, string>();
     const labels = new Map<Draft, string>();
-    const usedLabels = new Set<string>();
+    const sameLabel = new Map<string, { draft: Draft; last: Version }[]>();
     for (const draft of drafts) {
       if (draft.block) {
         ids.set(draft, `b:${draft.block.index}`);
@@ -1385,11 +1402,18 @@ class GraphBuilder implements TexEnv {
         const isLast = last === this.lastVersion.get(last.sym);
         let label = isLast ? last.sym.name : versionLabel(last.sym.name, last.row, last.gate);
         // 里层有同名变量时带上版本号才分得开
-        if (usedLabels.has(label)) label = versionLabel(last.sym.name, last.row, last.gate);
-        usedLabels.add(label);
+        if (sameLabel.has(label)) label = versionLabel(last.sym.name, last.row, last.gate);
+        const same = [...(sameLabel.get(label) ?? []), { draft, last }];
+        sameLabel.set(label, same);
         labels.set(draft, label);
-        ids.set(draft, `v:${label}`);
+        // 编号不能重复：重复了几个盒子就并成一个，它们之间的线变成自己连自己
+        ids.set(draft, same.length === 1 ? `v:${label}` : `v:${label}~${same.length}`);
       }
+    }
+    // 函数写的变量沿用上一次赋值的版本号，连着写几次名字就一样：标上行号分开
+    for (const [label, same] of sameLabel) {
+      if (same.length < 2) continue;
+      for (const { draft, last } of same) if (last.span) labels.set(draft, `${label} · 第 ${this.lineAt(last.span[0])} 行`);
     }
 
     const memo = new Map<Draft, number>();
@@ -1400,7 +1424,7 @@ class GraphBuilder implements TexEnv {
       if (!node) {
         const type = knownType(this.paramTypes.get(name) ?? this.lookup(name));
         const layer = this.coordinates.has(name) ? 0 : -1;
-        node = { id: `i:${name}`, kind: "builtin", label: name, type, notes: [], tex: [], texNotes: [], texProbes: [], where: [], whereNotes: [], whereProbes: [], probe: this.coordinateProbe(name), rows: [], deps: [], inputs: [], users: [], flows: [], flowProbes: [], flowTypes: [], layer };
+        node = { id: `i:${name}`, kind: "builtin", label: name, type, notes: [], tex: [], texNotes: [], texProbes: [], where: [], whereNotes: [], whereProbes: [], probe: this.coordinateProbe(name), rows: [], deps: [], inputs: [], helpers: [], users: [], flows: [], flowProbes: [], flowTypes: [], layer };
         builtinNodes.set(name, node);
       }
       return node;
@@ -1416,14 +1440,15 @@ class GraphBuilder implements TexEnv {
         ...this.contentOf(draft),
         deps: [],
         inputs: [],
+        helpers: [],
         users: [],
-        layer: draft.kind === "inputVar" ? -1 : this.height(draft, memo),
+        layer: draft.kind === "inputVar" || draft.kind === "function" ? -1 : this.height(draft, memo),
       };
       nodes.set(id, node);
     }
 
     const link = (from: GraphNode, to: GraphNode) => {
-      (to.layer < 0 ? from.inputs : from.deps).push(to.id);
+      (to.kind === "function" ? from.helpers : to.layer < 0 ? from.inputs : from.deps).push(to.id);
       to.users.push(from.id);
     };
     for (const draft of drafts) {
@@ -1432,7 +1457,27 @@ class GraphBuilder implements TexEnv {
       for (const name of this.builtinsOf(draft)) link(node, builtinNode(name));
     }
 
-    return { nodes: [...nodes.values(), ...builtinNodes.values()], top: ids.get(top)! };
+    const all = [...nodes.values(), ...builtinNodes.values()];
+    this.moveRight(all);
+    return { nodes: all, top: ids.get(top)! };
+  }
+
+  private lineAt(offset: number): number {
+    return this.parsed.text.slice(0, offset).split("\n").length;
+  }
+
+  /**
+   * 没有依赖、只有一个依赖的盒子挪到最早用到它的那一列的左边一列，不从最左边拉一根长线过去。
+   * 像素坐标例外：它是整张图的起点，留在最左边
+   */
+  private moveRight(nodes: GraphNode[]): void {
+    const byId = new Map(nodes.map((node) => [node.id, node]));
+    // 从右往左：挪一个盒子时，用它的盒子都已经定好了
+    for (const node of nodes.filter((n) => n.layer >= 0).sort((a, b) => b.layer - a.layer)) {
+      if (node.deps.length > 1 || (node.kind === "builtin" && !this.varyings.has(node.label))) continue;
+      const users = node.users.map((id) => byId.get(id)!.layer).filter((layer) => layer >= 0);
+      if (users.length) node.layer = Math.min(...users) - 1;
+    }
   }
 }
 
