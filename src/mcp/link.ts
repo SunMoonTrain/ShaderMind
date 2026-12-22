@@ -6,8 +6,15 @@ import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import type { SlotInfo } from "../channels";
-import { McpError } from "./error";
-import { look, type CompileState, type TabInfo } from "./look";
+import { baseName, readTextFile } from "../config";
+import { sourceRef, type Args } from "./args";
+import { Camera } from "./camera";
+import { McpError, TIMED_OUT } from "./error";
+import { findTab, look, type CompileState, type TabInfo } from "./look";
+import { shoot } from "./shoot";
+
+/** 一个请求从 Rust 发出来算起最多做多久（毫秒）。Rust 等 60 秒，这边先停手，两边说的才一致 */
+const TIME_LIMIT = 55_000;
 
 /** 这里需要从 ShaderMind 拿到的东西 */
 export interface McpHost {
@@ -37,8 +44,6 @@ interface Reply {
   image?: string;
 }
 
-type Args = Record<string, unknown>;
-
 /** 开关关着时设置里写「没开」；status 为 null 就是没开 */
 export function statusText(status: McpStatus | null): string {
   if (!status) return "没开";
@@ -47,9 +52,14 @@ export function statusText(status: McpStatus | null): string {
   return `开着，上次 ${status.at.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit", hour12: false })} 来过`;
 }
 
+const unixLines = (text: string) => text.replace(/\r\n?/g, "\n");
+
 export class McpLink {
   private destroyed = false;
   private unlisten: (() => void) | null = null;
+  private readonly camera = new Camera();
+  /** 用拍照渲染器的事一件一件做：前面的都做完了它才 resolve */
+  private queue: Promise<unknown> = Promise.resolve();
 
   constructor(
     private readonly host: McpHost,
@@ -75,15 +85,21 @@ export class McpLink {
   destroy(): void {
     this.destroyed = true;
     this.unlisten?.();
+    this.camera.dispose();
     void invoke("mcp_stop").catch((err) => console.warn("关掉 MCP 端口失败", err));
   }
 
-  private async receive({ id, tool, args }: Request): Promise<void> {
+  private async receive({ id, sentAt, tool, args }: Request): Promise<void> {
     this.onStatus({ kind: "visited", at: new Date() });
     let value: Reply | null = null;
     let error: string | null = null;
+    // 看时间差，不靠计时器：窗口藏起来时计时器会被放慢
+    const check = () => {
+      if (this.destroyed) throw new McpError("「让 Claude 连进来」关掉了，这次没做");
+      if (Date.now() - sentAt > TIME_LIMIT) throw new McpError(TIMED_OUT);
+    };
     try {
-      value = await this.run(tool, (args ?? {}) as Args);
+      value = await this.run(tool, (args ?? {}) as Args, check);
     } catch (err) {
       if (!(err instanceof McpError)) console.error(err);
       error = err instanceof McpError ? err.message : `ShaderMind 自己出错了：${String(err)}`;
@@ -92,12 +108,47 @@ export class McpLink {
     await invoke("mcp_reply", { id, value, error }).catch((err) => console.warn("MCP 的结果交不回去", err));
   }
 
-  private async run(tool: string, args: Args): Promise<Reply> {
+  private async run(tool: string, args: Args, check: () => void): Promise<Reply> {
     switch (tool) {
       case "look":
         return this.look(args);
+      case "shoot":
+        return this.inTurn(check, () =>
+          shoot(args, {
+            camera: this.camera,
+            slots: () => this.host.slots(),
+            preview: () => this.host.preview(),
+            source: (given) => this.source(given),
+            check,
+          }),
+        );
       default:
         throw new McpError(`这个版本的 ShaderMind 没有「${tool}」`);
+    }
+  }
+
+  /** 排队等前面的做完再做 */
+  private inTurn<T>(check: () => void, job: () => Promise<T>): Promise<T> {
+    const turn = this.queue.then(() => {
+      check();
+      return job();
+    });
+    this.queue = turn.catch(() => {});
+    return turn;
+  }
+
+  /** tab、code、file 指的是哪份代码。换行统一成 \n，和编辑器里一样 */
+  private async source(args: Args): Promise<{ source: string; title: string }> {
+    const from = sourceRef(args);
+    if (from.kind === "tab") {
+      const tab = findTab(this.host.tabs(), from.id);
+      return { source: tab.source, title: tab.name };
+    }
+    if (from.kind === "code") return { source: unixLines(from.code), title: "给的代码" };
+    try {
+      return { source: unixLines(await readTextFile(from.path)), title: baseName(from.path) };
+    } catch (err) {
+      throw new McpError(`文件读不了：${from.path}：${String(err)}`);
     }
   }
 

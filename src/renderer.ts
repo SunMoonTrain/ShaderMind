@@ -873,8 +873,16 @@ export class Renderer {
    * fixedTime：按这个时间画（截帧自检用），同一份代码每次画得一样，和用户怎么操作、什么时候截无关：
    * 帧序号、帧耗时、帧率按 60 fps 换算成固定值，鼠标当作没点过，日期固定成 2000 年 1 月 1 日 0 点过 fixedTime 秒。
    * useProbe 为 false 时不管探针，画用户的代码（截帧给 AI 助手用）。
+   * fixedMouse：按固定时间画时鼠标按在哪，见 renderToPixels。
    */
-  private render(width: number, height: number, dt: number, fixedTime?: number, useProbe = true): boolean {
+  private render(
+    width: number,
+    height: number,
+    dt: number,
+    fixedTime?: number,
+    useProbe = true,
+    fixedMouse?: readonly [number, number],
+  ): boolean {
     const gl = this.gl;
     const probe = useProbe ? this.probe : null;
     const program = probe ? probe.program : this.program;
@@ -882,13 +890,20 @@ export class Renderer {
     if (!program || !u) return false;
     gl.useProgram(program);
     if (probe?.extra) gl.uniform3f(probe.extra, ...this.probePaint);
-    this.bindInputs(u, width, height, dt, fixedTime);
+    this.bindInputs(u, width, height, dt, fixedTime, fixedMouse);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     return true;
   }
 
   /** 把时间、输入、纹理传给正在用的 program。width、height 是 iResolution */
-  private bindInputs(u: Uniforms, width: number, height: number, dt: number, fixedTime?: number): void {
+  private bindInputs(
+    u: Uniforms,
+    width: number,
+    height: number,
+    dt: number,
+    fixedTime?: number,
+    fixedMouse?: readonly [number, number],
+  ): void {
     const gl = this.gl;
     const [mx, my, cx, cy] = this.mouse;
     const date = new Date();
@@ -906,7 +921,11 @@ export class Renderer {
     if (u.iChannelTime) gl.uniform1fv(u.iChannelTime, this.channelTime);
     if (u.iChannelResolution) gl.uniform3fv(u.iChannelResolution, this.channelResolution);
     if (u.iMouse) {
-      if (fixed) gl.uniform4f(u.iMouse, 0, 0, 0, 0);
+      if (fixed && fixedMouse) {
+        // 在这个位置按下以后一直按着
+        const [x, y] = [fixedMouse[0] * width, fixedMouse[1] * height];
+        gl.uniform4f(u.iMouse, x, y, x, -y);
+      } else if (fixed) gl.uniform4f(u.iMouse, 0, 0, 0, 0);
       // z 为正表示按住，w 只在按下的那一帧为正
       else gl.uniform4f(u.iMouse, mx, my, this.mouseDown ? cx : -cx, this.mouseClicked ? cy : -cy);
     }
@@ -966,8 +985,9 @@ export class Renderer {
    * width×height 的 8 位纹理，读回 RGBA 像素。和屏幕上看到的一样，超出 0..1 的部分被截断。
    * 第一行是画面最下面一行（和 gl_FragCoord 一样）。没有能画的着色器时返回 null；不碰画布和探针。
    * 显卡上下文丢了（之前就丢了，或者画的时候丢了）也返回 null，不会把没画出来的缓冲当成画面。
+   * mouse：鼠标按在画面的哪里（0..1，左下角是原点）；不给就当作没点过（判定都不给）。
    */
-  renderToPixels(width: number, height: number, time: number): Uint8Array | null {
+  renderToPixels(width: number, height: number, time: number, mouse?: readonly [number, number]): Uint8Array | null {
     const gl = this.gl;
     if (!this.program || gl.isContextLost()) return null;
     const texture = gl.createTexture();
@@ -982,7 +1002,7 @@ export class Renderer {
     gl.viewport(0, 0, width, height);
 
     let pixels: Uint8Array | null = null;
-    if (this.render(width, height, 0, time, false)) {
+    if (this.render(width, height, 0, time, false, mouse)) {
       pixels = new Uint8Array(width * height * 4);
       // 先填上 0、1、2……255 循环的图样：画的时候上下文丢了、isContextLost 还没变过来时，readPixels 一个字节也不写，
       // 读回的还是这个图样，着色器画不出它

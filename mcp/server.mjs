@@ -132,4 +132,56 @@ server.registerTool(
   (args) => call("look", args),
 );
 
+/** 着色器从哪来的三种写法 */
+const code = z.string().describe("直接给代码，写法和 Shadertoy 一样，入口是 mainImage");
+const file = z.string().describe("着色器文件的绝对路径（.glsl、.frag、.fs、.fsh、.txt），代码长的时候用它");
+
+server.registerTool(
+  "shadermind_shoot",
+  {
+    title: "拍 ShaderMind 的画面",
+    description:
+      "用用户的显卡按给定的时间和参数画几帧，拼成一张图：一列一个时间点，一行一组参数，最多 16 帧。" +
+      "看动画就多给几个 times；比较参数就给几个 rows。在后台画，用户的预览、代码、纹理槽都不变。",
+    inputSchema: {
+      tab: tabId.optional(),
+      code: code.optional(),
+      file: file.optional(),
+      times: z.array(z.number()).optional().describe("时间点（iTime，秒），1 到 8 个，默认 [1.3]"),
+      rows: z
+        .array(
+          z.object({
+            label: z.string().optional().describe("写在这一行上面的字"),
+            params: z
+              .record(z.string(), z.union([z.string(), z.number(), z.boolean()]))
+              .optional()
+              .describe('这一行改哪些参数，例如 { "AUTO_PLAY": "0", "PROGRESS_VALUE": "0.45" }。只能改最外层的 const 和 #define，只影响这次拍'),
+            mouse: z.array(z.number()).optional().describe("[x, y]，0 到 1，左下角是原点，当成鼠标一直按在那里；不给就是没点过"),
+          }),
+        )
+        .optional()
+        .describe("1 到 4 行，默认一行、什么都不改"),
+      width: z.number().optional().describe("每一帧多宽（像素），128 到 1024，默认 320；拼起来超过 2000 像素会自动画小"),
+      aspect: z.number().optional().describe("宽 ÷ 高，默认和用户的预览画布一样"),
+      images: z
+        .record(
+          z.string(),
+          z.union([
+            z.string(),
+            z.null(),
+            z.object({
+              path: z.string(),
+              wrap: z.enum(["clamp", "repeat"]).optional(),
+              filter: z.enum(["linear", "nearest"]).optional(),
+            }),
+          ]),
+        )
+        .optional()
+        .describe('这次纹理槽放什么图：{ "0": "图片的绝对路径" }（clamp、linear），或 { "0": { "path", "wrap", "filter" } }；null 是空槽；没写的槽用界面上现在的'),
+    },
+    annotations: { readOnlyHint: true, openWorldHint: false },
+  },
+  (args) => call("shoot", args),
+);
+
 await server.connect(new StdioServerTransport());

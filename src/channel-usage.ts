@@ -1,7 +1,7 @@
 import { CHANNEL_COUNT } from "./renderer";
 
 /** 去掉 // 和 /* *\/ 注释（换成空格，不改行号），注释里写的 iChannel1 不算用到 */
-function stripComments(source: string): string {
+export function stripComments(source: string): string {
   return source.replace(/\/\*[\s\S]*?(?:\*\/|$)|\/\/[^\n]*/g, (m) => m.replace(/[^\n]/g, " "));
 }
 
