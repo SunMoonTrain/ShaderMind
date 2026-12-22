@@ -108,6 +108,7 @@ const el = {
   winMax: $<HTMLButtonElement>("win-max"),
   winClose: $<HTMLButtonElement>("win-close"),
   tabs: document.querySelector<HTMLElement>(".tabs")!,
+  sbPointer: $("sb-pointer"),
   sbCursor: $<HTMLButtonElement>("sb-cursor"),
   sbSelection: $("sb-selection"),
   sbIndent: $<HTMLButtonElement>("sb-indent"),
@@ -799,6 +800,8 @@ async function main(): Promise<void> {
       }
     }
     courseActive = true;
+    // 自由模式的画面藏起来了，鼠标离开的事件不一定来
+    el.sbPointer.hidden = true;
     channels.close();
     el.app.classList.add("course-active");
     renderer.stop();
@@ -1411,16 +1414,12 @@ async function main(): Promise<void> {
   // ------------------------------------------------------------ 播放控制
 
   /**
-   * 预览卡片的标题栏：标题、画布比例、读数（鼠标下的像素坐标、分辨率、fps、iTime）、暂停和归零。
+   * 预览卡片的标题栏：标题、画布比例、读数（分辨率、fps、iTime）、暂停和归零。
    * 课页的预览卡片有它自己的一份（course/view.ts），按钮管的是课页的时钟。
    */
   const head = previewHead({ title: "预览", onTogglePause: togglePause, onReset: resetTime });
   el.panePreview.prepend(head.el);
   head.extras.append(el.aspectControl);
-  const cursorReadout = document.createElement("span");
-  cursorReadout.className = "stat stat-cursor";
-  cursorReadout.title = "鼠标下的像素坐标（左下角为原点）与该像素中心的 vUV";
-  head.addStat(cursorReadout);
   head.addAction(channels.button);
 
   /** 暂停、归零（空格、Ctrl+R、命令面板）：课程模式里作用于课页的时钟（预览和目标窗口一起），不动自由模式的 */
@@ -1708,28 +1707,27 @@ async function main(): Promise<void> {
   el.canvas.addEventListener("pointermove", (event) => {
     const [x, y] = canvasPoint(event);
     renderer.pointerMove(x, y);
-    showCursorReadout(x, y);
+    showPointer(x, y);
   });
   el.canvas.addEventListener("pointerup", () => renderer.pointerUp());
   el.canvas.addEventListener("pointercancel", () => renderer.pointerUp());
-  el.canvas.addEventListener("pointerleave", () => head.el.classList.remove("hovering"));
+  el.canvas.addEventListener("pointerleave", () => (el.sbPointer.hidden = true));
 
   /**
-   * 预览标题栏里的读数：鼠标下那个像素的坐标（和 gl_FragCoord 一样左下角为原点，
+   * 底栏里的读数：鼠标下那个像素的坐标（和 gl_FragCoord 一样左下角为原点，
    * 该像素的 fragCoord 是它加 0.5），以及这个像素中心的 vUV。
    */
-  function showCursorReadout(x: number, y: number): void {
+  function showPointer(x: number, y: number): void {
     const w = el.canvas.width;
     const h = el.canvas.height;
     const px = Math.min(Math.floor(x * w), w - 1);
     const py = Math.min(Math.floor(y * h), h - 1);
     const u = ((px + 0.5) / w).toFixed(3);
     const v = ((py + 0.5) / h).toFixed(3);
-    // 坐标按画布尺寸的位数补齐（前面补空格），鼠标移动时读数的宽度不跳，右边的分辨率、fps、iTime 不会跟着晃
+    // 坐标按画布尺寸的位数补齐（前面补空格），鼠标移动时读数的宽度不跳
     const pad = (n: number, max: number) => String(n).padStart(String(max).length, " ");
-    cursorReadout.textContent = `px ${pad(px, w - 1)}, ${pad(py, h - 1)}  uv ${u}, ${v}`;
-    // 加在分辨率、fps、iTime 左边；标题栏放不下时才让它们让位（见 styles.css 的 .hovering）
-    head.el.classList.add("hovering");
+    el.sbPointer.textContent = `px ${pad(px, w - 1)}, ${pad(py, h - 1)}  uv ${u}, ${v}`;
+    el.sbPointer.hidden = false;
   }
 
   // ------------------------------------------------------------ 画布比例

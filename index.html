@@ -91,9 +91,10 @@
       </main>
 
       <div class="statusbar">
-        <!-- 左边：着色器语言版本；右边：行列号、缩进、字号 -->
+        <!-- 左边：着色器语言版本；右边：鼠标在画面上时的坐标、行列号、缩进、字号 -->
         <span class="sb-item sb-lang" title="着色器语言：GLSL ES 3.00（WebGL 2）">GLSL ES 3.00</span>
         <span class="sb-fill"></span>
+        <span class="sb-item sb-pointer" id="sb-pointer" title="鼠标下的像素坐标（左下角为原点）与该像素中心的 vUV" hidden></span>
         <button class="sb-item" id="sb-cursor" title="跳转到行 (Ctrl+G)">行 1，列 1</button>
         <span class="sb-item" id="sb-selection" hidden></span>
         <button class="sb-item" id="sb-indent" title="缩进设置">空格: 4</button>

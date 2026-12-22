@@ -758,22 +758,6 @@ button.explorer-row.active:hover { background: color-mix(in srgb, var(--accent) 
 .stat-fps .fps-low { color: var(--error); }
 .preview-controls { flex: none; display: flex; gap: var(--space-2); }
 .icon-btn.active { color: var(--text-primary); background: var(--bg-raised); }
-/*
- * 鼠标在画面上时（.hovering，main.ts 加）：鼠标下的像素坐标加在分辨率、fps、iTime 的左边，用一条细竖线隔开。
- * 标题栏放不下全部读数时（宽度是去掉内边距之后的，含画布比例那一栏）：先收 iTime；再窄就让三个读数都让位给坐标；
- * 再窄连坐标也不显示
- */
-.stat-cursor { display: none; white-space: pre; padding-right: var(--space-8); border-right: 1px solid var(--border); }
-@container (min-width: 440px) {
-  .preview-head.hovering .stat-cursor { display: inline; }
-}
-@container (min-width: 440px) and (max-width: 679px) {
-  .preview-head.hovering .stat-time { display: none; }
-}
-@container (min-width: 440px) and (max-width: 569px) {
-  .preview-head.hovering .stat-cursor { padding-right: 0; border-right: none; }
-  .preview-head.hovering .stat-res, .preview-head.hovering .stat-fps { display: none; }
-}
 /* 卡片窄了：先收 iTime，再收其余读数，播放控制一直留着（宽度是标题栏去掉内边距之后的） */
 @container (max-width: 306px) { .stat-time { display: none; } }
 @container (max-width: 212px) { .preview-stats { display: none; } }
@@ -1587,8 +1571,10 @@ button.explorer-row.active:hover { background: color-mix(in srgb, var(--accent) 
 button.sb-item:hover { background: var(--bg-hover); color: var(--text-primary); }
 .sb-fill { flex: 1; }
 .sb-item[hidden] { display: none; }
-/* 左边只有语言版本；右边是行列号、缩进、字号。都用次文字色 */
+/* 左边只有语言版本；右边是鼠标坐标、行列号、缩进、字号。都用次文字色 */
 .sb-lang { flex: none; cursor: default; }
+/* 鼠标在画面上时才有。数字用等宽、保留补位的空格，宽度不跳；窗口太窄时截它自己，不挤别的 */
+.sb-pointer { min-width: 0; overflow: hidden; font-family: var(--font-mono); white-space: pre; cursor: default; }
 
 /* ================================================================ 浮层通用 */
 

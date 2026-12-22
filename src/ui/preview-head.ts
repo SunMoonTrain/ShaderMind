@@ -9,8 +9,6 @@ export interface PreviewHead {
   readonly el: HTMLElement;
   /** 标题后面放别的控件（自由模式的画布比例） */
   readonly extras: HTMLElement;
-  /** 读数最前面再加一项（自由模式里鼠标下的像素坐标） */
-  addStat(node: HTMLElement): void;
   /** 读数和播放控制之间加一个按钮（自由模式的「纹理」） */
   addAction(node: HTMLElement): void;
   setStats(stats: FrameStats): void;
@@ -79,7 +77,6 @@ export function previewHead(options: PreviewHeadOptions): PreviewHead {
   return {
     el,
     extras,
-    addStat: (node) => stats.prepend(node),
     addAction: (node) => el.insertBefore(node, controls),
     setStats(s) {
       res.textContent = `${s.width}×${s.height}`;
