@@ -291,7 +291,7 @@ async function main(): Promise<void> {
   let aiAttachFrame = config.aiAttachFrame;
   let aiTranslateTarget = config.aiTranslateTarget;
   let formulaOpen = config.formulaOpen;
-  let formulaRect = config.formulaRect;
+  let formulaWindow = config.formulaWindow;
   let formulaPanelTab = config.formulaPanelTab;
   let explorerOpen = config.explorerOpen;
   let explorerWidth = config.explorerWidth;
@@ -361,7 +361,7 @@ async function main(): Promise<void> {
       aiAttachFrame,
       aiTranslateTarget,
       formulaOpen,
-      formulaRect,
+      formulaWindow,
       formulaPanelTab,
       settings,
       explorerOpen,
@@ -677,13 +677,11 @@ async function main(): Promise<void> {
         formula = new FormulaView({
           parent: el.app,
           toolbar: el.toolbar,
-          // 浮窗没拖过时靠着它放：自由模式是分隔条（盖在编辑器右边），课页是讲解右边那一块（盖在讲解上）
-          splitter: courseActive && course ? course.formulaAnchor : el.splitter,
           target: current,
-          panelRect: formulaRect,
+          panelRect: formulaWindow,
           panelTab: formulaPanelTab,
           setPanelRect: (rect) => {
-            formulaRect = rect;
+            formulaWindow = rect;
             scheduleSave();
           },
           setPanelTab: (tab) => {

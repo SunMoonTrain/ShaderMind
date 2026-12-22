@@ -112,6 +112,7 @@ interface FunctionInfo {
 
 /** 正在成形的一个节点 */
 interface Draft {
+  /** inputVar（灰标签）和 coordinate 都是输入类，区别是用没用到坐标 */
   kind: GraphNodeKind;
   /** 代码顺序；合并进来的版本也在这里 */
   versions: Version[];
@@ -276,8 +277,8 @@ class GraphBuilder implements TexEnv {
   private readonly macroDeps = new Map<string, Sink>();
   /** 内建输入：着色器头部注入的 uniform、in 变量，加上 mainImage 的坐标参数 */
   private readonly builtins = new Set<string>();
-  /** 只依赖它们（和常量）的变量是输入类 */
-  private readonly coordinates = new Set<string>([STATIC_UNIFORM]);
+  /** 每个像素不一样的输入（fragCoord、vUV）：它们自己，和用到它们的输入类变量，在图上是盒子 */
+  private readonly coordinates = new Set<string>();
   private readonly mutableGlobals = new Map<string, Sym>();
 
   private readonly scopes: Map<string, Sym>[] = [new Map(), new Map()];
@@ -356,7 +357,9 @@ class GraphBuilder implements TexEnv {
         const name: string = d.identifier.identifier;
         if (/"uniform"/.test(qualifiers)) this.builtins.add(name);
         else if (!/"const"/.test(qualifiers)) {
-          const sym: Sym = { name, type: this.printer.specifierType(list.specified_type.specifier), builtin: false };
+          const type = this.printer.specifierType(list.specified_type.specifier);
+          // 数组不能当成普通变量：探针插进去编译不过
+          const sym: Sym = { name, type: d.quantifier?.length ? `${type}[]` : type, builtin: false };
           this.mutableGlobals.set(name, sym);
           this.scopes[0].set(name, sym);
           this.current.set(sym, this.initialVersion(sym));
@@ -1006,7 +1009,7 @@ class GraphBuilder implements TexEnv {
       let ok = draft.kind === "variable";
       for (const version of draft.versions) {
         if (version.kind !== "value" || version.sink.helpers.size || version.sink.texture) ok = false;
-        for (const input of version.sink.inputs) if (!this.coordinates.has(input)) ok = false;
+        for (const input of version.sink.inputs) if (input !== STATIC_UNIFORM && !this.coordinates.has(input)) ok = false;
         for (const read of version.sink.reads) {
           const other = this.owner(read);
           if (other !== draft && !check(other)) ok = false;
@@ -1015,7 +1018,31 @@ class GraphBuilder implements TexEnv {
       memo.set(draft, ok);
       return ok;
     };
-    for (const draft of drafts) if (check(draft)) draft.kind = "inputVar";
+    const inputs = drafts.filter(check);
+    for (const draft of inputs) draft.kind = "inputVar";
+    // 直接或间接用到坐标的。输入类只依赖输入类，一轮一轮往外标，标到没有新的为止
+    let changed = true;
+    while (changed) {
+      changed = false;
+      for (const draft of inputs) {
+        if (draft.kind === "coordinate") continue;
+        if (!this.usesCoordinates(draft) && ![...this.depsOf(draft)].some((dep) => dep.kind === "coordinate")) continue;
+        draft.kind = "coordinate";
+        changed = true;
+      }
+    }
+  }
+
+  /** 直接用到的内建输入 */
+  private builtinsOf(draft: Draft): Set<string> {
+    const out = new Set<string>(draft.fn ? this.info.get(draft.fn)!.inputs : []);
+    draft.block?.sink.inputs.forEach((name) => out.add(name));
+    for (const version of draft.versions) version.sink.inputs.forEach((name) => out.add(name));
+    return out;
+  }
+
+  private usesCoordinates(draft: Draft): boolean {
+    return [...this.builtinsOf(draft)].some((name) => this.coordinates.has(name));
   }
 
   // ------------------------------------------------------------ 合并
@@ -1040,7 +1067,8 @@ class GraphBuilder implements TexEnv {
     const known = memo.get(draft);
     if (known !== undefined) return known;
     memo.set(draft, 0); // 函数互相调用是编不过的，但别在这里死循环
-    let value = 0;
+    // fragCoord、vUV 是最左边一列的盒子，用到它们的至少在第二列
+    let value = this.usesCoordinates(draft) ? 1 : 0;
     for (const dep of this.depsOf(draft)) {
       if (dep.kind !== "inputVar") value = Math.max(value, this.height(dep, memo) + 1);
     }
@@ -1049,8 +1077,8 @@ class GraphBuilder implements TexEnv {
   }
 
   /**
-   * 从最底层往上反复合并，直到一轮里没有变化。并进去只是不出盒子，名字留在公式里：
-   * mask、sh 是写代码的人起的名字，代入成 S(px, -px, d) 就只剩符号了。
+   * 从最底层往上反复合并，直到一轮里没有变化。并进去只是不出盒子，名字留在公式里，代入就只剩符号了。
+   * 能插进探针的不并：盒子里有它的预览图，并掉就看不见了。所以并的只有 int、bool、数组这些画不出来的。
    */
   private mergeShort(drafts: Draft[]): Draft[] {
     let boxes = drafts;
@@ -1062,7 +1090,7 @@ class GraphBuilder implements TexEnv {
       for (const draft of order) {
         if (draft.kind !== "variable") continue;
         const lines = draft.versions.filter((v) => !v.inline && !v.aside);
-        if (lines.length !== 1 || lines[0].kind !== "value" || lines[0].left) continue;
+        if (lines.length !== 1 || lines[0].kind !== "value" || lines[0].left || lines[0].probe?.site) continue;
         const users = boxes.filter((other) => other !== draft && other.kind !== "inputVar" && this.depsOf(other).has(draft));
         // 代码块的内容是逐行源码，代入不进去；块里读到的变量要留在图上
         if (users.length !== 1 || users[0].kind === "block" || users[0].kind === "function") continue;
@@ -1228,6 +1256,7 @@ class GraphBuilder implements TexEnv {
     const lines = this.lines(draft, seen);
     const asides = this.asideLines(draft, seen);
     const last = draft.versions.filter((v) => !v.inline && !v.aside && v.value).pop();
+    if (draft.kind === "output" && last) lines.probes = lines.probes.map((probe) => (probe === last.probe ? null : probe));
     return {
       ...none,
       tex: lines.tex,
@@ -1236,7 +1265,8 @@ class GraphBuilder implements TexEnv {
       where: asides.tex,
       whereNotes: asides.notes,
       whereProbes: asides.probes,
-      probe: last?.probe ?? null,
+      // 输出就是原画面，不当成 vec4 变量探
+      probe: draft.kind === "output" ? null : last?.probe ?? null,
     };
   }
 
@@ -1334,7 +1364,8 @@ class GraphBuilder implements TexEnv {
       let node = builtinNodes.get(name);
       if (!node) {
         const type = knownType(this.paramTypes.get(name) ?? this.lookup(name));
-        node = { id: `i:${name}`, kind: "builtin", label: name, type, notes: [], tex: [], texNotes: [], texProbes: [], where: [], whereNotes: [], whereProbes: [], probe: null, rows: [], deps: [], inputs: [], users: [], flows: [], flowProbes: [], flowTypes: [], layer: -1 };
+        const layer = this.coordinates.has(name) ? 0 : -1;
+        node = { id: `i:${name}`, kind: "builtin", label: name, type, notes: [], tex: [], texNotes: [], texProbes: [], where: [], whereNotes: [], whereProbes: [], probe: null, rows: [], deps: [], inputs: [], users: [], flows: [], flowProbes: [], flowTypes: [], layer };
         builtinNodes.set(name, node);
       }
       return node;
@@ -1363,11 +1394,7 @@ class GraphBuilder implements TexEnv {
     for (const draft of drafts) {
       const node = nodes.get(ids.get(draft)!)!;
       for (const dep of this.depsOf(draft)) link(node, nodes.get(ids.get(dep)!)!);
-      const direct = new Set<string>();
-      if (draft.fn) this.info.get(draft.fn)!.inputs.forEach((name) => direct.add(name));
-      if (draft.block) draft.block.sink.inputs.forEach((name) => direct.add(name));
-      for (const version of draft.versions) version.sink.inputs.forEach((name) => direct.add(name));
-      for (const name of direct) link(node, builtinNode(name));
+      for (const name of this.builtinsOf(draft)) link(node, builtinNode(name));
     }
 
     return { nodes: [...nodes.values(), ...builtinNodes.values()], top: ids.get(top)! };

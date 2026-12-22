@@ -47,7 +47,7 @@ describe("探针版代码", () => {
     expect(viz).toBeGreaterThan(0);
     expect(viz).toBeLessThan(code.indexOf("void mainImage"));
     const restored = code
-      .replace(/vec4 _viz\(float v\).*vec4 _viz\(vec3 v\) \{ return vec4\(v, 1\.0\); \} /, "")
+      .replace(/vec4 _viz\(float v\).*vec4 _viz\(vec4 v\) \{ return vec4\(v\.rgb, 1\.0\); \} /, "")
       .replace(" fragColor = _viz(d); return;", "");
     expect(restored).toBe(liquidGlass);
   });

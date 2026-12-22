@@ -13,8 +13,8 @@ export const versionSup = (version: number | string) => `^{\\textcolor{${VERSION
 /** 能展开成分段函数的 if 最多几条语句 */
 const PIECEWISE_MAX_STATEMENTS = 3;
 
-/** 能探针的类型。float 用色图，vec2 方向对应色相、长度对应亮度，vec3 直接当颜色 */
-const PROBE_TYPES = new Set(["float", "vec2", "vec3"]);
+/** 能探针的类型：都能画成一张图。vec3、vec4 直接当颜色（vec4 只看 rgb） */
+const PROBE_TYPES = new Set(["float", "vec2", "vec3", "vec4"]);
 export const isProbeType = (type: string) => PROBE_TYPES.has(type);
 
 /** 预处理指令：换行续接的算同一条 */

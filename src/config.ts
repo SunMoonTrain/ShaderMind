@@ -37,8 +37,11 @@ export interface AppConfig extends ExplorerConfig {
   aiTranslateTarget: UnityTarget;
   /** 公式浮窗开着没有 */
   formulaOpen: boolean;
-  /** 公式浮窗的位置和大小；没有拖过时是 null，打开时按当时的窗口算一个默认位置 */
-  formulaRect: FormulaRect | null;
+  /**
+   * 公式浮窗的位置和大小；没有拖过时是 null，默认贴着主窗口底边。
+   * 0.3.5 以前存在 formulaRect 里，那是竖窗口的位置，不再读
+   */
+  formulaWindow: FormulaRect | null;
   /** 公式浮窗显示哪个页签 */
   formulaPanelTab: FormulaTab;
   /** 编辑器外观与行为设置 */
@@ -59,7 +62,7 @@ export function defaultConfig(): AppConfig {
     aiAttachFrame: false,
     aiTranslateTarget: "object",
     formulaOpen: false,
-    formulaRect: null,
+    formulaWindow: null,
     formulaPanelTab: "graph",
     settings: { ...DEFAULT_SETTINGS },
     ...sanitizeExplorer({}),
@@ -142,7 +145,7 @@ function sanitize(value: unknown): AppConfig {
     aiAttachFrame: raw.aiAttachFrame === true,
     aiTranslateTarget: raw.aiTranslateTarget === "fullscreen" ? "fullscreen" : "object",
     formulaOpen: raw.formulaOpen === true,
-    formulaRect: sanitizeRect(raw.formulaRect),
+    formulaWindow: sanitizeRect(raw.formulaWindow),
     formulaPanelTab: raw.formulaPanelTab === "rows" ? "rows" : "graph",
     settings: sanitizeSettings(raw.settings),
     ...sanitizeExplorer(raw),

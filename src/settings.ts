@@ -201,8 +201,11 @@ export const AI_CAPTURE_WIDTH_RANGE = { min: 128, max: 1568 };
 export const AI_CAPTURE_QUALITY_RANGE = { min: 0.5, max: 0.95 };
 /** AI 助手面板占编辑区高度的比例（拖动面板上沿调整，和分栏比例一样存在配置里） */
 export const AI_PANEL_RATIO = { min: 0.15, max: 0.7, default: 0.38 };
-/** 公式浮窗的大小：最小值和默认值（像素） */
-export const FORMULA_WINDOW = { minWidth: 300, minHeight: 280, width: 460, height: 640 };
+/**
+ * 公式浮窗（像素）。拖动时不能小于 minWidth × minHeight；没拖过时贴着主窗口底边，左、右、下各留 margin，
+ * 高度是主窗口的 heightRatio，但不小于 defaultMinHeight。宽度不到 sideBySide 时，依赖图的内容面板从右边放到图的下面
+ */
+export const FORMULA_WINDOW = { minWidth: 300, minHeight: 280, margin: 24, heightRatio: 0.4, defaultMinHeight: 360, sideBySide: 640 };
 
 /** 公式浮窗的位置和大小（像素，相对主窗口左上角） */
 export interface FormulaRect {

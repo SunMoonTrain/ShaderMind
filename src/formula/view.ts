@@ -30,8 +30,6 @@ export interface FormulaHost {
   parent: HTMLElement;
   /** 工具栏：浮窗不盖住它 */
   toolbar: HTMLElement;
-  /** 浮窗没拖过时的默认位置靠着它（在它左边）：自由模式是分隔条，课页是讲解右边那一块 */
-  splitter: HTMLElement;
   /** 一开始看着的代码 */
   target: FormulaTarget;
   panelRect: FormulaRect | null;
@@ -76,7 +74,6 @@ export class FormulaView {
     this.panel = new FormulaPanel({
       parent: host.parent,
       toolbar: host.toolbar,
-      splitter: host.splitter,
       rect: host.panelRect,
       tab: host.panelTab,
       renderTex: (target, tex) => this.renderTex(target, tex),

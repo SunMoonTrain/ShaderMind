@@ -166,8 +166,6 @@ export class CourseView {
   private readonly observer: ResizeObserver;
   /** 公式视图在课页上看的：编辑器里的代码和预览（不看目标窗口的参考答案） */
   private readonly formula: FormulaTarget;
-  /** 公式浮窗没拖过时，默认放在它左边：题目、编辑器和预览那一块（浮窗就盖在讲解上） */
-  readonly formulaAnchor: HTMLElement;
 
   private source: CourseSource | null = null;
   private sourceKey = "";
@@ -329,9 +327,7 @@ export class CourseView {
       onCursor: (info) => host.onCursor(info),
     });
 
-    // 公式视图只看编辑器里的代码，探针画在预览上；「检查」判的还是编辑器里的代码，不受探针影响。
-    // 浮窗没拖过时默认放在右边这一块的左边，也就是盖在讲解上（讲解能收起来），编辑器和预览都露着
-    this.formulaAnchor = work;
+    // 公式视图只看编辑器里的代码，探针画在预览上；「检查」判的还是编辑器里的代码，不受探针影响
     this.formula = {
       getSource: () => this.editor.getSource(),
       cursor: () => this.editor.view.state.selection.main.head,

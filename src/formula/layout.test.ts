@@ -27,7 +27,8 @@ const node = (id: string, layer: number, deps: string[] = [], inputs: string[] =
   layer,
 });
 
-const width = (n: GraphNode) => n.label.length * 8 + 20;
+/** 函数盒子只有名字，矮一些；其余的带图 */
+const size = (n: GraphNode) => ({ width: n.label.length * 8 + 20, height: n.kind === "function" ? BOX_HEIGHT : 100 });
 
 function expectNoOverlap(layout: GraphLayout): void {
   const placed = [...layout.nodes.values()];
@@ -42,22 +43,23 @@ function expectNoOverlap(layout: GraphLayout): void {
 }
 
 describe("布局", () => {
-  it("高的层在上面，同一层一样高，叶子在最下面，灰标签在叶子下面", () => {
+  it("高的层在右边，同一层在一列，叶子在最左边，灰标签在图的下方", () => {
     const graph: Graph = { top: "a", nodes: [node("a", 2, ["b", "c"]), node("b", 1, ["d"]), node("c", 1, ["d"]), node("d", 0), node("x", -1)] };
-    const { nodes } = layoutGraph(graph, width);
-    expect(nodes.get("a")!.y).toBeLessThan(nodes.get("b")!.y);
-    expect(nodes.get("b")!.y).toBe(nodes.get("c")!.y);
-    expect(nodes.get("c")!.y).toBeLessThan(nodes.get("d")!.y);
-    expect(nodes.get("d")!.y + BOX_HEIGHT).toBeLessThan(nodes.get("x")!.y);
+    const { nodes } = layoutGraph(graph, size);
+    const right = (id: string) => nodes.get(id)!.x + nodes.get(id)!.width;
+    expect(right("d")).toBeLessThan(nodes.get("b")!.x);
+    expect(nodes.get("b")!.x).toBe(nodes.get("c")!.x);
+    expect(right("c")).toBeLessThan(nodes.get("a")!.x);
+    for (const id of ["a", "b", "c", "d"]) expect(nodes.get(id)!.y + nodes.get(id)!.height).toBeLessThan(nodes.get("x")!.y);
   });
 
-  it("连线从上面盒子的底边到下面盒子的顶边", () => {
+  it("连线从依赖的右边到使用者的左边", () => {
     const graph: Graph = { top: "a", nodes: [node("a", 1, ["b"]), node("b", 0)] };
-    const { nodes, edges } = layoutGraph(graph, width);
+    const { nodes, edges } = layoutGraph(graph, size);
     expect(edges).toHaveLength(1);
     const numbers = edges[0].path.match(/-?\d+(\.\d+)?/g)!.map(Number);
-    expect(numbers[1]).toBe(nodes.get("a")!.y + BOX_HEIGHT);
-    expect(numbers[numbers.length - 1]).toBe(nodes.get("b")!.y);
+    expect(numbers[0]).toBe(nodes.get("b")!.x + nodes.get("b")!.width);
+    expect(numbers[numbers.length - 2]).toBe(nodes.get("a")!.x);
   });
 
   it("重心排序：明显能理顺的交叉会被理顺", () => {
@@ -66,16 +68,16 @@ describe("布局", () => {
       top: "t",
       nodes: [node("t", 2, ["a1", "a2"]), node("a1", 1, ["b2"]), node("a2", 1, ["b1"]), node("b1", 0), node("b2", 0)],
     };
-    const { nodes } = layoutGraph(graph, width);
-    const left = (id: string) => nodes.get(id)!.x;
-    expect(Math.sign(left("a1") - left("a2"))).toBe(Math.sign(left("b2") - left("b1")));
+    const { nodes } = layoutGraph(graph, size);
+    const top = (id: string) => nodes.get(id)!.y;
+    expect(Math.sign(top("a1") - top("a2"))).toBe(Math.sign(top("b2") - top("b1")));
   });
 
   it("交叉计数", () => {
-    const b = [{ order: 0, downs: [] }, { order: 1, downs: [] }];
-    const crossed = [[{ order: 0, downs: [b[1]] }, { order: 1, downs: [b[0]] }], b];
+    const b = [{ order: 0, rights: [] }, { order: 1, rights: [] }];
+    const crossed = [[{ order: 0, rights: [b[1]] }, { order: 1, rights: [b[0]] }], b];
     expect(countCrossings(crossed)).toBe(1);
-    const straight = [[{ order: 0, downs: [b[0]] }, { order: 1, downs: [b[1]] }], b];
+    const straight = [[{ order: 0, rights: [b[0]] }, { order: 1, rights: [b[1]] }], b];
     expect(countCrossings(straight)).toBe(0);
   });
 
@@ -84,20 +86,19 @@ describe("布局", () => {
       top: "a",
       nodes: [node("a", 2, ["b", "c", "d"]), node("b", 1, ["e"]), node("c", 1, ["e"]), node("d", 0), node("e", 0)],
     };
-    const { nodes, edges } = layoutGraph(graph, width);
+    const { nodes, edges } = layoutGraph(graph, size);
     const edge = edges.find((e) => e.to === "d" && e.from === "a")!;
-    // 经过 b、c 那一层时是竖直的一段：L x y，x 不能落在盒子里
-    const through = /L (-?[\d.]+) /.exec(edge.path)!;
-    const x = Number(through[1]);
+    // 经过 b、c 那一列时是水平的一段：L x y（第一个 L 是从 d 走到列边上），y 不能落在盒子里
+    const y = Number([...edge.path.matchAll(/L (-?[\d.]+) (-?[\d.]+)/g)][1][2]);
     for (const id of ["b", "c"]) {
       const box = nodes.get(id)!;
-      expect(x < box.x || x > box.x + box.width, `线穿过了 ${id}`).toBe(true);
+      expect(y < box.y || y > box.y + box.height, `线穿过了 ${id}`).toBe(true);
     }
   });
 
   it("灰标签太多时折行，不把图撑宽", () => {
     const labels = Array.from({ length: 40 }, (_, i) => node(`label${i}`, -1));
-    const { nodes, width: total } = layoutGraph({ top: "a", nodes: [node("a", 0), ...labels] }, width);
+    const { nodes, width: total } = layoutGraph({ top: "a", nodes: [node("a", 0), ...labels] }, size);
     expect(new Set(labels.map((l) => nodes.get(l.id)!.y)).size).toBeGreaterThan(1);
     expect(total).toBeLessThan(400);
   });
@@ -105,7 +106,7 @@ describe("布局", () => {
   it("液态玻璃：盒子和灰标签都不重叠", () => {
     const outcome = buildFormula(liquidGlass);
     if (!outcome.ok || !outcome.skeleton?.graph) throw new Error("没有图");
-    const layout = layoutGraph(outcome.skeleton.graph, width);
+    const layout = layoutGraph(outcome.skeleton.graph, size);
     expectNoOverlap(layout);
     expect(layout.nodes.size).toBe(outcome.skeleton.graph.nodes.length);
     expect(layout.edges.length).toBe(outcome.skeleton.graph.nodes.reduce((sum, n) => sum + n.deps.length, 0));

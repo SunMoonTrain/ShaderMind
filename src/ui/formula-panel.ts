@@ -11,8 +11,6 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: 
 }
 
 const HINT_MS = 2500;
-/** 默认位置离分隔条、工具栏的距离：比阴影宽，阴影不会落到预览上，看颜色不受影响 */
-const DEFAULT_GAP = 24;
 const GRIPS = ["n", "s", "e", "w", "ne", "nw", "se", "sw"] as const;
 
 const clamp = (value: number, min: number, max: number) => Math.max(min, Math.min(value, max));
@@ -22,8 +20,6 @@ export interface FormulaPanelOptions {
   parent: HTMLElement;
   /** 工具栏：浮窗不盖住它，否则窗口按钮和命令面板就点不到了 */
   toolbar: HTMLElement;
-  /** 分隔条：默认靠在它左边，预览露在外面，探针的效果看得见 */
-  splitter: HTMLElement;
   /** 上次的位置和大小；没有拖过时是 null */
   rect: FormulaRect | null;
   tab: FormulaTab;
@@ -49,8 +45,10 @@ export class FormulaPanel {
   private readonly hintEl: HTMLElement;
   private readonly count: HTMLElement;
   private readonly rowEls = new Map<number, HTMLElement>();
-  private readonly onWindowResize = () => this.applyRect(this.fitted(this.rect));
+  private readonly onWindowResize = () => this.applyRect(this.fitted(this.dragged ? this.rect : this.defaultRect()));
   private rect: FormulaRect;
+  /** 用户拖过、改过大小：位置归他管。没有的话主窗口变了大小，浮窗跟着贴回底边 */
+  private dragged: boolean;
   private tab: FormulaTab;
   private assignCount = 0;
   private activeId: number | null = null;
@@ -59,6 +57,7 @@ export class FormulaPanel {
 
   constructor(private readonly options: FormulaPanelOptions) {
     this.tab = options.tab;
+    this.dragged = options.rect !== null;
     this.rect = options.rect ?? this.defaultRect();
 
     const root = el("aside", "formula-panel");
@@ -117,14 +116,11 @@ export class FormulaPanel {
     return this.options.toolbar.getBoundingClientRect().bottom;
   }
 
+  /** 贴着主窗口底边的一条：图是从左到右的，要宽 */
   private defaultRect(): FormulaRect {
-    const { width, height } = FORMULA_WINDOW;
-    return {
-      x: this.options.splitter.getBoundingClientRect().left - width - DEFAULT_GAP,
-      y: this.top + DEFAULT_GAP,
-      width,
-      height: Math.min(height, window.innerHeight - this.top - 2 * DEFAULT_GAP),
-    };
+    const { margin, heightRatio, defaultMinHeight } = FORMULA_WINDOW;
+    const height = Math.max(window.innerHeight * heightRatio, defaultMinHeight);
+    return { x: margin, y: window.innerHeight - margin - height, width: window.innerWidth - 2 * margin, height };
   }
 
   /** 整个窗口都留在界面里：主窗口缩小之后、上次的位置放不下时都靠这里 */
@@ -165,6 +161,7 @@ export class FormulaPanel {
     this.root.style.top = `${rect.y}px`;
     this.root.style.width = `${rect.width}px`;
     this.root.style.height = `${rect.height}px`;
+    this.root.classList.toggle("narrow", rect.width < FORMULA_WINDOW.sideBySide);
   }
 
   /** 按住 handle 拖动。松手才存配置：拖动过程中每一帧都存没有意义 */
@@ -180,6 +177,9 @@ export class FormulaPanel {
         handle.removeEventListener("pointermove", onMove);
         handle.removeEventListener("pointerup", onUp);
         handle.removeEventListener("pointercancel", onUp);
+        const moved = (["x", "y", "width", "height"] as const).some((key) => this.rect[key] !== start[key]);
+        if (!moved) return;
+        this.dragged = true;
         this.options.onRect(this.rect);
       };
       handle.addEventListener("pointermove", onMove);

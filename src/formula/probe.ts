@@ -2,7 +2,7 @@ import type { ProbeTarget, Skeleton } from "./model";
 
 /**
  * 探针的显示函数。float：固定范围 -1..1 的发散色图（负蓝、零白、正红），零线是一条约两像素宽的黑线；
- * vec2：方向对应色相（+x 红、+y 黄绿、-x 青、-y 紫），长度对应亮度，长度 1 以上满亮度；vec3：直接当颜色。
+ * vec2：方向对应色相（+x 红、+y 黄绿、-x 青、-y 紫），长度对应亮度，长度 1 以上满亮度；vec3：直接当颜色；vec4 只看 rgb。
  *
  * 名字不能叫 __viz：WebGL 不允许标识符里有连续两个下划线（实测报 reserved as possible future keywords）。
  *
@@ -27,6 +27,7 @@ function vizSource(name: string): string {
     "return vec4(c * min(l, 1.0), 1.0);",
     "}",
     `vec4 ${name}(vec3 v) { return vec4(v, 1.0); }`,
+    `vec4 ${name}(vec4 v) { return vec4(v.rgb, 1.0); }`,
   ].join(" ");
 }
 

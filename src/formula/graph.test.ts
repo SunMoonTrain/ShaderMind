@@ -30,7 +30,7 @@ const boxes = (graph: Graph) => graph.nodes.filter((n) => n.layer >= 0).map((n) 
 const grays = (graph: Graph) => graph.nodes.filter((n) => n.layer < 0).map((n) => n.label).sort();
 /** 去掉只为了折行加的东西，比较起来容易 */
 const plain = (tex: string) => tex.replace(/\\,\\allowbreak /g, " ").replace(/,\\allowbreak /g, ", ").replace(/\{|\}/g, "");
-/** 不会被判成输入、也不会被合并的式子（依赖 iTime，运算超过上限） */
+/** 不会被判成输入的式子（依赖 iTime）。vec4 能探针，所以也不会被合并 */
 const LONG = "vec4(iTime) * 2.0 * 3.0 * 4.0 * 5.0";
 /** wrap 之后代码的行号：第 1 行是 before，第 2 行是函数头，函数体从第 3 行开始 */
 const lineOf = (bodyLine: number) => bodyLine + 2;
@@ -76,10 +76,12 @@ describe("液态玻璃", () => {
     ]);
   });
 
-  it("sh、mask 并进了 col：名字留在公式里，式子列在下面", () => {
-    expect(get(graph, "col").where.map(plain)).toEqual(["\\mathrmsh = \\mathrmsdGlass(p + (0, 0.06))", "\\mathrmmask = S(\\mathrmpx, -\\mathrmpx, d)"]);
-    expect(get(graph, "glass").where.map(plain)[0]).toContain("\\mathrmband = \\mathrme^");
-    expect(get(graph, "p").where).toEqual([]);
+  it("sh、mask、band 能探针，各有自己的盒子，没有东西并在「其中」里", () => {
+    expect(plain(get(graph, "sh").tex[0])).toBe("\\mathrmsh = \\mathrmsdGlass(p + (0, 0.06))");
+    expect(plain(get(graph, "mask").tex[0])).toBe("\\mathrmmask = S(\\mathrmpx, -\\mathrmpx, d)");
+    expect(plain(get(graph, "band").tex[0])).toContain("\\mathrmband = \\mathrme^");
+    expect(depsOf(graph, "col")).toEqual(["bg", "glass", "mask", "sh", "uv"]);
+    for (const node of graph.nodes) expect(node.where, node.label).toEqual([]);
   });
 
   it("glass 是一串 +=：按项分行，band 留着名字", () => {
@@ -102,12 +104,11 @@ describe("液态玻璃", () => {
     expect(rows.filter((r) => r.kind === "assign").map((r) => (r as AssignRow).name)).toEqual(["c", "disp", "sp", "refr", "c"]);
   });
 
-  it("sdGlass 和 bg 各只有一个盒子；sh 短且只被 col 用，并进了 col", () => {
+  it("sdGlass 和 bg 各只有一个盒子", () => {
     expect(graph.nodes.filter((n) => n.label === "sdGlass")).toHaveLength(1);
     expect(graph.nodes.filter((n) => n.label === "bg")).toHaveLength(1);
-    expect(usersOf(graph, "sdGlass")).toEqual(["col", "d", "n"]);
+    expect(usersOf(graph, "sdGlass")).toEqual(["d", "n", "sh"]);
     expect(usersOf(graph, "bg")).toEqual(["col", LOOP]);
-    for (const merged of ["sh", "band", "mask"]) expect(find(graph, merged)).toBeUndefined();
   });
 
   it("只有代码块用的 k 不并：块内是逐行源码，代入不进去", () => {
@@ -115,14 +116,19 @@ describe("液态玻璃", () => {
     expect(usersOf(graph, "k")).toEqual([LOOP]);
   });
 
-  it("依赖 iTime、iMouse 的 center 和 p 是盒子，只依赖坐标和常量的是灰标签", () => {
+  it("坐标是盒子：fragCoord 在最左边一列，uv 紧跟着；整个画面都一样的 px、scale 还是灰标签", () => {
     expect(get(graph, "center").kind).toBe("variable");
     expect(get(graph, "p").kind).toBe("variable");
-    expect(grays(graph)).toEqual(["L", "e", "fragCoord", "iMouse", "iResolution", "iTime", "px", "scale", "uv"].sort());
-    expect(get(graph, "uv").kind).toBe("inputVar");
+    expect(grays(graph)).toEqual(["L", "e", "iMouse", "iResolution", "iTime", "px", "scale"].sort());
+    expect(get(graph, "px").kind).toBe("inputVar");
     expect(get(graph, "iTime").kind).toBe("builtin");
+    expect(get(graph, "uv").kind).toBe("coordinate");
+    expect(get(graph, "fragCoord")).toMatchObject({ kind: "builtin", layer: 0, deps: [] });
+    expect(get(graph, "uv").layer).toBe(1);
     expect(inputsOf(graph, "center")).toEqual(["iMouse", "iResolution", "iTime", "scale"]);
-    expect(inputsOf(graph, "uv")).toEqual(["fragCoord", "iResolution", "scale"]);
+    expect(depsOf(graph, "uv")).toEqual(["fragCoord"]);
+    expect(inputsOf(graph, "uv")).toEqual(["iResolution", "scale"]);
+    expect(depsOf(graph, "p")).toEqual(["center", "uv"]);
   });
 
   it("center 的 if 展开成分段函数", () => {
@@ -180,13 +186,12 @@ describe("源码注释", () => {
     expect(texNotes).toEqual([["轻微磨砂 + 提亮"], [], [], ["高光：对角光源照亮的边缘 + 内侧柔光"], [], ["顶部整体的柔和反光"]]);
   });
 
-  it("同一段注释在一个盒子里只出现一次：n 的两行、glass 的 band", () => {
+  it("同一段注释在一个盒子里只出现一次：n 的两行", () => {
     expect(get(graph, "n").texNotes).toEqual([["SDF 梯度 = 向外的法线方向"], []]);
-    expect(get(graph, "glass").whereNotes).toEqual([[]]);
   });
 
-  it("换一个盒子还会出现：spec 和 glass 都在「高光」这一段", () => {
-    expect(get(graph, "spec").texNotes[0]).toEqual(["高光：对角光源照亮的边缘 + 内侧柔光"]);
+  it("换一个盒子还会出现：spec、band 和 glass 都在「高光」这一段", () => {
+    for (const label of ["spec", "band"]) expect(get(graph, label).texNotes[0]).toEqual(["高光：对角光源照亮的边缘 + 内侧柔光"]);
   });
 
   it("代码块：循环上面的注释显示在开头，块内的行不再重复", () => {
@@ -205,8 +210,8 @@ describe("源码注释", () => {
   });
 
   it("其中：并进来的变量带自己的注释", () => {
-    const merged = graphBody(`// 外面\nvec4 a = ${LONG};\n\nfloat m = iTime * 0.5; // 系数\nfragColor = a * m;`);
-    expect(get(merged, "fragColor").where.map(plain)).toEqual(["m = 0.5 \\mathrmiTime"]);
+    const merged = graphBody(`// 外面\nvec4 a = ${LONG};\n\nint m = iFrame * 2; // 系数\nfragColor = a * float(m);`);
+    expect(get(merged, "fragColor").where.map(plain)).toEqual(["m = 2 \\mathrmiFrame"]);
     expect(get(merged, "fragColor").whereNotes).toEqual([["系数"]]);
   });
 
@@ -296,15 +301,15 @@ describe("探针", () => {
     expect(get(graph, "scale").probe?.key).toBe("scale#1");
   });
 
-  it("其中的短变量也能探", () => {
-    expect(keys(get(graph, "col").whereProbes)).toEqual(["sh#1", "mask#1"]);
+  it("原来并在「其中」里的短变量，自己的盒子能探", () => {
+    for (const label of ["sh", "mask", "band"]) expect(get(graph, label).probe?.site).toBeTruthy();
   });
 
   it("按项分行：每一项看加到这一项为止的结果，没写完一个版本的项没有按钮", () => {
     expect(keys(get(graph, "glass").texProbes)).toEqual([null, "glass#1", "glass#2", "glass#3", "glass#4", "glass#5"]);
   });
 
-  it("探不了的：vec4、函数、内建输入", () => {
+  it("探不了的：函数、内建输入。输出就是原画面，也不当成 vec4 变量探", () => {
     for (const label of ["fragColor", "sdGlass", "bg", "iTime"]) expect(get(graph, label).probe).toBeNull();
     expect(keys(get(graph, "fragColor").texProbes)).toEqual([null]);
     expect(keys(get(graph, "sdGlass").texProbes)).toEqual([null]);
@@ -461,9 +466,9 @@ describe("公式的写法", () => {
   });
 
   it("并进来的变量读几次都只列一遍，公式里写名字", () => {
-    const graph = graphBody("float a = iTime * 2.0;\nfragColor = vec4(a, a, a, 1.0);");
+    const graph = graphBody("int a = iFrame * 2;\nfragColor = vec4(a, a, a, 1.0);");
     expect(plain(get(graph, "fragColor").tex[0])).toBe("\\mathrmfragColor = (a, a, a, 1)");
-    expect(get(graph, "fragColor").where.map(plain)).toEqual(["a = 2 \\mathrmiTime"]);
+    expect(get(graph, "fragColor").where.map(plain)).toEqual(["a = 2 \\mathrmiFrame"]);
     expectRenders(graph);
   });
 
@@ -504,12 +509,12 @@ describe("公式的写法", () => {
     expect(plain(tex[0]).startsWith("a^\\textcolor#888888(1) = \\mathrmmix(")).toBe(true);
     expect(plain(tex[1])).toBe("a = (1 - \\mathrme^-1.2 a^\\textcolor#888888(1))^0.85");
     const short = graphBody(`float b = iTime * 2.0 * 3.0 * 4.0 * 5.0;\nfloat a = fragCoord.x;\na = exp(a) * b;\nfragColor = vec4(a * a, b * b, a, b);`);
-    expect(plain(get(short, "fragColor").where[0])).toContain("\\mathrme^\\mathrmfragCoord_x");
+    expect(plain(get(short, "a").tex[0])).toContain("\\mathrme^\\mathrmfragCoord_x");
   });
 
   it("短的中间版本照样代入", () => {
     const graph = graphBody("vec4 a = vec4(iTime);\na = a * 2.0;\na = a + 1.0;\nfragColor = vec4(a.xy, a.zw);");
-    expect(get(graph, "fragColor").where.map(plain)).toEqual(["a = 2 \\mathrmvec4(\\mathrmiTime) + 1"]);
+    expect(get(graph, "a").tex.map(plain)).toEqual(["a = 2 \\mathrmvec4(\\mathrmiTime) + 1"]);
   });
 
   it("分段函数每一段自己占一行：没写的那段代入之前的值，不算总长", () => {
@@ -553,8 +558,8 @@ describe("起点：fragColor 走自己的赋值链", () => {
   it("参数不叫 fragColor、fragCoord 也一样", () => {
     const graph = graphOf("void mainImage(out vec4 result, in vec2 at) { vec2 uv = at / iResolution.xy; result = vec4(uv, 0.0, 1.0); }");
     expect(get(graph, "result").kind).toBe("output");
-    expect(get(graph, "at").kind).toBe("builtin");
-    expect(get(graph, "uv").kind).toBe("inputVar");
+    expect(get(graph, "at")).toMatchObject({ kind: "builtin", layer: 0 });
+    expect(get(graph, "uv").kind).toBe("coordinate");
   });
 
   it("没写 fragColor：顶层盒子还在，没有公式", () => {
@@ -584,7 +589,10 @@ describe("内建输入和输入类", () => {
     const graph = graphBody(
       "float a = 2.0;\nvec2 b = fragCoord * a;\nvec2 c = b / iResolution.xy;\nfloat t = iTime * 2.0 * 3.0 * 4.0 * 5.0;\nvec2 d = c * t + c * t + c * t;\nfragColor = vec4(d, t, 1.0);",
     );
-    expect(grays(graph)).toEqual(["a", "b", "c", "fragCoord", "iResolution", "iTime"]);
+    expect(grays(graph)).toEqual(["a", "iResolution", "iTime"]);
+    // 直接用到坐标的 b、隔着 b 用到的 c，都是坐标
+    for (const label of ["b", "c"]) expect(get(graph, label).kind).toBe("coordinate");
+    expectLayered(graph);
     expect(get(graph, "t").kind).toBe("variable");
     expect(get(graph, "d").kind).toBe("variable");
   });
@@ -606,48 +614,68 @@ describe("内建输入和输入类", () => {
     expect(usersOf(graph, "iTime")).toEqual(["a"]);
   });
 
-  it("vUV 和 fragCoord 是一回事", () => {
+  it("vUV 和 fragCoord 是一回事；代码里没用到的不出现", () => {
     const graph = graphBody("vec2 a = vUV * 2.0;\nfragColor = vec4(a, 0.0, 1.0);");
-    expect(get(graph, "a").kind).toBe("inputVar");
-    expect(get(graph, "vUV").kind).toBe("builtin");
+    expect(get(graph, "a").kind).toBe("coordinate");
+    expect(get(graph, "vUV")).toMatchObject({ kind: "builtin", layer: 0 });
+    expect(find(graph, "fragCoord")).toBeUndefined();
+  });
+
+  it("画不出图的坐标变量（ivec2）也是盒子，不并进别的盒子", () => {
+    const graph = graphBody("ivec2 cell = ivec2(fragCoord);\nfragColor = vec4(cell, 0, 1);");
+    expect(get(graph, "cell").kind).toBe("coordinate");
+    expect(depsOf(graph, "fragColor")).toEqual(["cell"]);
   });
 });
 
-describe("合并只被用一次的短变量", () => {
-  const expression = (ops: number) => ["iTime", "iTime + 1.0", "iTime + 1.0 + 1.0", "iTime + 1.0 + 1.0 + 1.0", "iTime + 1.0 + 1.0 + 1.0 + 1.0"][ops];
+describe("合并只被用一次的短变量（画不出图的才并）", () => {
+  const expression = (ops: number) => `iFrame${" + 1".repeat(ops)}`;
+
+  it("能探针的再短也不并：并掉就没有地方放它的图了", () => {
+    for (const type of ["float", "vec2", "vec3", "vec4"]) {
+      expect(get(graphBody(`${type} a = ${type}(iTime);\nfragColor = vec4(a.x);`.replace("a.x", type === "float" ? "a" : "a.x")), "a").kind).toBe("variable");
+    }
+  });
+
+  it("类型合格、但插不进探针的，照样并", () => {
+    // 第一个参数不是 vec4 时全都插不进
+    const graph = graphOf("void mainImage(out vec3 c, in vec2 p) { float a = iTime; c = vec3(a); }");
+    expect(find(graph, "a")).toBeUndefined();
+    expect(get(graph, "c").where).toHaveLength(1);
+  });
 
   it(`二元运算和函数调用之和不超过 ${MERGE_MAX_OPS} 才算短`, () => {
-    const merged = graphBody(`float a = ${expression(MERGE_MAX_OPS)};\nfragColor = vec4(a);`);
+    const merged = graphBody(`int a = ${expression(MERGE_MAX_OPS)};\nfragColor = vec4(a);`);
     expect(find(merged, "a")).toBeUndefined();
-    const kept = graphBody(`float a = ${expression(MERGE_MAX_OPS + 1)};\nfragColor = vec4(a);`);
+    const kept = graphBody(`int a = ${expression(MERGE_MAX_OPS + 1)};\nfragColor = vec4(a);`);
     expect(get(kept, "a").kind).toBe("variable");
   });
 
-  it("函数调用也算：sin(cos(tan(x))) 是 3 个，再加一个就不并", () => {
-    expect(find(graphBody("float a = sin(cos(tan(iTime)));\nfragColor = vec4(a);"), "a")).toBeUndefined();
-    expect(get(graphBody("float a = sin(cos(tan(exp(iTime))));\nfragColor = vec4(a);"), "a").kind).toBe("variable");
+  it("函数调用也算：int(sin(cos(x))) 是 3 个，再加一个就不并", () => {
+    expect(find(graphBody("int a = int(sin(cos(iTime)));\nfragColor = vec4(a);"), "a")).toBeUndefined();
+    expect(get(graphBody("int a = int(sin(cos(tan(iTime))));\nfragColor = vec4(a);"), "a").kind).toBe("variable");
   });
 
   it("「用一次」按盒子数算：一个盒子读两次也并，两个盒子各读一次不并", () => {
-    const once = graphBody("float a = iTime * 2.0;\nfragColor = vec4(a, a, a, 1.0);");
+    const once = graphBody("int a = iFrame * 2;\nfragColor = vec4(a, a, a, 1.0);");
     expect(find(once, "a")).toBeUndefined();
-    const twice = graphBody(`float a = iTime * 2.0;\nfloat b = a + ${expression(4)};\nfloat c = a + ${expression(4)};\nfragColor = vec4(b, c, 0.0, 1.0);`);
+    const twice = graphBody(`int a = iFrame * 2;\nint b = a + ${expression(4)};\nint c = a + ${expression(4)};\nfragColor = vec4(b, c, 0.0, 1.0);`);
     expect(get(twice, "a").kind).toBe("variable");
   });
 
   it("从最底层往上反复合并：并完之后上一层变成只被用一次，接着并", () => {
-    const graph = graphBody("float a = iTime;\nfloat b = a;\nfloat c = b;\nfragColor = vec4(c);");
+    const graph = graphBody("int a = iFrame;\nint b = a;\nint c = b;\nfragColor = vec4(c);");
     expect(boxes(graph)).toEqual(["fragColor"]);
     expect(plain(get(graph, "fragColor").tex[0])).toBe("\\mathrmfragColor = \\mathrmvec4(c)");
-    expect(get(graph, "fragColor").where.map(plain)).toEqual(["a = \\mathrmiTime", "b = a", "c = b"]);
-    expect(inputsOf(graph, "fragColor")).toEqual(["iTime"]);
+    expect(get(graph, "fragColor").where.map(plain)).toEqual(["a = \\mathrmiFrame", "b = a", "c = b"]);
+    expect(inputsOf(graph, "fragColor")).toEqual(["iFrame"]);
   });
 
   it("并进来的式子算进用它的盒子：并完太长就不再往上并", () => {
-    const graph = graphBody(`float a = ${expression(3)};\nfloat b = a + 1.0;\nfragColor = vec4(b);`);
+    const graph = graphBody(`int a = ${expression(3)};\nint b = a + 1;\nfragColor = vec4(b);`);
     expect(boxes(graph)).toEqual(["b", "fragColor"]);
     expect(plain(get(graph, "b").tex[0])).toBe("b = a + 1");
-    expect(get(graph, "b").where.map(plain)).toEqual(["a = \\mathrmiTime + 1 + 1 + 1"]);
+    expect(get(graph, "b").where.map(plain)).toEqual(["a = \\mathrmiFrame + 1 + 1 + 1"]);
   });
 
   it("顶层盒子、函数盒子、代码块盒子不并", () => {
@@ -658,7 +686,7 @@ describe("合并只被用一次的短变量", () => {
 
 describe("if 和循环", () => {
   it("只含赋值的短 if 展开成分段函数，没写的那段是之前的值", () => {
-    const graph = graphBody("float a = iTime * 2.0;\nif (iTime > 1.0) a = 2.0;\nfragColor = vec4(a, a, a, a) * a * a * a * a;");
+    const graph = graphBody("int a = iFrame * 2;\nif (iTime > 1.0) a = 2;\nfragColor = vec4(a);");
     expect(find(graph, "a")).toBeUndefined();
     const kept = graphBody(`vec4 a = ${LONG};\nif (iTime > 1.0) a = vec4(2.0);\nfragColor = a;`);
     const tex = plain(get(kept, "a").tex[0]);
@@ -737,9 +765,9 @@ describe("if 和循环", () => {
     });
 
     it("块内的短变量一样合并，名字留在公式里", () => {
-      const graph = graphBody(`vec4 col = ${A};\nif (iTime > 1.0) {\n  float m = iTime * 0.5;\n  vec4 a = ${A};\n  col = a * m;\n}\nfragColor = col;`);
+      const graph = graphBody(`vec4 col = ${A};\nif (iTime > 1.0) {\n  int m = iFrame * 2;\n  vec4 a = ${A};\n  col = a * float(m);\n}\nfragColor = col;`);
       expect(find(graph, "m")).toBeUndefined();
-      expect(get(graph, "col").where.map(plain)).toEqual(["m = 0.5 \\mathrmiTime"]);
+      expect(get(graph, "col").where.map(plain)).toEqual(["m = 2 \\mathrmiFrame"]);
     });
 
     it("块里写、块外没人读的变量，和块内没人用的局部变量，都不进图", () => {
@@ -799,7 +827,8 @@ describe("if 和循环", () => {
       expect(get(graph, LOOP).kind).toBe("block");
       expect(depsOf(graph, LOOP)).toContain("k");
       expect(find(graph, `条件 · 第 ${lineOf(2)} 行`)).toBeUndefined();
-      expect(depsOf(graph, "fragColor")).toContain(LOOP);
+      expect(depsOf(graph, "fragColor")).toEqual(["a"]);
+      expect(depsOf(graph, "a")).toContain(LOOP);
       expectLayered(graph);
       expectRenders(graph);
     });
@@ -940,7 +969,7 @@ describe("函数调用写的变量", () => {
     const graph = graphBody("vec2 p = fragCoord * iTime * 2.0 * 3.0;\nswap(p);\nfragColor = vec4(p, p);", "void swap(inout vec2 a) { a = a.yx; }");
     expect(plain(get(graph, "p").tex[0])).toContain("p \\leftarrow \\mathrmswap(");
     expect(plain(get(graph, "p").tex[0])).toContain("\\mathrmiTime");
-    expect(depsOf(graph, "p")).toEqual(["swap"]);
+    expect(depsOf(graph, "p")).toEqual(["fragCoord", "swap"]);
   });
 
   it("函数写的全局变量：读它的盒子依赖那个函数，函数调用的函数写的也算", () => {
@@ -956,7 +985,7 @@ describe("函数调用写的变量", () => {
 
   it("没人写的全局变量和全局常量是常量", () => {
     const graph = graphBody("vec2 a = fragCoord * G * K;\nfragColor = vec4(a, a);", "float G = 2.0;\nconst float K = 3.0;");
-    expect(get(graph, "a").kind).toBe("inputVar");
+    expect(get(graph, "a").kind).toBe("coordinate");
     expect(find(graph, "G")).toBeUndefined();
     expect(find(graph, "K")).toBeUndefined();
   });

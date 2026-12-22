@@ -1262,10 +1262,12 @@ button.explorer-row.active:hover { background: color-mix(in srgb, var(--accent) 
 .formula-tab.on { color: var(--text-primary); border-bottom-color: var(--accent); }
 .formula-list[hidden], .formula-graph[hidden] { display: none; }
 
-/* 依赖图：上面是图，下面是内容面板 */
-.formula-graph { flex: 1; min-height: 0; display: grid; grid-template-rows: minmax(0, 3fr) minmax(0, 2fr); }
+/* 依赖图：左边是图，右边是内容面板；浮窗窄时（.narrow，见 formula-panel.ts）内容面板放到图的下面 */
+.formula-graph { flex: 1; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr) 320px; }
+.formula-panel.narrow .formula-graph { grid-template: minmax(0, 3fr) minmax(0, 2fr) / minmax(0, 1fr); }
 .formula-panel.stale .formula-graph { filter: grayscale(1); opacity: .45; }
-.graph-canvas { position: relative; min-height: 0; overflow: hidden; border-bottom: 1px solid var(--border); }
+.graph-canvas { position: relative; min-width: 0; min-height: 0; overflow: hidden; border-right: 1px solid var(--border); }
+.formula-panel.narrow .graph-canvas { border-right: none; border-bottom: 1px solid var(--border); }
 .graph-surface { display: block; width: 100%; height: 100%; cursor: grab; touch-action: none; user-select: none; }
 .graph-surface.panning { cursor: grabbing; }
 .graph-fit {
@@ -1325,7 +1327,7 @@ button.explorer-row.active:hover { background: color-mix(in srgb, var(--accent) 
 /* 预览里正在画的是哪个盒子：选中的盒子换了也看得出来 */
 .has-selection .graph-box.probing, .has-selection .graph-label.probing { opacity: 1; }
 .has-selection .graph-box.probing rect, .has-selection .graph-label.probing rect { stroke: var(--warning); stroke-width: 2; }
-.graph-detail { min-height: 0; overflow: auto; padding: var(--space-8) var(--space-10) var(--space-12); font-size: var(--fs-secondary); container-type: inline-size; }
+.graph-detail { min-width: 0; min-height: 0; overflow: auto; padding: var(--space-8) var(--space-10) var(--space-12); font-size: var(--fs-secondary); container-type: inline-size; }
 /* 面板窄时比逐行页签小一点：折行时行尾的运算符要留在面板里，看不见 + 会读成相乘。面板宽时放大，这里的主角是公式 */
 .graph-detail .katex { font-size: 1.08em; }
 @container (min-width: 420px) {

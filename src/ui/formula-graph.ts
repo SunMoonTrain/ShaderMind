@@ -1,6 +1,6 @@
 import { APP_SYMBOLS } from "../editor/glsl-data";
 import { themeValue } from "../editor/themes";
-import { layoutGraph, LABEL_HEIGHT, type GraphLayout } from "../formula/layout";
+import { BOX_HEIGHT, layoutGraph, LABEL_HEIGHT, type GraphLayout } from "../formula/layout";
 import { nodeProbes, rowProbe, type Graph, type GraphNode, type GraphNodeKind, type GraphRow, type ProbeTarget } from "../formula/model";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -21,6 +21,7 @@ function svg<K extends keyof SVGElementTagNameMap>(tag: K, cls?: string): SVGEle
 const KIND_NAMES: Record<GraphNodeKind, string> = {
   output: "输出",
   variable: "变量",
+  coordinate: "坐标",
   function: "辅助函数",
   block: "代码块",
   builtin: "内建输入",
@@ -59,7 +60,7 @@ export interface FormulaGraphOptions {
 }
 
 /**
- * 依赖图页签：上面是图，下面是内容面板。图用 SVG 画，平移和缩放只改一个 transform。
+ * 依赖图页签：左边是图，右边是内容面板（浮窗窄时放到图的下面）。图用 SVG 画，平移和缩放只改一个 transform。
  * 选中状态只改 class，所以点盒子不用重画；代码改了但结构没变时也只刷新内容面板。
  */
 export class FormulaGraph {
@@ -175,7 +176,9 @@ export class FormulaGraph {
       this.textWidth(node.label, font) + (node.type ? TYPE_GAP + this.textWidth(node.type, typeFont) : 0);
     const [labelFont, labelTypeFont, boxFont, boxTypeFont] = [LABEL_FONT(), LABEL_TYPE_FONT(), BOX_FONT(), BOX_TYPE_FONT()];
     const layout = layoutGraph(graph, (node) =>
-      node.layer < 0 ? Math.ceil(textOf(node, labelFont, labelTypeFont)) + 14 : Math.max(Math.ceil(textOf(node, boxFont, boxTypeFont)) + 20, 40),
+      node.layer < 0
+        ? { width: Math.ceil(textOf(node, labelFont, labelTypeFont)) + 14, height: LABEL_HEIGHT }
+        : { width: Math.max(Math.ceil(textOf(node, boxFont, boxTypeFont)) + 20, 40), height: BOX_HEIGHT },
     );
     this.layout = layout;
 
@@ -218,7 +221,7 @@ export class FormulaGraph {
     this.content.append(edges, items, temp);
   }
 
-  /** 摆到面板中间。minScale：放不下时最多缩到多小；放不下的部分靠拖动，先露出顶层盒子 */
+  /** 摆到面板中间。minScale：放不下时最多缩到多小；放不下的部分靠拖动，先露出输出那一头（最右边） */
   private fit(minScale: number): void {
     const layout = this.layout;
     const { clientWidth: width, clientHeight: height } = this.canvas;
@@ -229,8 +232,9 @@ export class FormulaGraph {
     const contentHeight = layout.height * scale;
     this.view = {
       scale,
-      x: contentWidth <= width || !top ? (width - contentWidth) / 2 : width / 2 - (top.x + top.width / 2) * scale,
-      y: contentHeight <= height ? (height - contentHeight) / 2 : 0,
+      x: contentWidth <= width ? (width - contentWidth) / 2 : width - contentWidth,
+      // 上下放不下时让输出在中间，但不多露出图外面的空白
+      y: contentHeight <= height || !top ? (height - contentHeight) / 2 : Math.min(0, Math.max(height - contentHeight, height / 2 - (top.y + top.height / 2) * scale)),
     };
     this.applyView();
   }
