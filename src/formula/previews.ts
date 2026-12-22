@@ -9,10 +9,11 @@ const SETTLE_MS = 500;
 const REFRESH_MS = 100;
 /** 输入不变以后还接着画这么久：范围收窄要时间，停在半路颜色就不对 */
 const RANGE_SETTLE_MS = 1200;
-/** 小图一共最多占大预览多少像素量；大预览还流畅时，每帧至少这么多张 */
+/** 小图一共最多占大预览多少像素量；大预览还流畅时，每帧至少这么多张，但放大看的时候一张很大，总量另有上限 */
 const PIXEL_SHARE = 0.08;
 const SMOOTH_FPS = 50;
 const SMOOTH_CELLS = 4;
+const SMOOTH_PIXELS = 52_000;
 /**
  * 灰标签整个画面都是同一个数，本来一个像素就够；但它可能写在 if 里，只有一部分像素走得到，
  * 所以撒这么多乘这么多个点，哪个走到了就用哪个
@@ -272,7 +273,7 @@ export class Previews {
     const requests = this.options.requests().filter((request) => program.targets.has(request.key));
     const cell = requests.find((request) => !request.value);
     const cellPixels = cell ? cell.width * cell.height : 0;
-    const income = Math.max(width * height * PIXEL_SHARE, this.frameMs < 1000 / SMOOTH_FPS ? SMOOTH_CELLS * cellPixels : 0);
+    const income = Math.max(width * height * PIXEL_SHARE, this.frameMs < 1000 / SMOOTH_FPS ? Math.min(SMOOTH_CELLS * cellPixels, SMOOTH_PIXELS) : 0);
     this.tokens = Math.min(this.tokens + income, income);
     if (this.tokens <= 0 || this.batches.length >= MAX_IN_FLIGHT) return;
 

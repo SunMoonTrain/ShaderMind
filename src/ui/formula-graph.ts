@@ -1,9 +1,10 @@
 import { APP_SYMBOLS } from "../editor/glsl-data";
 import { themeValue } from "../editor/themes";
-import { BOX_HEIGHT, layoutGraph, LABEL_HEIGHT, type GraphLayout } from "../formula/layout";
+import { BOX_HEIGHT, layoutGraph, LABEL_HEIGHT, type GraphLayout, type Size } from "../formula/layout";
 import { nodeProbes, OUTPUT_KEY, previewOf, rowProbe, type Graph, type GraphNode, type GraphNodeKind, type GraphRow, type ProbeTarget } from "../formula/model";
 import { describe, formatValue, longestValue, sameText } from "../formula/paint";
 import { fitInside, type PreviewFrame, type PreviewRequest } from "../formula/previews";
+import { cellSize, fitTitle, pictureSize, titleFont } from "../formula/sizing";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -51,10 +52,17 @@ const CLICK_SLOP = 4;
 const REVEAL_MARGIN = 16;
 const NEW_SHADER_OVERLAP = 0.5;
 
-/** 盒子里放图的地方：固定大小，画面按比例完整放进去，这样改画面比例时不用重新布局 */
-const PICTURE = { width: 112, height: 70, pad: 6 };
-/** 小图画多少像素：比显示的大一点，放大看、高分屏上不糊 */
-const CELL = { width: 144, height: 90 };
+/** 盒子里的图离盒子的边多远 */
+const PICTURE_PAD = 6;
+/** 盒子的名字离盒子的边至少多远 */
+const TITLE_PAD = 5;
+/** 大预览的比例停下这么久才重新排版；缩放停下这么久才按新的尺寸画小图（毫秒） */
+const ASPECT_DELAY = 300;
+const CELL_DELAY = 150;
+/** 缩放停下这么久才换名字的字号（毫秒）：盒子多的时候，边缩放边重新排字会掉帧 */
+const TITLE_DELAY = 100;
+/** 图的宽高差不到这么多就当没变：拖分隔条拖出一两个像素时不重新排版 */
+const SAME_ASPECT = 0.01;
 /** 内容面板的大图最高占面板多少、最多画多少像素 */
 const DETAIL_HEIGHT = 0.4;
 const DETAIL_PIXELS = 160_000;
@@ -87,6 +95,24 @@ export interface FormulaGraphOptions {
   probeButton(target: ProbeTarget, hint: string): HTMLElement;
   /** 用户点了一个盒子或灰标签（包括内容面板里的名字），选中的东西变了 */
   onPick(node: GraphNode): void;
+  /** 大预览现在多大：图的比例跟着它 */
+  previewSize(): Size;
+}
+
+/** 盒子上的名字：缩小时要换字号、去掉类型、截断 */
+interface Title {
+  node: GraphNode;
+  text: SVGTextElement;
+  name: SVGTSpanElement;
+  type: SVGTSpanElement | null;
+  /** 停在盒子上显示的全名，写全了的时候是空的 */
+  full: SVGTitleElement;
+  room: number;
+}
+
+/** 没变就不写：写一次就要重新排一次字 */
+function setText(target: Element, text: string): void {
+  if (target.textContent !== text) target.textContent = text;
 }
 
 function drawInto(picture: Picture, image: ImageData, text: string): void {
@@ -139,6 +165,21 @@ export class FormulaGraph {
   private readonly detailRange = el("div", "graph-detail-range");
   /** 大图的宽高比：和大预览一样 */
   private aspect = 1;
+
+  /** 盒子里放图的地方多大：跟着大预览的比例 */
+  private picture = pictureSize(1);
+  /** 大预览的比例：还在变的时候先不排版 */
+  private liveAspect = 1;
+  private aspectTimer = 0;
+  /** 小图画多少像素：跟着图在屏幕上的实际大小，缩放停下来才换 */
+  private cell = cellSize(this.picture, 1, 1, null);
+  private cellScale = 0;
+  private cellTimer = 0;
+  private titles: Title[] = [];
+  private titleSize = 0;
+  private titleTimer = 0;
+  private titleScale = 0;
+  private readonly unitWidths = new Map<string, number>();
 
   constructor(private readonly options: FormulaGraphOptions) {
     this.root = el("div", "formula-graph");
@@ -246,6 +287,11 @@ export class FormulaGraph {
     this.groups.clear();
     this.layout = null;
     this.hovered = null;
+    this.titles = [];
+    this.unitWidths.clear();
+    const main = this.options.previewSize();
+    this.liveAspect = main.width / main.height;
+    const picture = (this.picture = pictureSize(this.liveAspect));
     for (const id of this.pictures.keys()) if (!this.nodes.has(id)) this.pictures.delete(id);
     if (!graph) return;
     const textOf = (node: GraphNode, font: number, typeFont: number) => {
@@ -257,7 +303,7 @@ export class FormulaGraph {
       node.layer < 0
         ? { width: Math.ceil(textOf(node, labelFont, labelTypeFont)) + 14, height: LABEL_HEIGHT }
         : previewOf(node)
-          ? { width: Math.max(Math.ceil(textOf(node, boxFont, boxTypeFont)) + 20, PICTURE.width + 2 * PICTURE.pad), height: BOX_HEIGHT + PICTURE.height + PICTURE.pad }
+          ? { width: Math.max(Math.ceil(textOf(node, boxFont, boxTypeFont)) + 20, picture.width + 2 * PICTURE_PAD), height: BOX_HEIGHT + picture.height + PICTURE_PAD }
           : { width: Math.max(Math.ceil(textOf(node, boxFont, boxTypeFont)) + 20, 40), height: BOX_HEIGHT },
     );
     this.layout = layout;
@@ -288,17 +334,85 @@ export class FormulaGraph {
       const name = svg("tspan", "graph-name");
       name.textContent = node.label;
       text.append(name);
+      let type: SVGTSpanElement | null = null;
       if (room || node.type) {
-        const type = svg("tspan", room ? "graph-type graph-value" : "graph-type");
+        type = svg("tspan", room ? "graph-type graph-value" : "graph-type");
         type.setAttribute("dx", String(TYPE_GAP));
         type.textContent = room ? (this.values.get(node.id) ?? "") : node.type;
         text.append(type);
       }
       group.append(rect, text);
+      if (node.layer >= 0) {
+        const full = svg("title");
+        group.append(full);
+        this.titles.push({ node, text, name, type, full, room: place.width - 2 * TITLE_PAD });
+      }
       if (node.layer >= 0 && previewOf(node)) group.append(this.pictureEl(node, place.width));
       items.append(group);
     }
     this.content.append(edges, lit, items, temp);
+    this.titleSize = 0;
+    this.syncTitles();
+    this.settleCell();
+  }
+
+  /** 大预览换了比例：重新排版，选中的盒子留在屏幕上原来的位置 */
+  private relayout(): void {
+    const middle = () => {
+      const place = this.selected === null ? undefined : this.layout?.nodes.get(this.selected);
+      return place && { x: place.x + place.width / 2, y: place.y + place.height / 2 };
+    };
+    const before = middle();
+    this.draw();
+    const after = middle();
+    if (before && after) {
+      this.view.x += (before.x - after.x) * this.view.scale;
+      this.view.y += (before.y - after.y) * this.view.scale;
+      this.applyView();
+    }
+    const node = this.selected === null ? undefined : this.nodes.get(this.selected);
+    if (node) this.syncHighlight(node);
+    this.syncProbing();
+  }
+
+  /** 字号为 1 时多宽 */
+  private readonly unitWidth = (text: string): number => {
+    let width = this.unitWidths.get(text);
+    if (width === undefined) this.unitWidths.set(text, (width = this.textWidth(text, 100) / 100));
+    return width;
+  };
+
+  /** 盒子的名字按现在的缩放换字号，放不下就去掉类型、截断 */
+  private syncTitles(): void {
+    const normal = BOX_FONT();
+    const font = titleFont(normal, this.view.scale);
+    if (font === this.titleSize) return;
+    this.titleSize = font;
+    const typeRatio = BOX_TYPE_FONT() / normal;
+    const gap = TYPE_GAP / normal;
+    // 字比标题那一行还高时往上让，不伸到图里。多出盒子的只有一两个像素，不描边：描边的字缩放时重画很慢，会掉帧
+    const y = String(Math.min(BOX_HEIGHT / 2, BOX_HEIGHT - font * 0.62));
+    for (const { node, text, name, type, full, room } of this.titles) {
+      const shown = fitTitle(node.label, node.type, room, font, { typeRatio, gap, measure: this.unitWidth });
+      text.style.fontSize = `${font}px`;
+      text.setAttribute("y", y);
+      setText(name, shown.name);
+      if (type) {
+        type.style.fontSize = `${font * typeRatio}px`;
+        type.setAttribute("dx", String(gap * font));
+        setText(type, shown.type ? node.type! : "");
+      }
+      setText(full, shown.name === node.label && (shown.type || !node.type) ? "" : `${node.label}${node.type ? ` ${node.type}` : ""}`);
+    }
+  }
+
+  /** 缩放停下来以后再换小图的尺寸，之前先用旧图（cellTimer 不是 0 就是还没停） */
+  private settleCell(): void {
+    clearTimeout(this.cellTimer);
+    this.cellTimer = window.setTimeout(() => {
+      this.cellTimer = 0;
+      this.cell = cellSize(this.picture, this.view.scale, window.devicePixelRatio || 1, this.cell);
+    }, CELL_DELAY);
   }
 
   private edgeEl(path: string, cls = ""): SVGPathElement {
@@ -317,15 +431,15 @@ export class FormulaGraph {
     let picture = this.pictures.get(node.id);
     if (!picture) this.pictures.set(node.id, (picture = newPicture()));
     const group = svg("g", "graph-picture");
-    group.setAttribute("transform", `translate(${(boxWidth - PICTURE.width) / 2} ${BOX_HEIGHT})`);
+    group.setAttribute("transform", `translate(${(boxWidth - this.picture.width) / 2} ${BOX_HEIGHT})`);
     const [back, holder, number] = [svg("rect"), svg("foreignObject"), svg("text", "graph-number")];
     for (const box of [back, holder]) {
-      box.setAttribute("width", String(PICTURE.width));
-      box.setAttribute("height", String(PICTURE.height));
+      box.setAttribute("width", String(this.picture.width));
+      box.setAttribute("height", String(this.picture.height));
     }
     holder.append(picture.canvas);
-    number.setAttribute("x", String(PICTURE.width / 2));
-    number.setAttribute("y", String(PICTURE.height / 2));
+    number.setAttribute("x", String(this.picture.width / 2));
+    number.setAttribute("y", String(this.picture.height / 2));
     group.append(back, holder, number);
     // 代码块画的是流出的变量，要说是哪一个
     if (node.kind === "block") {
@@ -341,15 +455,19 @@ export class FormulaGraph {
 
   private placePicture(picture: Picture, number: SVGTextElement): void {
     const { canvas, text } = picture;
-    const [width, height] = fitInside(canvas.width / canvas.height, PICTURE.width, PICTURE.height);
+    const room = this.picture;
+    // 像素数取整、大预览的比例微调都会差一点：差不多就铺满，不留细缝
+    const ratio = room.width / room.height;
+    const exact = Math.abs(canvas.width - canvas.height * ratio) <= Math.max(1, ratio) + canvas.width * SAME_ASPECT;
+    const [width, height] = exact ? [room.width, room.height] : fitInside(canvas.width / canvas.height, room.width, room.height);
     canvas.style.width = `${width}px`;
     canvas.style.height = `${height}px`;
-    canvas.style.margin = `${(PICTURE.height - height) / 2}px ${(PICTURE.width - width) / 2}px`;
+    canvas.style.margin = `${(room.height - height) / 2}px ${(room.width - width) / 2}px`;
     canvas.hidden = !picture.drawn;
     if (number.textContent === text) return;
     number.textContent = text;
     // 两个长数字也要放得下
-    number.style.fontSize = `${Math.min(24, (PICTURE.width - 8) / (Math.max(text.length, 1) * 0.62))}px`;
+    number.style.fontSize = `${Math.min(24, (room.width - 8) / (Math.max(text.length, 1) * 0.62))}px`;
   }
 
   /** 要画哪些：看得见的盒子和灰标签，加上选中的那个（内容面板里的大图） */
@@ -357,6 +475,12 @@ export class FormulaGraph {
     const { layout, graph } = this;
     if (!graph || !layout || !this.viewport.width) return [];
     const { x, y, scale } = this.view;
+    // 缩放过，或者窗口挪到了像素比不一样的屏幕上
+    const shown = scale * (window.devicePixelRatio || 1);
+    if (shown !== this.cellScale) {
+      this.cellScale = shown;
+      this.settleCell();
+    }
     const requests: PreviewRequest[] = [];
     for (const node of graph.nodes) {
       const preview = previewOf(node);
@@ -369,7 +493,8 @@ export class FormulaGraph {
       const place = layout.nodes.get(node.id)!;
       const [left, top] = [x + place.x * scale, y + place.y * scale];
       if (left > this.viewport.width || top > this.viewport.height || left + place.width * scale < 0 || top + place.height * scale < 0) continue;
-      requests.push(node.layer < 0 ? { key: preview.key, width: 1, height: 1, value: true } : { key: preview.key, ...CELL });
+      if (this.cellTimer && this.pictures.get(node.id)?.canvas.hidden === false) continue;
+      requests.push(node.layer < 0 ? { key: preview.key, width: 1, height: 1, value: true } : { key: preview.key, ...this.cell });
     }
     return requests;
   }
@@ -409,8 +534,16 @@ export class FormulaGraph {
     if (text) text.textContent = value;
   }
 
-  /** iTime、iResolution 不用问显卡 */
+  /** iTime、iResolution 不用问显卡。大预览的比例也从这里知道：停下来以后图跟着换 */
   setClock(time: number, width: number, height: number): void {
+    if (width / height !== this.liveAspect) {
+      this.liveAspect = width / height;
+      clearTimeout(this.aspectTimer);
+      this.aspectTimer = window.setTimeout(() => {
+        const { width, height } = pictureSize(this.liveAspect);
+        if (this.graph && (Math.abs(width / this.picture.width - 1) > SAME_ASPECT || Math.abs(height / this.picture.height - 1) > SAME_ASPECT)) this.relayout();
+      }, ASPECT_DELAY);
+    }
     this.setValue("i:iTime", formatValue([time]));
     this.setValue("i:iResolution", formatValue([width, height, 1]));
   }
@@ -450,6 +583,11 @@ export class FormulaGraph {
 
   /** 摆到面板中间。minScale：放不下时最多缩到多小；放不下的部分靠拖动，先露出输出那一头（最右边） */
   private fit(minScale: number): void {
+    this.fitView(minScale);
+    this.syncTitles();
+  }
+
+  private fitView(minScale: number): void {
     const layout = this.layout;
     const { clientWidth: width, clientHeight: height } = this.canvas;
     if (!layout || !width || !height) return;
@@ -469,6 +607,10 @@ export class FormulaGraph {
   private applyView(): void {
     const { x, y, scale } = this.view;
     this.content.setAttribute("transform", `translate(${x} ${y}) scale(${scale})`);
+    if (scale === this.titleScale) return;
+    this.titleScale = scale;
+    clearTimeout(this.titleTimer);
+    this.titleTimer = window.setTimeout(() => this.syncTitles(), TITLE_DELAY);
   }
 
   /** 跳转到露不全的盒子时平移，刚好露出来就停：跳到正中间的话，整张图都挪了位置，看不出是从哪过来的 */
@@ -756,6 +898,9 @@ export class FormulaGraph {
   }
 
   destroy(): void {
+    clearTimeout(this.aspectTimer);
+    clearTimeout(this.cellTimer);
+    clearTimeout(this.titleTimer);
     this.resize.disconnect();
   }
 }

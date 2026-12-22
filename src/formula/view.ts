@@ -129,6 +129,7 @@ export class FormulaView {
       onTab: (tab) => host.setPanelTab(tab),
       onProbe: (target) => this.toggleProbe(target),
       onPick: (node) => this.followProbe(node),
+      previewSize: () => this.target.renderer.size,
     });
 
     this.badge = document.createElement("div");

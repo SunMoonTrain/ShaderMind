@@ -48,10 +48,10 @@ class StubRenderer {
 
 let callbacks: FrameRequestCallback[] = [];
 let now = 0;
-/** 走 ms 毫秒，每 25 毫秒一帧：不到 50 fps，按像素量限速 */
-async function run(ms: number): Promise<void> {
+/** 走 ms 毫秒，默认每 25 毫秒一帧：不到 50 fps，按像素量限速 */
+async function run(ms: number, frame = 25): Promise<void> {
   for (const end = now + ms; now < end; ) {
-    now += 25;
+    now += frame;
     const due = callbacks;
     callbacks = [];
     for (const callback of due) callback(now);
@@ -195,6 +195,22 @@ describe("画哪些、多久画一次", () => {
     for (const { key } of many) expect(count(key), key).toBeGreaterThan(1);
     expect(count("b#1")).toBeGreaterThan(count("a#1"));
     expect(Math.max(...renderer.drawn.map((jobs) => jobs.length))).toBe(1);
+  });
+
+  it("放大看时一张图很大：大预览流畅也不多画，平均每帧不超过上限", async () => {
+    const many = ["b#1", "a#1", OUTPUT_KEY, "fragCoord#in"].map((key) => ({ key, width: 320, height: 400 }));
+    const { renderer, previews } = setup(many);
+    renderer.size = { width: 400, height: 500 };
+    previews.setSource(parse(SOURCE));
+    await run(1200, 10);
+    renderer.drawn.length = 0;
+    for (let i = 0; i < 100; i++) {
+      renderer.inputs = String(i);
+      await run(10, 10);
+    }
+    const pixels = renderer.drawn.flat().reduce((sum, job) => sum + job.width * job.height, 0);
+    expect(pixels / 100).toBeGreaterThan(30_000);
+    expect(pixels / 100).toBeLessThan(56_000);
   });
 
   it("灰标签只要一个数，撒一小片点，不画图", async () => {

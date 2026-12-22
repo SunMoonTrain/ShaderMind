@@ -31,6 +31,8 @@ export interface FormulaPanelOptions {
   onProbe(target: ProbeTarget): void;
   /** 在依赖图上点了一个盒子或灰标签 */
   onPick(node: GraphNode): void;
+  /** 大预览现在多大（像素） */
+  previewSize(): { width: number; height: number };
 }
 
 /**
@@ -94,6 +96,7 @@ export class FormulaPanel {
       renderTex: options.renderTex,
       probeButton: (target, hint) => this.probeButton(target, hint),
       onPick: options.onPick,
+      previewSize: options.previewSize,
     });
     tabs.append(el("span", "ai-fill"), this.graph.fitButton);
     this.list = el("div", "formula-list");
