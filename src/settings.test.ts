@@ -63,6 +63,13 @@ describe("公式视图开关", () => {
     expect(sanitizeSettings({ formulaView: true }).formulaView).toBe(true);
     expect(sanitizeSettings({ formulaView: "是" }).formulaView).toBe(false);
   });
+
+  it("让 Claude 连进来默认关，配置里不是布尔值时也按关", () => {
+    expect(DEFAULT_SETTINGS.mcpEnabled).toBe(false);
+    expect(sanitizeSettings({}).mcpEnabled).toBe(false);
+    expect(sanitizeSettings({ mcpEnabled: true }).mcpEnabled).toBe(true);
+    expect(sanitizeSettings({ mcpEnabled: 1 }).mcpEnabled).toBe(false);
+  });
 });
 
 describe("截帧自检的默认值", () => {

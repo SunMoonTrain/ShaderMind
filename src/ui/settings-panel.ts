@@ -112,7 +112,11 @@ export class SettingsPanel {
   /** 当前页签；关掉再打开时停在上次看的那页 */
   private tab: SettingsTab = "appearance";
 
-  constructor(private readonly onChange: (change: Change) => void) {}
+  constructor(
+    private readonly onChange: (change: Change) => void,
+    /** 「让 Claude 连进来」现在的状态，写在开关旁边 */
+    private readonly mcpStatus: () => string,
+  ) {}
 
   get isOpen(): boolean {
     return this.root !== null;
@@ -154,6 +158,12 @@ export class SettingsPanel {
   sync(settings: EditorSettings): void {
     this.settings = { ...settings };
     if (this.root) this.render();
+  }
+
+  /** 有人连进来过、开不起来：只换那行小字，不重绘面板 */
+  refreshMcpStatus(): void {
+    const line = this.root?.querySelector("#mcp-status");
+    if (line) line.textContent = this.mcpStatus();
   }
 
   close(): void {
@@ -228,7 +238,7 @@ export class SettingsPanel {
       case "ai":
         return this.aiSections(s);
       case "features":
-        return [this.formulaSection(s), this.courseSection(s)];
+        return [this.formulaSection(s), this.courseSection(s), this.mcpSection(s)];
       case "shortcuts":
         return [this.shortcutSection()];
     }
@@ -806,6 +816,20 @@ export class SettingsPanel {
         this.folderPicker(s.shaderLibraryDir, "还没有选，第一次存时会问", "选择 shader 库文件夹", (dir) => this.change({ shaderLibraryDir: dir })),
       ),
     );
+    return sec;
+  }
+
+  private mcpSection(s: EditorSettings): HTMLElement {
+    const sec = this.section("Claude");
+    const row = this.row(
+      "让 Claude 连进来",
+      "Claude 能看到开着的标签和代码、拍几帧画面，把它写的着色器放进新标签；不改你的标签、文件、纹理槽和设置。只在本机，还要在 Claude 那边配置一次，见 README",
+      this.toggle(s.mcpEnabled, (v) => this.change({ mcpEnabled: v })),
+    );
+    const status = el("div", "settings-hint", this.mcpStatus());
+    status.id = "mcp-status";
+    row.querySelector(".settings-label")!.append(status);
+    sec.append(row);
     return sec;
   }
 

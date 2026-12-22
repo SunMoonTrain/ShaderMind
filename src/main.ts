@@ -42,6 +42,7 @@ import { EXPLORER_WIDTH, SHADER_EXTENSIONS, clampWidth, isInside, remapPath } fr
 import { connectFileOpens, tauriFileOpenBridge } from "./file-open";
 import { THEMES, applyTheme, applyUiFontSize, findTheme, themeValue } from "./editor/themes";
 import type { FormulaTarget, FormulaView } from "./formula/view";
+import type { McpLink } from "./mcp/link";
 import { DEFAULT_SHADER, type ShaderDiagnostic } from "./glsl";
 import { LatestJob } from "./latest-job";
 import { ThumbStore, thumbKey } from "./thumbs";
@@ -136,6 +137,8 @@ function debounce<A extends unknown[]>(fn: (...args: A) => void, ms: () => numbe
  * 当前标签的状态在编辑器里（editor.view.state），这时 state 是换走之前的旧值，不能用。
  */
 interface Tab {
+  /** 从 1 开始、只增不减，这次运行期间不变，不存进配置：Claude 用它说是哪个标签 */
+  id: number;
   path: string | null;
   /** 有没有改过没保存 */
   dirty: boolean;
@@ -286,6 +289,7 @@ async function main(): Promise<void> {
   /** 打开着的标签，按标签栏上的顺序；至少有一个。active 是当前的那个 */
   let tabs: Tab[] = [];
   let active!: Tab;
+  let nextTabId = 1;
   const restoredTabs = await restoreTabs(config.tabs);
   let editorRatio = config.editorRatio;
   let canvasAspect = config.canvasAspect;
@@ -335,7 +339,7 @@ async function main(): Promise<void> {
     },
   });
 
-  tabs = restoredTabs.map((t) => ({ path: t.path, dirty: t.dirty, state: editor.createState(t.source, t.cursor) }));
+  tabs = restoredTabs.map((t) => ({ id: nextTabId++, path: t.path, dirty: t.dirty, state: editor.createState(t.source, t.cursor) }));
   active = tabs[Math.min(config.activeTab, tabs.length - 1)];
   editor.swap(active.state);
 
@@ -378,7 +382,7 @@ async function main(): Promise<void> {
 
   // ------------------------------------------------------------ 设置
 
-  const settingsPanel = new SettingsPanel((change) => updateSettings(change, false));
+  const settingsPanel = new SettingsPanel((change) => updateSettings(change, false), () => mcpStatus);
 
   function updateSettings(change: Partial<EditorSettings>, syncPanel = true): void {
     const next = sanitizeSettings({ ...settings, ...change });
@@ -395,6 +399,7 @@ async function main(): Promise<void> {
     syncAssistant();
     syncFormula();
     syncCourse();
+    syncMcp();
     renderSettingsStatus();
     if (syncPanel) settingsPanel.sync(settings);
     scheduleSave();
@@ -460,10 +465,13 @@ async function main(): Promise<void> {
   let lastCompileFailed = false;
   /** 报错和预览对应的是哪份代码（编译不过时是没编过去的那份；编完时代码又改了是 null）：保存时用来判断要不要先编一次再截缩略图 */
   let compiledSource: string | null = null;
+  /** 上一次编译的是哪份代码、报了什么：Claude 来看时用。显卡上下文丢了就不作数 */
+  let checked: { source: string; diagnostics: ShaderDiagnostic[] } | null = null;
 
   /** quiet：不是改代码触发的编译（换标签、打开文件、启动），通过了不用特地说；刚从报错变成通过的照样说 */
   function compiled(diagnostics: ShaderDiagnostic[], quiet = false): void {
     const failed = diagnostics.some((d) => d.severity === "error");
+    checked = { source: editor.getSource(), diagnostics };
     if (!failed) everCompiled = true;
     showDiagnostics(diagnostics);
     if (diagnostics.length || (quiet && !lastCompileFailed)) passStrip.clear();
@@ -835,6 +843,64 @@ async function main(): Promise<void> {
     editor.focus();
   }
 
+  // ------------------------------------------------------------ 让 Claude 连进来
+
+  let mcp: McpLink | null = null;
+  let mcpLoading = false;
+  /** 设置里那行小字 */
+  let mcpStatus = "没开";
+  /** 启动时那几张纹理图都读完了（读失败也算）：在这之前不让 Claude 连，不然有图的槽会说成空的 */
+  let texturesRestored = Promise.resolve();
+
+  function setMcpStatus(text: string): void {
+    mcpStatus = text;
+    settingsPanel.refreshMcpStatus();
+  }
+
+  /** 按开关接上 / 断开。从没开过时不加载 src/mcp/，也不监听、不写文件 */
+  function syncMcp(): void {
+    if (!settings.mcpEnabled) {
+      mcp?.destroy();
+      mcp = null;
+      setMcpStatus("没开");
+      return;
+    }
+    if (mcp || mcpLoading) return;
+    mcpLoading = true;
+    Promise.all([import("./mcp/link"), texturesRestored])
+      .then(([{ McpLink, statusText }]) => {
+        // 加载期间又关掉了
+        if (!settings.mcpEnabled) return;
+        mcp = new McpLink(
+          {
+            courseActive: () => courseActive,
+            tabs: () =>
+              tabs.map((tab) => ({
+                id: tab.id,
+                name: tabName(tab),
+                path: tab.path,
+                dirty: tab.dirty,
+                active: tab === active,
+                claude: false,
+                source: tabState(tab).doc.toString(),
+              })),
+            compileState: () => {
+              if (renderer.isContextLost()) return { kind: "gpuLost" };
+              if (checked?.source !== editor.getSource()) return { kind: "stale" };
+              return { kind: "done", diagnostics: checked.diagnostics };
+            },
+            slots: () => channels.info(),
+            preview: () => ({ ...renderer.size, time: renderer.getTime(), paused: renderer.isPaused() }),
+          },
+          (status) => setMcpStatus(statusText(status)),
+        );
+      })
+      .catch((err) => setMcpStatus(`开不起来：${String(err)}`))
+      .finally(() => {
+        mcpLoading = false;
+      });
+  }
+
   // ------------------------------------------------------------ 文件和标签
 
   /** 标签的编辑器状态：当前标签的在编辑器里 */
@@ -1027,7 +1093,7 @@ async function main(): Promise<void> {
 
   /** 新开一个标签放在当前标签右边并换过去 */
   function addTab(path: string | null, source: string): Tab {
-    const tab: Tab = { path, dirty: false, state: editor.createState(source) };
+    const tab: Tab = { id: nextTabId++, path, dirty: false, state: editor.createState(source) };
     tabs.splice(tabs.indexOf(active) + 1, 0, tab);
     renderTabs();
     activate(tab);
@@ -1162,7 +1228,7 @@ async function main(): Promise<void> {
     tabs.splice(tabs.indexOf(tab), 1);
     if (next < 0) {
       // 先放进去一个占位再换过去：activate 会把编辑器状态存回被关掉的那个标签，无害
-      const fresh: Tab = { path: null, dirty: false, state: editor.createState(DEFAULT_SHADER) };
+      const fresh: Tab = { id: nextTabId++, path: null, dirty: false, state: editor.createState(DEFAULT_SHADER) };
       tabs.push(fresh);
       renderTabs();
       activate(fresh);
@@ -1992,6 +2058,7 @@ async function main(): Promise<void> {
   el.canvasWrap.append(previewLost);
   renderer.onContextChange = (lost) => {
     previewLost.hidden = !lost;
+    checked = null;
     if (lost) el.previewBadge.hidden = true;
     else compileEdited();
   };
@@ -2009,7 +2076,8 @@ async function main(): Promise<void> {
   editor.focus();
 
   // 下面这些都不该挡住首帧，失败了也只记日志
-  void channels.restore(config.channels);
+  texturesRestored = channels.restore(config.channels);
+  syncMcp();
   try {
     registerDragDrop().catch((err) => console.warn("拖放事件注册失败", err));
   } catch (err) {

@@ -17,6 +17,9 @@ interface SlotState {
   image: HTMLImageElement | null;
 }
 
+/** 一个槽现在是什么样（给 Claude 看和拍用，见 src/mcp/）。path 不为空而 image 为空：图读不出来 */
+export type SlotInfo = Readonly<Pick<SlotState, "path" | "image" | "width" | "height" | "wrap" | "filter">>;
+
 interface SlotDom {
   root: HTMLElement;
   thumb: HTMLElement;
@@ -325,6 +328,11 @@ export class ChannelPanel {
     return this.slots.map((slot) =>
       slot.path ? { path: slot.path, wrap: slot.wrap, filter: slot.filter } : null,
     );
+  }
+
+  /** 四个槽现在的样子 */
+  info(): SlotInfo[] {
+    return this.slots.map(({ path, image, width, height, wrap, filter }) => ({ path, image, width, height, wrap, filter }));
   }
 
   // ---------------------------------------------------------------- 拖放

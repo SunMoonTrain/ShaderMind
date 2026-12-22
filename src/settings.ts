@@ -74,6 +74,9 @@ export interface EditorSettings {
   courseDir: string;
   /** shader 库文件夹：课页的「存进 shader 库」存到这里；空的时候第一次存时让你选 */
   shaderLibraryDir: string;
+
+  /** 让 Claude 连进来：监听本机端口（见 src/mcp/）。关闭时不监听、不写端口文件，也不加载那部分代码 */
+  mcpEnabled: boolean;
 }
 
 export interface FontPreset {
@@ -140,6 +143,7 @@ export const DEFAULT_SETTINGS: EditorSettings = {
   courseMode: false,
   courseDir: "",
   shaderLibraryDir: "",
+  mcpEnabled: false,
 };
 
 export const FONT_SIZE_RANGE = { min: 9, max: 32 };
@@ -317,6 +321,7 @@ export function sanitizeSettings(value: unknown): EditorSettings {
       Math.round(clampNum(r.aiCaptureQuality, AI_CAPTURE_QUALITY_RANGE.min, AI_CAPTURE_QUALITY_RANGE.max, d.aiCaptureQuality) * 100) / 100,
     formulaView: bool(r.formulaView, d.formulaView),
     courseMode: bool(r.courseMode, d.courseMode),
+    mcpEnabled: bool(r.mcpEnabled, d.mcpEnabled),
     courseDir: typeof r.courseDir === "string" ? r.courseDir.trim() : d.courseDir,
     shaderLibraryDir: typeof r.shaderLibraryDir === "string" ? r.shaderLibraryDir.trim() : d.shaderLibraryDir,
   };

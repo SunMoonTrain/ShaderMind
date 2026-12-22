@@ -15,6 +15,7 @@ mod macos_titlebar;
 mod file_open;
 mod thumbs;
 mod git;
+mod mcp;
 
 const CONFIG_FILE: &str = "config.json";
 /// 课程模式的进度，放在 config.json 旁边
@@ -541,6 +542,7 @@ pub fn run() {
 
     builder
         .manage(file_open::PendingOpens::new(initial_opens))
+        .manage(mcp::Mcp::default())
         // 记住窗口的尺寸与位置。不记 DECORATIONS：标题栏是自己画的，
         // 否则旧版本存下的 decorated: true 会把系统标题栏恢复回来。
         // 不记 VISIBLE：插件恢复时会立刻显示窗口，抢在前端应用主题之前
@@ -586,16 +588,22 @@ pub fn run() {
             thumbs::load_thumbnails,
             thumbs::save_thumbnail,
             git::git_head_text,
-            git::git_status
+            git::git_status,
+            mcp::mcp_start,
+            mcp::mcp_stop,
+            mcp::mcp_reply
         ])
         .build(tauri::generate_context!())
         .expect("启动 ShaderMind 失败")
-        .run(|_app, _event| {
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                mcp::shutdown(app);
+            }
             // macOS 双击文件不走命令行参数，系统发 Opened 事件（冷启动和已开着时都是）
             #[cfg(target_os = "macos")]
-            if let tauri::RunEvent::Opened { urls } = _event {
-                file_open::deliver(_app, file_open::shader_paths_from_urls(&urls));
-                file_open::focus_main(_app);
+            if let tauri::RunEvent::Opened { urls } = event {
+                file_open::deliver(app, file_open::shader_paths_from_urls(&urls));
+                file_open::focus_main(app);
             }
         });
 }

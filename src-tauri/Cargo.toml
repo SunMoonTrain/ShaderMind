@@ -26,7 +26,8 @@ keyring = { version = "3", features = ["windows-native", "apple-native"] }
 # HTTPS 走 rustls（ring 提供加密，证书校验用系统证书库），
 # 不用 schannel —— 代理环境下 schannel 的吊销检查连不上 CRL 会直接失败
 reqwest = { version = "0.13", default-features = false, features = ["json", "rustls-no-provider", "http2", "system-proxy"] }
-tokio = { version = "1", features = ["time", "sync", "macros"] }
+# net、io-util、rt：让 Claude 连进来的本机端口（src/mcp.rs）
+tokio = { version = "1", features = ["time", "sync", "macros", "net", "io-util", "rt"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 # 双击着色器文件时应用已经开着：交给已有窗口打开，不再起第二个进程
 tauri-plugin-single-instance = "2"
