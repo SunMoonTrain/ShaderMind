@@ -85,6 +85,16 @@ describe("interpret：每一步能用哪个工具", () => {
   it("被拒绝时不重给，直接停下", () => {
     expect(interpret(message([], "refusal"), CODE, firstStepTools("edit"))).toMatchObject({ kind: "fail" });
   });
+
+  it("格式不合要求被服务端停下（Opus 5.6）：看着完整的工具调用也不执行，作废重给", () => {
+    for (const content of [[], write.content, edit.content]) {
+      const outcome = interpret(message(content, "schema_enforcement_failed"), CODE, firstStepTools("edit"));
+      expect(outcome).toMatchObject({ kind: "retry", discard: true });
+      if (outcome.kind !== "retry") return;
+      // 作废的回复不进对话，所以这里不能是 tool_result
+      expect(outcome.reply.content).toEqual([{ type: "text", text: expect.stringContaining("edit_shader") }]);
+    }
+  });
 });
 
 describe("interpret：回复被截断", () => {
@@ -98,7 +108,7 @@ describe("interpret：回复被截断", () => {
 
   it("修改块放不下、这一步还能写整段：不接进对话，让它换 write_shader 重给", () => {
     const outcome = interpret(cut([thinking, partial("edit_shader")]), CODE, firstStepTools("edit"));
-    expect(outcome).toMatchObject({ kind: "retry", truncated: true });
+    expect(outcome).toMatchObject({ kind: "retry", discard: true });
     if (outcome.kind !== "retry") return;
     expect(outcome.reason).toBe("修改块写到 16,000 token 超过了「单次回复上限」，被截断了");
     expect(outcome.reply.role).toBe("user");

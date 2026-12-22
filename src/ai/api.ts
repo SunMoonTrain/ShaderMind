@@ -75,7 +75,8 @@ export function createMessage(params: MessageParams, effort = "", signal?: Abort
  * max_tokens 是硬上限，模型自己不知道：思考强度开得高时（尤其 Fable 5.2 的「最高」）可能光思考就写满，一行代码都没写出来。
  * 预算取 max_tokens 的 90%，给写代码留出余量；API 要求至少 20000，上限设得太小时不传。
  * 只发给支持的模型（Claude Sonnet 5 和更早的模型不支持，填了别的模型名也不传）。
- * Sonnet 5.5 也不传：被拒绝时服务端回退到 Sonnet 5，Sonnet 5 不支持任务预算；它默认思考强度也不至于写满上限。
+ * 被拒绝后回退到不支持任务预算的模型（比如 Sonnet 5）也没关系：FALLBACK_BETA 这一版会忽略它，不报错。
+ * Sonnet 5.5 沿用以前的做法不传。
  */
 export function taskBudgetFor(model: string, maxTokens: number): number | null {
   if (!TASK_BUDGET_MODELS.test(model)) return null;
@@ -83,8 +84,16 @@ export function taskBudgetFor(model: string, maxTokens: number): number | null {
   return budget >= 20000 ? budget : null;
 }
 
-const TASK_BUDGET_MODELS = /^claude-(fable-5(-[12])?|mythos-5(-[12])?|opus-5(-5)?|opus-4-[78]|haiku-5-5)$/;
+const TASK_BUDGET_MODELS = /^claude-(fable-5(-[12])?|mythos-5(-[12])?|opus-5(-[56])?|opus-4-[78]|sonnet-5-6|haiku-5-5)$/;
 const TASK_BUDGET_BETA = "task-budgets-2026-03-13";
+
+/**
+ * 回复一直对不上工具的参数格式（strict），被服务端停下了：Opus 5.6、Sonnet 5.6 会这样结束，HTTP 仍是 200，照常计费。
+ * 里面的工具调用可能只有半截，不能执行，也不能接进对话；重发一次可能就好。SDK 1.3.0 的类型里还没有这个值。
+ */
+export function schemaFailed(message: Message): boolean {
+  return (message.stop_reason as string | null) === "schema_enforcement_failed";
+}
 
 /** Rust 侧停掉的请求 reject 的内容（见 lib.rs 的 AI_CANCELLED） */
 const CANCELLED = "__cancelled__";

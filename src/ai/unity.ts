@@ -14,7 +14,7 @@
  */
 import { FRAGMENT_HEADER } from "../glsl";
 import type { FilterMode, WrapMode } from "../renderer";
-import type { Message, MessageParam, MessageParams, Tool } from "./api";
+import { schemaFailed, type Message, type MessageParam, type MessageParams, type Tool } from "./api";
 import { stripComments } from "./diff";
 import { UNIFORM_MEANINGS } from "./prompt";
 
@@ -579,8 +579,8 @@ export interface Translation {
 
 export type TranslationOutcome =
   | { kind: "done"; translation: Translation }
-  // draft：检查没过的结果，重给的次数用完了也还能给用户看
-  | { kind: "retry"; reason: string; reply: MessageParam; draft?: Translation }
+  // draft：检查没过的结果，重给的次数用完了也还能给用户看；discard：回复作废了，不能接进对话
+  | { kind: "retry"; reason: string; reply: MessageParam; draft?: Translation; discard?: boolean }
   | { kind: "fail"; reason: string };
 
 /** 解读模型的一次回复；course 是课页翻译时的约定，本地检查用 */
@@ -593,6 +593,14 @@ export function interpretTranslation(message: Message, target: UnityTarget, cour
     return {
       kind: "fail",
       reason: `回复写到 ${message.usage.output_tokens.toLocaleString("en-US")} token 超过了「单次回复上限」，被截断了，没有翻译结果。${message.content.some((b) => b.type === "tool_use") ? "可以在设置里调大后重发" : "模型还没开始写，思考就用完了上限：把标题栏的思考强度调低一档通常就能解决，也可以在设置里调大上限或打开「任务预算」"}`,
+    };
+  }
+  if (schemaFailed(message)) {
+    return {
+      kind: "retry",
+      discard: true,
+      reason: "模型的回复不符合工具的参数格式，作废了",
+      reply: { role: "user", content: [{ type: "text", text: "你上一次的回复不符合工具的参数格式，没有拿到翻译结果。请重新调用 write_unity_shader，参数按工具定义填写。" }] },
     };
   }
   const use = message.content.find((block) => block.type === "tool_use");

@@ -636,7 +636,7 @@ export class SettingsPanel {
     sec.append(
       this.row(
         "升级模型",
-        "点「用大模型再试」时用的模型（这次请求的修改、修复、自检都用它），只有手动点才用。它不比主模型强时（比如主模型换成了 Opus 5.5），改用比主模型强一档的模型；主模型已经是 Fable 5.2 时就用主模型再试",
+        "点「用大模型再试」时用的模型（这次请求的修改、修复、自检都用它），只有手动点才用。它不比主模型强时（比如主模型也是 Opus 5.6），改用比主模型强一档的模型；主模型已经是 Fable 5.2 时就用主模型再试",
         modelField(s.aiUpgradeModel, (v) => this.change({ aiUpgradeModel: v })),
       ),
     );
@@ -652,14 +652,14 @@ export class SettingsPanel {
     sec.append(
       this.row(
         "思考强度",
-        "越高想得越久、越费 token，复杂效果更容易一次做对。「默认」不指定，用模型自己的默认值（Sonnet 5.5 是高，Opus 5.5 和 Haiku 5.5 是中）。助手面板标题栏里也能切换；换了以后对话的缓存要重新写一次",
+        "越高想得越久、越费 token，复杂效果更容易一次做对。「默认」不指定，用模型自己的默认值（Fable 5.2 和 Sonnet 5.5 是高，其余是中）。助手面板标题栏里也能切换；换了以后对话的缓存要重新写一次",
         effort,
       ),
     );
     sec.append(
       this.row(
         "提示词缓存",
-        "工具定义、系统提示词和之前的对话缓存在服务器上：5 分钟内再用只算约 0.1 倍的输入价，写入那一次算 1.25 倍。效果看面板里的「缓存读 / 写」和命中率",
+        "工具定义、系统提示词和之前的对话缓存在服务器上：5 分钟内再用只算输入价的一小部分（Sonnet、Opus 约 0.05 倍），写入那一次算 1.25 倍。效果看面板里的「缓存读 / 写」和命中率",
         this.toggle(s.aiPromptCache, (v) => this.change({ aiPromptCache: v })),
       ),
     );
@@ -675,7 +675,7 @@ export class SettingsPanel {
     calls.append(
       this.row(
         "任务预算",
-        "把单次回复上限的 90% 作为预算告诉模型，它看得到还剩多少，会收着用、保证在上限内写出代码。适合思考强度开到「最高」时光思考就用完上限、什么都没写出来的情况；代价是想得少一些，效果可能变差。只对 Fable、Opus、Haiku 生效（Sonnet 5.5 不支持）",
+        "把单次回复上限的 90% 作为预算告诉模型，它看得到还剩多少，会收着用、保证在上限内写出代码。适合思考强度开到「最高」时光思考就用完上限、什么都没写出来的情况；代价是想得少一些，效果可能变差。对 Fable、Opus、Haiku 和 Sonnet 5.6 生效，Sonnet 5.5 不生效",
         this.toggle(s.aiTaskBudget, (v) => this.change({ aiTaskBudget: v })),
       ),
     );

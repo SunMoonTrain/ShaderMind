@@ -106,7 +106,9 @@ export async function translateToUnity(job: TranslateJob, view: TranslateView): 
         result = outcome.draft;
       } else {
         view.note(`${outcome.reason}，已把原因回传给模型重给（${retry + 1}/${settings.aiPatchRetries}）`, "warn");
-        messages.push({ role: "assistant", content: message.content as ContentBlockParam[] }, outcome.reply);
+        // 作废的回复里工具调用不完整，不接进对话
+        if (!outcome.discard) messages.push({ role: "assistant", content: message.content as ContentBlockParam[] });
+        messages.push(outcome.reply);
       }
     }
     const code = withFileHeader(result.shader, job.shaderPath, target, course);

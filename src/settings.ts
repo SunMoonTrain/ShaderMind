@@ -34,7 +34,7 @@ export interface EditorSettings {
   aiModel: string;
   /** 升级模型：点「用大模型再试」时，这次请求的修改、修复、自检都用它；不比主模型强时改用强一档的（retryModelFor） */
   aiUpgradeModel: string;
-  /** 思考强度（output_config.effort），默认 high：Opus 5.5 自己的默认是 medium，比主模型 Sonnet 5.5 低一档，不指定的话「用大模型再试」反而想得少。空 = 不传，用模型自己的默认 */
+  /** 思考强度（output_config.effort），默认 high：Sonnet 5.6、Opus 5.5 / 5.6 和 Haiku 5.5 自己的默认是 medium，Sonnet 5.5 和 Fable 5.2 是 high，指定了换模型时才一致。空 = 不传，用模型自己的默认 */
   aiEffort: AiEffort;
   /** 单次回复的 max_tokens */
   aiMaxTokens: number;
@@ -117,8 +117,8 @@ export const DEFAULT_SETTINGS: EditorSettings = {
   formatOnSave: true,
   compileDelay: 300,
   aiEnabled: false,
-  aiModel: "claude-sonnet-5-5",
-  aiUpgradeModel: "claude-opus-5-5",
+  aiModel: "claude-sonnet-5-6",
+  aiUpgradeModel: "claude-opus-5-6",
   aiEffort: "high",
   aiMaxTokens: 32000,
   aiTaskBudget: false,
@@ -159,28 +159,32 @@ export const AI_EFFORT_LABELS: Record<AiEffort, string> = {
 
 /** 助手面板里可以直接切换的模型；设置里填了别的模型名时也会出现在列表里 */
 export const AI_MODEL_PRESETS: { id: string; label: string; hint: string }[] = [
-  { id: "claude-sonnet-5-5", label: "Sonnet 5.5", hint: "速度和效果平衡，日常改代码够用" },
-  { id: "claude-opus-5-5", label: "Opus 5.5", hint: "更强，单价是 Sonnet 5.5 的 2 倍" },
+  { id: "claude-sonnet-5-6", label: "Sonnet 5.6", hint: "速度和效果平衡，日常改代码够用" },
+  { id: "claude-opus-5-6", label: "Opus 5.6", hint: "更强，单价是 Sonnet 的 2 倍；API 账号要允许保留数据 30 天，否则会报错" },
   { id: "claude-haiku-5-5", label: "Haiku 5.5", hint: "最快最便宜，适合简单的小改动" },
-  { id: "claude-fable-5-2", label: "Fable 5.2", hint: "最强也最贵，单价是 Sonnet 5.5 的 4 倍，复杂效果再用" },
+  { id: "claude-fable-5-2", label: "Fable 5.2", hint: "最强也最贵，单价是 Sonnet 的 4 倍，复杂效果再用" },
+  { id: "claude-sonnet-5-5", label: "Sonnet 5.5", hint: "上一版 Sonnet，单价和 5.6 一样" },
+  { id: "claude-opus-5-5", label: "Opus 5.5", hint: "上一版 Opus，单价和 5.6 一样，不要求保留数据 30 天" },
 ];
 
 /** 预设里的显示名；不在预设里的原样显示 */
 export const modelLabel = (id: string) => AI_MODEL_PRESETS.find((p) => p.id === id)?.label ?? id;
 
 /**
- * 「用大模型再试」用哪个模型。预设按从弱到强排（Haiku < Sonnet < Opus < Fable）：
- * 设置里的升级模型比主模型强就用它；不比主模型强（比如主模型已经换成 Opus 5.5 或 Fable 5.2）就用比主模型强一档的预设；
+ * 「用大模型再试」用哪个模型。预设按从弱到强排（Haiku < Sonnet < Opus < Fable，同一系列里旧版排在新版前面）：
+ * 设置里的升级模型比主模型强就用它；不比主模型强（比如主模型已经换成 Opus 或 Fable 5.2）就用比主模型强一档的预设（跳过旧版）；
  * 主模型已经是最强的，就用主模型再试一次。主模型不在预设里，比不出强弱，照设置用升级模型。
  */
 export function retryModelFor(settings: Pick<EditorSettings, "aiModel" | "aiUpgradeModel">): string {
   const rank = (id: string) => RETRY_ORDER.indexOf(id);
   const main = rank(settings.aiModel);
   if (main < 0 || rank(settings.aiUpgradeModel) > main) return settings.aiUpgradeModel;
-  return RETRY_ORDER[main + 1] ?? settings.aiModel;
+  return RETRY_ORDER.slice(main + 1).find((id) => !OLD_MODELS.includes(id)) ?? settings.aiModel;
 }
 
-const RETRY_ORDER = ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-opus-5-5", "claude-fable-5-2"];
+const RETRY_ORDER = ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-sonnet-5-6", "claude-opus-5-5", "claude-opus-5-6", "claude-fable-5-2"];
+/** 有同价新版的旧模型：可以手动选，自动升级时不选 */
+const OLD_MODELS = ["claude-sonnet-5-5", "claude-opus-5-5"];
 /** 上限是这一代模型的最大输出（128K）。请求不是流式的，写满要等很久，Rust 侧的超时按 max_tokens 放宽（128000 对应 1 小时） */
 export const AI_MAX_TOKENS_RANGE = { min: 1024, max: 128000 };
 export const AI_HISTORY_RANGE = { min: 0, max: 20 };

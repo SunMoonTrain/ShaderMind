@@ -108,6 +108,16 @@ describe("translateToUnity", () => {
     expect(result()!.code).toContain("float4(1.0, 0.0, 0.0, 1.0)");
   });
 
+  it("回复格式不合要求（Opus 5.6）：不用里面的结果，也不接进对话，重给一次", async () => {
+    const failed = { ...reply(GOOD), stop_reason: "schema_enforcement_failed" } as unknown as Message;
+    createMessage.mockResolvedValueOnce(failed).mockResolvedValueOnce(reply(GOOD));
+    const { view, result } = recorder();
+    await translateToUnity(job(), view);
+    expect(createMessage).toHaveBeenCalledTimes(2);
+    expect(createMessage.mock.calls[1][0].messages.map((m) => m.role)).toEqual(["user", "user"]);
+    expect(result()!.code).toContain("float4(1.0, 0.0, 0.0, 1.0)");
+  });
+
   it("重给的次数用完了还没过：结果连同问题一起显示", async () => {
     createMessage.mockResolvedValue(reply(BAD));
     const { view, result } = recorder();

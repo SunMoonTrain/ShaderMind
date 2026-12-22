@@ -329,8 +329,8 @@ export class Assistant {
       let outcome = interpret(message, base, allowed);
       for (let retry = 1; outcome.kind === "retry" && retry <= settings.aiPatchRetries; retry++) {
         view.note(`${outcome.reason}，已把原因回传给模型重给（${retry}/${settings.aiPatchRetries}）`, "warn");
-        // 原样接上模型的回复（含思考块），再回传原因：对话只追加，不改前面的内容。被截断的回复工具调用不完整，不接进去
-        if (!outcome.truncated) messages.push({ role: "assistant", content: message.content as ContentBlockParam[] });
+        // 原样接上模型的回复（含思考块），再回传原因：对话只追加，不改前面的内容。作废的回复（被截断、格式不合要求）工具调用不完整，不接进去
+        if (!outcome.discard) messages.push({ role: "assistant", content: message.content as ContentBlockParam[] });
         messages.push(outcome.reply);
         message = await call(`正在让模型重给（${retry}/${settings.aiPatchRetries}）…`, frozenMark);
         outcome = interpret(message, base, allowed);

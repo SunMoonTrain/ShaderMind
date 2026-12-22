@@ -32,14 +32,19 @@ describe("模型", () => {
   });
 
   it("默认值和方案文档一致（旧配置里没有升级模型时也是默认值）", () => {
-    expect(sanitizeSettings({}).aiModel).toBe("claude-sonnet-5-5");
-    expect(sanitizeSettings({}).aiUpgradeModel).toBe("claude-opus-5-5");
+    expect(sanitizeSettings({}).aiModel).toBe("claude-sonnet-5-6");
+    expect(sanitizeSettings({}).aiUpgradeModel).toBe("claude-opus-5-6");
+  });
+
+  it("配置里存过的旧模型保持不变，新的默认值只对没存过的配置生效", () => {
+    const saved = sanitizeSettings({ aiModel: "claude-sonnet-5-5", aiUpgradeModel: "claude-opus-5-5" });
+    expect([saved.aiModel, saved.aiUpgradeModel]).toEqual(["claude-sonnet-5-5", "claude-opus-5-5"]);
   });
 
   it("手填的名字去掉首尾空白；留空或者类型不对时用默认值", () => {
     expect(sanitizeSettings({ aiUpgradeModel: "  claude-x  " }).aiUpgradeModel).toBe("claude-x");
-    expect(sanitizeSettings({ aiUpgradeModel: "   " }).aiUpgradeModel).toBe("claude-opus-5-5");
-    expect(sanitizeSettings({ aiUpgradeModel: 5 }).aiUpgradeModel).toBe("claude-opus-5-5");
+    expect(sanitizeSettings({ aiUpgradeModel: "   " }).aiUpgradeModel).toBe("claude-opus-5-6");
+    expect(sanitizeSettings({ aiUpgradeModel: 5 }).aiUpgradeModel).toBe("claude-opus-5-6");
   });
 });
 
@@ -77,16 +82,20 @@ describe("截帧自检的默认值", () => {
 });
 
 describe("用大模型再试的模型", () => {
-  const pick = (aiModel: string, aiUpgradeModel = "claude-opus-5-5") => retryModelFor({ aiModel, aiUpgradeModel });
+  const pick = (aiModel: string, aiUpgradeModel = "claude-opus-5-6") => retryModelFor({ aiModel, aiUpgradeModel });
 
-  it("升级模型比主模型强：用升级模型", () => {
-    expect(pick("claude-sonnet-5-5")).toBe("claude-opus-5-5");
-    expect(pick("claude-sonnet-5-5", "claude-fable-5-2")).toBe("claude-fable-5-2");
+  it("升级模型比主模型强：用升级模型，旧版也照设置用", () => {
+    expect(pick("claude-sonnet-5-6")).toBe("claude-opus-5-6");
+    expect(pick("claude-sonnet-5-6", "claude-fable-5-2")).toBe("claude-fable-5-2");
+    expect(pick("claude-sonnet-5-5", "claude-opus-5-5")).toBe("claude-opus-5-5");
+    expect(pick("claude-opus-5-5")).toBe("claude-opus-5-6");
   });
 
-  it("升级模型不比主模型强：用强一档的预设", () => {
-    expect(pick("claude-opus-5-5")).toBe("claude-fable-5-2");
-    expect(pick("claude-sonnet-5-5", "claude-haiku-5-5")).toBe("claude-opus-5-5");
+  it("升级模型不比主模型强：用强一档的预设，跳过旧版", () => {
+    expect(pick("claude-opus-5-6")).toBe("claude-fable-5-2");
+    expect(pick("claude-opus-5-5", "claude-opus-5-5")).toBe("claude-opus-5-6");
+    expect(pick("claude-sonnet-5-6", "claude-haiku-5-5")).toBe("claude-opus-5-6");
+    expect(pick("claude-haiku-5-5", "claude-haiku-5-5")).toBe("claude-sonnet-5-6");
   });
 
   it("主模型已经最强：用主模型再试", () => {
@@ -94,7 +103,7 @@ describe("用大模型再试的模型", () => {
   });
 
   it("主模型不在预设里：照设置用升级模型", () => {
-    expect(pick("claude-x")).toBe("claude-opus-5-5");
+    expect(pick("claude-x")).toBe("claude-opus-5-6");
   });
 });
 

@@ -1,7 +1,7 @@
 /**
  * 解读模型的一次回复：能不能应用，不能应用时回给它什么。纯函数，不碰编辑器，方便测试。
  */
-import type { Message, MessageParam } from "./api";
+import { schemaFailed, type Message, type MessageParam } from "./api";
 import { applyEdits, describeFailure, type AppliedEdit, type Change, type EditBlock } from "./patch";
 import {
   CHECK_FRAME_TOOL,
@@ -30,8 +30,8 @@ export type Outcome =
       applied: AppliedEdit[];
       check?: { matches: boolean; problems: string };
     }
-  // truncated：这条回复被截断了，里面的工具调用不完整，不能接进对话
-  | { kind: "retry"; reason: string; reply: MessageParam; truncated?: boolean }
+  // discard：这条回复被截断了或者格式不合要求，里面的工具调用不完整，不能接进对话
+  | { kind: "retry"; reason: string; reply: MessageParam; discard?: boolean }
   | { kind: "fail"; reason: string };
 
 /** 模型偶尔会把代码包在 ``` 里，只剥掉最外层这一对。 */
@@ -70,7 +70,7 @@ export function interpret(message: Message, source: string, allowed: readonly To
     if (cut?.type === "tool_use" && cut.name === "edit_shader" && allowed.includes("write_shader") && source.trim()) {
       return {
         kind: "retry",
-        truncated: true,
+        discard: true,
         reason: `修改块${used} 超过了「单次回复上限」，被截断了`,
         reply: { role: "user", content: [{ type: "text", text: TRUNCATED_EDIT_FEEDBACK }] },
       };
@@ -86,6 +86,14 @@ export function interpret(message: Message, source: string, allowed: readonly To
   }
 
   const expected = allowed.join(" 或 ");
+  if (schemaFailed(message)) {
+    return {
+      kind: "retry",
+      discard: true,
+      reason: "模型的回复不符合工具的参数格式，作废了",
+      reply: { role: "user", content: [{ type: "text", text: `你上一次的回复不符合工具的参数格式，没有应用。请重新调用 ${expected}，参数按工具定义填写。` }] },
+    };
+  }
   const use = message.content.find((block) => block.type === "tool_use");
   if (!use || use.type !== "tool_use") {
     const text = message.content
