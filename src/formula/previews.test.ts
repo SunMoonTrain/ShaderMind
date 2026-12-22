@@ -176,11 +176,11 @@ describe("画哪些、多久画一次", () => {
     expect(Math.max(...renderer.drawn.map((jobs) => jobs.length))).toBe(1);
   });
 
-  it("灰标签只画一个像素", async () => {
+  it("灰标签只要一个数，撒一小片点，不画图", async () => {
     const { renderer, previews, frames } = setup([{ key: "a#1", width: 1, height: 1, value: true }]);
     previews.setSource(parse(SOURCE));
     await run(700);
-    expect(renderer.drawn[0]).toMatchObject([{ width: 1, height: 1 }]);
+    expect(renderer.drawn[0]).toMatchObject([{ width: 16, height: 16 }]);
     expect(frames[0]).toMatchObject({ value: [1], image: null });
   });
 

@@ -13,7 +13,12 @@ const RANGE_SETTLE_MS = 1200;
 const PIXEL_SHARE = 0.08;
 const SMOOTH_FPS = 50;
 const SMOOTH_CELLS = 4;
-/** 一张小图至少按这么多像素算：一个像素的灰标签也要画一次 */
+/**
+ * 灰标签整个画面都是同一个数，本来一个像素就够；但它可能写在 if 里，只有一部分像素走得到，
+ * 所以撒这么多乘这么多个点，哪个走到了就用哪个
+ */
+const VALUE_GRID = 16;
+/** 一张小图至少按这么多像素算：再小也要画一次 */
 const MIN_COST = 400;
 /** 同时在路上的批数：读回要等两三帧，只放一批的话会空等 */
 const MAX_IN_FLIGHT = 3;
@@ -22,7 +27,7 @@ const PAINT_BUDGET_MS = 4;
 /** 剔掉编译不过的量以后重编，最多几轮 */
 const MAX_ROUNDS = 4;
 
-/** 要画的一个量。按大预览的宽高比放进 width × height 的框里（像素）；value 表示只要一个数（灰标签），画一个像素 */
+/** 要画的一个量。按大预览的宽高比放进 width × height 的框里（像素）；value 表示只要一个数（灰标签），不管框多大 */
 export interface PreviewRequest {
   key: string;
   width: number;
@@ -285,12 +290,12 @@ export class Previews {
     const batch: Omit<Batch, "ticket"> = { items: [], jobs: [], done: 0 };
     for (const { request, state, signature } of due) {
       if (this.tokens <= 0) break;
-      const [w, h] = request.value ? [1, 1] : fitInside(width / height, request.width, request.height);
+      const [w, h] = request.value ? [VALUE_GRID, VALUE_GRID] : fitInside(width / height, request.width, request.height);
       const { index } = program.targets.get(request.key)!;
       batch.jobs.push(jobs.length);
       batch.items.push({ key: request.key, state, width: w, height: h, value: !!request.value });
       jobs.push({ index, width: w, height: h });
-      if (request.value && state.type === "vec4") jobs.push({ index: alphaIndex(index), width: 1, height: 1 });
+      if (request.value && state.type === "vec4") jobs.push({ index: alphaIndex(index), width: w, height: h });
       this.tokens -= Math.max(w * h, MIN_COST);
       state.drawnAt = now;
       state.inputs = signature;
@@ -319,11 +324,11 @@ export class Previews {
         const stats = measure(values, type);
         let value: number[] | null = null;
         let image: ImageData | null = null;
-        // 一个像素算不出范围：不动配色
         if (item.value) {
-          if (values[3] !== 0) {
-            value = Array.from(values.subarray(0, Math.min(COMPONENTS[type], 3)));
-            if (type === "vec4") value.push(cells[batch.jobs[batch.done - 1] + 1][0]);
+          const at = firstReached(values);
+          if (at >= 0) {
+            value = Array.from(values.subarray(at, at + Math.min(COMPONENTS[type], 3)));
+            if (type === "vec4") value.push(cells[batch.jobs[batch.done - 1] + 1][at]);
           }
         } else {
           if (type !== "output") tracker.update(stats, now / 1000);
@@ -336,6 +341,12 @@ export class Previews {
       this.batches.shift();
     }
   }
+}
+
+/** 第一个走到了的像素从哪开始；没有是 -1 */
+function firstReached(values: Float32Array): number {
+  for (let i = 0; i < values.length; i += 4) if (values[i + 3] !== 0) return i;
+  return -1;
 }
 
 /** 按报错的行号剔掉插在那几行的量；一个都对不上时全剔掉，只留原画面 */
