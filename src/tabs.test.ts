@@ -3,12 +3,15 @@ import {
   MAX_TABS,
   activeAfterClose,
   cycleIndex,
+  defaultFileName,
   fileNameError,
   openTabConflict,
+  placeFromClaude,
   renamedPath,
   samePath,
   sanitizeTabs,
   stemSelection,
+  tabNameError,
 } from "./tabs";
 
 const legacy = { source: "void main(){}", shaderPath: "D:\\a.glsl" };
@@ -119,5 +122,70 @@ describe("重命名", () => {
     expect(stemSelection("wave.glsl")).toEqual([0, 4]);
     expect(stemSelection("wave")).toEqual([0, 4]);
     expect(stemSelection(".hidden")).toEqual([0, 7]);
+  });
+});
+
+describe("Claude 放进来的标签", () => {
+  const mark = (given: string, shown: string, seq: number, source = "a") => ({ given, shown, source, seq });
+  const mine = (name: string) => ({ name, keep: true });
+  const put = (given: string, shown: string, seq: number, keep = false) => ({ name: shown, claude: mark(given, shown, seq), keep });
+
+  it("没有同名的：新开，叫 Claude 给的名字；被用户自己的标签占了就加 2", () => {
+    expect(placeFromClaude("冰冻", [mine("未命名"), mine("冰冻.glsl")])).toEqual({ given: "冰冻", shown: "冰冻" });
+    expect(placeFromClaude("冰冻.glsl", [mine("冰冻.glsl")])).toEqual({ given: "冰冻.glsl", shown: "冰冻.glsl 2" });
+  });
+
+  it("上次放的没人动过：更新它", () => {
+    expect(placeFromClaude("冰冻", [mine("a.glsl"), put("冰冻", "冰冻", 1)])).toEqual({ update: 1 });
+  });
+
+  it("改过的不动，另开「冰冻 2」；再放时更新「冰冻 2」，不会有「冰冻 3」", () => {
+    const first = put("冰冻", "冰冻", 1, true);
+    expect(placeFromClaude("冰冻", [first])).toEqual({ given: "冰冻", shown: "冰冻 2" });
+    expect(placeFromClaude("冰冻", [first, put("冰冻", "冰冻 2", 2)])).toEqual({ update: 1 });
+    // 用显示的名字来找也行
+    expect(placeFromClaude("冰冻 2", [first, put("冰冻", "冰冻 2", 2)])).toEqual({ update: 1 });
+  });
+
+  it("用「冰冻 2」来放、它又改过：新的叫「冰冻 3」，不叫「冰冻 2 2」", () => {
+    const tabs = [put("冰冻", "冰冻", 1, true), put("冰冻", "冰冻 2", 2, true)];
+    expect(placeFromClaude("冰冻 2", tabs)).toEqual({ given: "冰冻", shown: "冰冻 3" });
+  });
+
+  it("只看最后放的那个，不是最右边的；用最小的没被占的数", () => {
+    const tabs = [put("冰冻", "冰冻 3", 5), put("冰冻", "冰冻", 1), mine("冰冻 2")];
+    expect(placeFromClaude("冰冻", tabs)).toEqual({ update: 0 });
+    expect(placeFromClaude("冰冻", [put("冰冻", "冰冻 3", 5, true), put("冰冻", "冰冻", 1)])).toEqual({ given: "冰冻", shown: "冰冻 2" });
+  });
+
+  it("名字要一模一样：大小写、多一个字都不算同名", () => {
+    expect(placeFromClaude("Ice", [put("ice", "ice", 1)])).toEqual({ given: "Ice", shown: "Ice" });
+  });
+
+  it("名字空的、太长、带换行都不行", () => {
+    expect(tabNameError("")).toMatch("空");
+    expect(tabNameError("冰".repeat(60))).toBeNull();
+    expect(tabNameError("冰".repeat(61))).toMatch("60");
+    expect(tabNameError("a\nb")).toMatch("换行");
+  });
+
+  it("另存为的默认文件名：不能用的字符换成空格，补上扩展名", () => {
+    expect(defaultFileName("冰冻 2")).toBe("冰冻 2.glsl");
+    expect(defaultFileName("a/b:c")).toBe("a b c.glsl");
+    expect(defaultFileName("v1.2")).toBe("v1.2.glsl");
+    expect(defaultFileName("水面.frag")).toBe("水面.frag");
+    expect(defaultFileName("??")).toBe("shader.glsl");
+    expect(defaultFileName("con")).toBe("shader.glsl");
+  });
+
+  it("存进配置再读回来：标记都在；改没改过按内容算；有文件的、坏掉的标记不要", () => {
+    const claude = mark("冰冻", "冰冻 2", 3);
+    const read = (tab: object) => sanitizeTabs({ tabs: [tab], activeTab: 0 }, legacy).tabs[0];
+    expect(read({ path: null, source: "a", dirty: true, cursor: 0, claude })).toEqual({ path: null, source: "a", dirty: false, cursor: 0, claude });
+    expect(read({ path: null, source: "b", dirty: false, cursor: 0, claude }).dirty).toBe(true);
+    expect(read({ path: "D:\\x.glsl", source: "a", dirty: false, cursor: 0, claude }).claude).toBeUndefined();
+    const broken = read({ path: null, source: "b", dirty: true, cursor: 0, claude: { given: "x" } });
+    expect(broken.claude).toBeUndefined();
+    expect(broken.dirty).toBe(true);
   });
 });

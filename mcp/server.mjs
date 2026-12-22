@@ -184,4 +184,22 @@ server.registerTool(
   (args) => call("shoot", args),
 );
 
+server.registerTool(
+  "shadermind_put",
+  {
+    title: "把着色器放进 ShaderMind",
+    description:
+      "把写好的着色器放进用户的 ShaderMind，让用户自己看、自己拧参数。先编译，编不过不放，报错会还给你。" +
+      "同一个 name 再放一次，会更新你上次放的那个标签；用户改过或正看着的不会动，会另开一个。" +
+      "只放在新标签里，不改用户的标签、文件和纹理槽。",
+    inputSchema: {
+      name: z.string().describe("标签上显示的名字，不超过 60 个字；改同一个着色器时一直用同一个名字"),
+      code: code.optional(),
+      file: file.optional(),
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+  },
+  (args) => call("put", args),
+);
+
 await server.connect(new StdioServerTransport());

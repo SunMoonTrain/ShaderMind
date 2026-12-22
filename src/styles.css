@@ -566,6 +566,17 @@ button.explorer-row.active:hover { background: color-mix(in srgb, var(--accent) 
   background: color-mix(in srgb, var(--accent) 15%, transparent);
   border-color: color-mix(in srgb, var(--accent) 50%, transparent);
 }
+/* Claude 放的标签：名字后面一个小标记；没换过去时闪三下 */
+.tab-claude { flex: none; display: grid; color: var(--accent); }
+.tab-claude[hidden] { display: none; }
+.tab.flash { animation: tab-flash .5s ease-in-out 6 alternate; }
+@keyframes tab-flash {
+  to {
+    color: var(--text-primary);
+    background: color-mix(in srgb, var(--accent) 60%, transparent);
+    border-color: var(--accent);
+  }
+}
 .tab-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* 关闭按钮：当前标签和鼠标停着的标签上显示；有未保存的改动时平时是一个点，鼠标移上去变回叉 */
 .tab-close {

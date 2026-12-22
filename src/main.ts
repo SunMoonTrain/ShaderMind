@@ -12,7 +12,6 @@ import type { Command } from "@codemirror/view";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { ask, message, open, save } from "@tauri-apps/plugin-dialog";
 
 import { Assistant } from "./ai/assistant";
 import { ChannelPanel, IMAGE_EXTENSIONS } from "./channels";
@@ -34,6 +33,7 @@ import {
   type AppConfig,
 } from "./config";
 import type { CourseView } from "./course/view";
+import { ask, dialogShowing, message, open, save } from "./dialogs";
 import { createEditor, cursorInfo, type CursorInfo } from "./editor";
 import { goToDefinition, navigateBack, navigateForward } from "./editor/definition";
 import { formatDocument } from "./editor/format";
@@ -43,6 +43,7 @@ import { connectFileOpens, tauriFileOpenBridge } from "./file-open";
 import { THEMES, applyTheme, applyUiFontSize, findTheme, themeValue } from "./editor/themes";
 import type { FormulaTarget, FormulaView } from "./formula/view";
 import type { McpLink } from "./mcp/link";
+import type { PutResult } from "./mcp/put";
 import { DEFAULT_SHADER, type ShaderDiagnostic } from "./glsl";
 import { LatestJob } from "./latest-job";
 import { ThumbStore, thumbKey } from "./thumbs";
@@ -66,11 +67,14 @@ import { statusStrip } from "./ui/status-strip";
 import {
   activeAfterClose,
   cycleIndex,
+  defaultFileName,
   fileNameError,
   openTabConflict,
+  placeFromClaude,
   renamedPath,
   samePath,
   stemSelection,
+  type ClaudeMark,
   type TabConfig,
 } from "./tabs";
 
@@ -145,6 +149,8 @@ interface Tab {
   state: EditorState;
   /** 换走时记下的滚动位置 */
   scroll?: StateEffect<unknown>;
+  /** Claude 放的，还没存成文件。这种标签的 dirty 是「内容和 Claude 放的不一样」，拧过去又拧回来不算 */
+  claude?: ClaudeMark;
 }
 
 /**
@@ -324,9 +330,10 @@ async function main(): Promise<void> {
     parent: el.editor,
     doc: "",
     settings,
-    onChange: (_source, live) => {
-      if (!active.dirty) {
-        active.dirty = true;
+    onChange: (source, live) => {
+      const dirty = active.claude ? source !== active.claude.source : true;
+      if (active.dirty !== dirty) {
+        active.dirty = dirty;
         updateFileLabel();
       }
       if (live) compileNextFrame();
@@ -339,7 +346,7 @@ async function main(): Promise<void> {
     },
   });
 
-  tabs = restoredTabs.map((t) => ({ id: nextTabId++, path: t.path, dirty: t.dirty, state: editor.createState(t.source, t.cursor) }));
+  tabs = restoredTabs.map((t) => ({ id: nextTabId++, path: t.path, dirty: t.dirty, state: editor.createState(t.source, t.cursor), claude: t.claude }));
   active = tabs[Math.min(config.activeTab, tabs.length - 1)];
   editor.swap(active.state);
 
@@ -357,7 +364,7 @@ async function main(): Promise<void> {
       shaderPath: active.path,
       tabs: tabs.map((tab) => {
         const state = tabState(tab);
-        return { path: tab.path, source: state.doc.toString(), dirty: tab.dirty, cursor: state.selection.main.head };
+        return { path: tab.path, source: state.doc.toString(), dirty: tab.dirty, cursor: state.selection.main.head, claude: tab.claude };
       }),
       activeTab: tabs.indexOf(active),
       channels: channels.toConfig(),
@@ -881,7 +888,7 @@ async function main(): Promise<void> {
                 path: tab.path,
                 dirty: tab.dirty,
                 active: tab === active,
-                claude: false,
+                claude: !!tab.claude,
                 source: tabState(tab).doc.toString(),
               })),
             compileState: () => {
@@ -891,6 +898,7 @@ async function main(): Promise<void> {
             },
             slots: () => channels.info(),
             preview: () => ({ ...renderer.size, time: renderer.getTime(), paused: renderer.isPaused() }),
+            put: putFromClaude,
           },
           (status) => setMcpStatus(statusText(status)),
         );
@@ -905,7 +913,9 @@ async function main(): Promise<void> {
 
   /** 标签的编辑器状态：当前标签的在编辑器里 */
   const tabState = (tab: Tab): EditorState => (tab === active ? editor.view.state : tab.state);
-  const tabName = (tab: Tab): string => (tab.path ? baseName(tab.path) : "未命名");
+  const tabName = (tab: Tab): string => (tab.path ? baseName(tab.path) : (tab.claude?.shown ?? "未命名"));
+  /** 鼠标停在标签、顶栏的文件名上时写的：在哪个文件里 */
+  const tabWhere = (tab: Tab): string => tab.path ?? (tab.claude ? "Claude 放的，还没存成文件" : "尚未保存到文件");
   const findOpenTab = (path: string): Tab | undefined => tabs.find((t) => t.path !== null && samePath(t.path, path));
 
   const tabList = document.createElement("div");
@@ -939,7 +949,8 @@ async function main(): Promise<void> {
     node.classList.toggle("git-modified", git === "modified");
     node.classList.toggle("git-untracked", git === "untracked");
     node.setAttribute("aria-selected", String(tab === active));
-    node.title = tab.path ? `${tab.path}\n双击重命名` : "尚未保存到文件（双击另存为）";
+    node.querySelector<HTMLElement>(".tab-claude")!.hidden = !tab.claude;
+    node.title = tab.path || tab.claude ? `${tabWhere(tab)}\n${tab.path ? "双击重命名" : "双击另存为"}` : "尚未保存到文件（双击另存为）";
   }
 
   function buildTabEl(tab: Tab): HTMLElement {
@@ -949,7 +960,10 @@ async function main(): Promise<void> {
     // 文件名前面是这个文件的缩略图（还没有图时是彩色方块 + 首字）
     const name = document.createElement("span");
     name.className = "tab-name";
-    node.append(fileThumb(thumbs, tab.path, tabName(tab)), name);
+    const mark = document.createElement("span");
+    mark.className = "tab-claude";
+    mark.innerHTML = icon("ai", 12);
+    node.append(fileThumb(thumbs, tab.path, tabName(tab)), name, mark);
     const close = document.createElement("button");
     close.className = "tab-close";
     close.title = "关闭 (Ctrl+W)";
@@ -1015,7 +1029,7 @@ async function main(): Promise<void> {
     el.fileName.textContent = name;
     // 未保存的点用 CSS 画：文字「●」跟着字体走，在中文字体里又大又粗
     el.fileDirty.hidden = courseActive || !active.dirty;
-    el.fileWidget.title = courseActive ? (lesson?.title ?? "课程模式") : (active.path ?? "尚未保存到文件");
+    el.fileWidget.title = courseActive ? (lesson?.title ?? "课程模式") : tabWhere(active);
     updateTitleTint();
   }
 
@@ -1100,8 +1114,71 @@ async function main(): Promise<void> {
     return tab;
   }
 
+  /** 用户现在正用着 ShaderMind 的原因；没在用是 null。窗口露着、但输入焦点在别的程序上不算 */
+  function busyReason(): string | null {
+    if (dialogShowing()) return "用户开着一个对话框";
+    if (assistant?.waiting) return "AI 助手正在等回复";
+    if (document.hasFocus()) return "用户正在用 ShaderMind";
+    return null;
+  }
+
+  /**
+   * Claude 放代码进来（source 已经编过）：更新它上次放的，或者在最右边新开一个。用户改过的、正在用的不动。
+   * 用户在忙就不换标签，只让那个标签闪一下。从看条件到放完中间不能有 await。
+   */
+  function putFromClaude(name: string, source: string): PutResult {
+    const busy = busyReason();
+    const place = placeFromClaude(
+      name,
+      tabs.map((tab) => ({
+        name: tabName(tab),
+        claude: tab.claude,
+        keep: tab.dirty || saving.has(tab) || (busy !== null && tab === active),
+      })),
+    );
+    const seq = Math.max(0, ...tabs.map((tab) => tab.claude?.seq ?? 0)) + 1;
+    const updated = "update" in place;
+    let tab: Tab;
+    if (updated) {
+      tab = tabs[place.update];
+      if (tab === active) {
+        editor.replaceAll(source);
+      } else {
+        tab.state = editor.replaceIn(tab.state, source);
+        tab.scroll = undefined;
+      }
+      tab.claude = { ...tab.claude!, source: tabState(tab).doc.toString(), seq };
+      tab.dirty = false;
+    } else {
+      const state = editor.createState(source);
+      tab = { id: nextTabId++, path: null, dirty: false, state, claude: { ...place, source: state.doc.toString(), seq } };
+      // 只加这一个元素，不用 renderTabs：它会收掉正在改名的输入框
+      tabs.push(tab);
+      const node = buildTabEl(tab);
+      tabEls.set(tab, node);
+      tabList.append(node);
+    }
+    updateFileLabel();
+    scheduleSave();
+    if (busy) flashTab(tab);
+    else activate(tab);
+    return { id: tab.id, name: tabName(tab), updated, stayed: busy };
+  }
+
+  /** 把标签栏滚到看得见这个标签，让它闪一下 */
+  function flashTab(tab: Tab): void {
+    const node = tabEls.get(tab);
+    if (!node) return;
+    node.scrollIntoView({ block: "nearest", inline: "nearest" });
+    // 上一次还没闪完时从头闪
+    node.classList.remove("flash");
+    void node.offsetWidth;
+    node.classList.add("flash");
+    node.addEventListener("animationend", () => node.classList.remove("flash"), { once: true });
+  }
+
   /** 没动过的「未命名」示例：打开文件时直接被换掉，不留一个没用的标签 */
-  const isPristine = (tab: Tab) => tab.path === null && !tab.dirty && tabState(tab).doc.toString() === DEFAULT_SHADER;
+  const isPristine = (tab: Tab) => tab.path === null && !tab.claude && !tab.dirty && tabState(tab).doc.toString() === DEFAULT_SHADER;
 
   /** 打开文件，一个文件一个标签；已经开着的换过去，不再开一个 */
   async function openFiles(paths: string[]): Promise<void> {
@@ -1136,13 +1213,25 @@ async function main(): Promise<void> {
     if (selected) await openFiles(Array.isArray(selected) ? selected : [selected]);
   }
 
+  /** 正在保存的标签（包括等另存为对话框）：这期间 Claude 不能换掉它的内容，存的才是按下去时的那版 */
+  const saving = new Set<Tab>();
+
   /** 保存当前标签；forceDialog 或者还没保存过时先选文件 */
   async function saveShader(forceDialog: boolean): Promise<void> {
     const tab = active;
+    saving.add(tab);
+    try {
+      await saveTab(tab, forceDialog);
+    } finally {
+      saving.delete(tab);
+    }
+  }
+
+  async function saveTab(tab: Tab, forceDialog: boolean): Promise<void> {
     let target = tab.path;
     if (forceDialog || !target) {
       const chosen = await save({
-        defaultPath: target ?? "shader.glsl",
+        defaultPath: target ?? (tab.claude ? defaultFileName(tab.claude.shown) : "shader.glsl"),
         filters: [{ name: "GLSL 片段着色器", extensions: SHADER_EXTENSIONS }],
       });
       if (typeof chosen !== "string") return;
@@ -1160,6 +1249,7 @@ async function main(): Promise<void> {
       const content = tabState(tab).doc.toString();
       await writeFile(target, content);
       tab.path = target;
+      tab.claude = undefined;
       tab.dirty = false;
       updateFileLabel();
       scheduleSave();

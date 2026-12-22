@@ -2,7 +2,7 @@ import "katex/dist/katex.min.css";
 
 import katex from "katex";
 import type { EditorView } from "@codemirror/view";
-import { ask } from "@tauri-apps/plugin-dialog";
+import { ask } from "../dialogs";
 
 import { errorText } from "../ai/api";
 import { formatCompileErrors } from "../ai/prompt";

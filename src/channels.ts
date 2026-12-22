@@ -1,4 +1,4 @@
-import { open } from "@tauri-apps/plugin-dialog";
+import { open } from "./dialogs";
 import { baseName, loadImageDataUrl, type ChannelConfig } from "./config";
 import { CHANNEL_COUNT, type FilterMode, type Renderer, type WrapMode } from "./renderer";
 import { icon } from "./ui/icons";

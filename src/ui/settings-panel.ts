@@ -1,4 +1,4 @@
-import { open } from "@tauri-apps/plugin-dialog";
+import { open } from "../dialogs";
 import { deleteKey, keyStatus, saveKey } from "../ai/api";
 import { THEMES, applyUiFontSize } from "../editor/themes";
 import {

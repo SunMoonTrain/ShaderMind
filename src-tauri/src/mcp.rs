@@ -39,7 +39,7 @@ const MAX_HELLO: u64 = 1024;
 const MAX_REQUEST: u64 = 16 * 1024 * 1024;
 /// 前端自己最多做 55 秒，这里多等一会儿兜底，防止前端卡死
 const REPLY_TIMEOUT: Duration = Duration::from_secs(60);
-/// 和 src/mcp/host.ts 的 TIMED_OUT 一致
+/// 和 src/mcp/error.ts 的 TIMED_OUT 一致
 const TIMED_OUT: &str = "超时，这次没做。可能是着色器太重，或者前面还有别的在排队";
 
 type Reply = Result<Value, String>;

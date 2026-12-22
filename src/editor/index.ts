@@ -396,6 +396,8 @@ export interface EditorHandle {
    * 作为单独的一步撤销（Ctrl+Z 回到改动前）。
    */
   replaceAll(source: string): void;
+  /** 和 replaceAll 一样，改的是没显示着的标签的状态，返回新的状态 */
+  replaceIn(state: EditorState, source: string): EditorState;
   /** AI 助手的修改块：位置相对于当前内容，按顺序排好、互不重叠；同样是单独的一步撤销 */
   applyChanges(changes: { from: number; to: number; insert: string }[]): void;
   /**
@@ -530,6 +532,17 @@ export function createEditor(options: EditorOptions): EditorHandle {
   const view = new EditorView({ parent: options.parent, state: stateFor(options.doc, options.extensions ?? []) });
   options.onCursor(cursorInfo(view.state));
 
+  /** 把 current 换成 source 要改的那一段：首尾相同的部分不动。一样时是 null */
+  const replacement = (current: string, source: string) => {
+    const max = Math.min(current.length, source.length);
+    let head = 0;
+    while (head < max && current.charCodeAt(head) === source.charCodeAt(head)) head++;
+    let tail = 0;
+    while (tail < max - head && current.charCodeAt(current.length - 1 - tail) === source.charCodeAt(source.length - 1 - tail)) tail++;
+    if (head === current.length && head === source.length) return null;
+    return { from: head, to: current.length - tail, insert: source.slice(head, source.length - tail) };
+  };
+
   const applyChanges = (changes: { from: number; to: number; insert: string }[]) => {
     if (!changes.length) return;
     view.dispatch({
@@ -551,19 +564,12 @@ export function createEditor(options: EditorOptions): EditorHandle {
       });
     },
     replaceAll(source) {
-      const current = view.state.doc.toString();
-      const max = Math.min(current.length, source.length);
-      let head = 0;
-      while (head < max && current.charCodeAt(head) === source.charCodeAt(head)) head++;
-      let tail = 0;
-      while (
-        tail < max - head &&
-        current.charCodeAt(current.length - 1 - tail) === source.charCodeAt(source.length - 1 - tail)
-      ) {
-        tail++;
-      }
-      if (head === current.length && head === source.length) return;
-      applyChanges([{ from: head, to: current.length - tail, insert: source.slice(head, source.length - tail) }]);
+      const change = replacement(view.state.doc.toString(), source);
+      if (change) applyChanges([change]);
+    },
+    replaceIn(state, source) {
+      const change = replacement(state.doc.toString(), source);
+      return change ? state.update({ changes: change, annotations: isolateHistory.of("full"), userEvent: "input.ai" }).state : state;
     },
     applyChanges,
     load(source, extensions = []) {

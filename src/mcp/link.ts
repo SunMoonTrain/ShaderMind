@@ -11,6 +11,7 @@ import { sourceRef, type Args } from "./args";
 import { Camera } from "./camera";
 import { McpError, TIMED_OUT } from "./error";
 import { findTab, look, type CompileState, type TabInfo } from "./look";
+import { checkCourse, put, putName, type PutResult } from "./put";
 import { shoot } from "./shoot";
 
 /** 一个请求从 Rust 发出来算起最多做多久（毫秒）。Rust 等 60 秒，这边先停手，两边说的才一致 */
@@ -25,6 +26,8 @@ export interface McpHost {
   slots(): SlotInfo[];
   /** 自由模式的预览：画布上一次的像素宽高、iTime、是不是暂停 */
   preview(): { width: number; height: number; time: number; paused: boolean };
+  /** 放进标签：更新还是新开、换不换过去都在这一下里定 */
+  put(name: string, source: string): PutResult;
 }
 
 /** 设置里那行小字 */
@@ -119,6 +122,20 @@ export class McpLink {
             slots: () => this.host.slots(),
             preview: () => this.host.preview(),
             source: (given) => this.source(given),
+            check,
+          }),
+        );
+      case "put":
+        // 明摆着放不了的先说，不用排队、编译
+        checkCourse(this.host.courseActive());
+        putName(args);
+        return this.inTurn(check, () =>
+          put(args, {
+            camera: this.camera,
+            slots: () => this.host.slots(),
+            source: (given) => this.source(given),
+            courseActive: () => this.host.courseActive(),
+            put: (name, source) => this.host.put(name, source),
             check,
           }),
         );

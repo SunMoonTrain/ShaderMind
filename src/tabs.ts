@@ -2,6 +2,19 @@
  * 多文件标签页的纯逻辑：配置里的标签怎么收敛成合法值、关掉一个标签后该停在哪个、重命名的文件名检查。
  * 不碰编辑器和 Tauri，方便单测；main.ts 用它们。
  */
+import { isShaderFile } from "./explorer";
+
+/** Claude 放进来的标签记着的东西；存成文件以后就没有了 */
+export interface ClaudeMark {
+  /** Claude 当初给的名字 */
+  given: string;
+  /** 标签上显示的名字 */
+  shown: string;
+  /** 上次放进去以后编辑器里的内容：和现在的不一样就是用户改过 */
+  source: string;
+  /** 放的先后，越大越新 */
+  seq: number;
+}
 
 /** 配置里存的一个标签 */
 export interface TabConfig {
@@ -13,6 +26,8 @@ export interface TabConfig {
   dirty: boolean;
   /** 光标位置（文档里的偏移量），恢复时超出文档长度会被夹住 */
   cursor: number;
+  /** Claude 放的，还没存成文件 */
+  claude?: ClaudeMark;
 }
 
 export interface TabsConfig {
@@ -24,13 +39,23 @@ export interface TabsConfig {
 /** 标签最多恢复这么多个，防止配置被改坏时一次开出几百个 */
 export const MAX_TABS = 50;
 
+function sanitizeClaude(value: unknown, migrate: (source: string) => string): ClaudeMark | undefined {
+  if (!value || typeof value !== "object") return undefined;
+  const { given, shown, source, seq } = value as Record<string, unknown>;
+  if (typeof given !== "string" || !given || typeof shown !== "string" || !shown || typeof source !== "string") return undefined;
+  return { given, shown, source: migrate(source), seq: typeof seq === "number" && Number.isFinite(seq) ? seq : 0 };
+}
+
 function sanitizeTab(value: unknown, migrate: (source: string) => string): TabConfig | null {
   if (!value || typeof value !== "object") return null;
   const raw = value as Record<string, unknown>;
   if (typeof raw.source !== "string") return null;
   const path = typeof raw.path === "string" && raw.path ? raw.path : null;
   const cursor = typeof raw.cursor === "number" && Number.isFinite(raw.cursor) ? Math.max(0, Math.floor(raw.cursor)) : 0;
-  return { path, source: migrate(raw.source), dirty: raw.dirty === true, cursor };
+  const source = migrate(raw.source);
+  const claude = path === null ? sanitizeClaude(raw.claude, migrate) : undefined;
+  if (claude) return { path, source, dirty: source !== claude.source, cursor, claude };
+  return { path, source, dirty: raw.dirty === true, cursor };
 }
 
 /**
@@ -132,6 +157,53 @@ export function renamedPath(oldPath: string, newName: string): string {
 export function openTabConflict(paths: (string | null)[], self: number, target: string): string | null {
   const other = paths.findIndex((p, i) => i !== self && p !== null && samePath(p, target));
   return other >= 0 ? "这个文件已经在另一个标签里打开了" : null;
+}
+
+// ------------------------------------------------------------ Claude 放进来的标签
+
+const MAX_TAB_NAME = 60;
+
+/** Claude 给的标签名（已经去掉头尾空格）行不行；行就返回 null */
+export function tabNameError(name: string): string | null {
+  if (!name) return "名字是空的";
+  if ([...name].length > MAX_TAB_NAME) return `名字超过 ${MAX_TAB_NAME} 个字`;
+  if (/[\r\n]/.test(name)) return "名字里有换行";
+  return null;
+}
+
+/** 放的那一刻，一个标签是什么样 */
+export interface PlaceCandidate {
+  /** 标签上显示的名字 */
+  name: string;
+  /** 不是 Claude 放的就没有 */
+  claude?: ClaudeMark;
+  /** 用户改过，或者正在用它：不能换掉里面的内容 */
+  keep: boolean;
+}
+
+/**
+ * Claude 要放一个叫 name 的：更新哪个标签（下标），还是新开一个、叫什么。
+ * 只在 Claude 放的里面找同名的（当初给的名字或显示的名字），看最后放的那个；它不能动就另开。
+ */
+export function placeFromClaude(name: string, tabs: readonly PlaceCandidate[]): { update: number } | { given: string; shown: string } {
+  let last = -1;
+  tabs.forEach(({ claude }, i) => {
+    if (!claude || (claude.given !== name && claude.shown !== name)) return;
+    if (last < 0 || claude.seq > tabs[last].claude!.seq) last = i;
+  });
+  if (last >= 0 && !tabs[last].keep) return { update: last };
+  const given = last >= 0 ? tabs[last].claude!.given : name;
+  const taken = (shown: string) => tabs.some((tab) => tab.name === shown);
+  let shown = name;
+  for (let n = 2; taken(shown); n++) shown = `${given} ${n}`;
+  return { given, shown };
+}
+
+/** 另存为时的默认文件名：不能当文件名的字符换成空格，没有着色器的扩展名就补上 */
+export function defaultFileName(shown: string): string {
+  const cleaned = shown.replace(new RegExp(INVALID_NAME, "g"), " ").trim();
+  const name = isShaderFile(cleaned) ? cleaned : `${cleaned}.glsl`;
+  return cleaned && !fileNameError(name) ? name : "shader.glsl";
 }
 
 /** 重命名输入框里默认选中的部分：扩展名前面那段（和 VS Code 一样） */

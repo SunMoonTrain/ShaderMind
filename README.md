@@ -47,6 +47,7 @@
 - **AI 助手**（开发中，默认关闭）：用一句话描述想要的效果，由 Claude 写代码放进编辑器，见下文
 - **公式视图**（开发中，默认关闭）：依赖图从左到右看画面怎么一步步算出来，每个节点上带这个量的实时预览；逐行页签一行一条公式，光标停在哪条赋值哪行就亮，点「探针」把中间量画到预览里，见下文
 - **课程模式**（开发中，默认关闭）：一套台阶式的 shader 课程，每节有讲解、填空和从零挑战，在本地和参考答案逐像素比来判定，见下文
+- **让 Claude 连进来**（MCP，默认关闭）：Claude 桌面版或 Claude Code 能看到开着的标签和报错、用你的显卡拍几帧画面、把它写的着色器放进新标签，见下文
 
 ## 快速开始
 
@@ -309,6 +310,46 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
   逐字一致、文件结构对得上、`textures` 写的图都在 `assets/` 里且不超过 600 KB、用到的 iChannel 都写了、每个 shader 和示意图都能解析）。
   直接用浏览器打开开发服务器（`npm run dev`）也能预览课程，进度存在浏览器里
 
+### 让 Claude 连进来
+
+在 设置 → 功能 → Claude 里打开「让 Claude 连进来」（默认关闭；关闭时不监听端口、不写文件，也不加载这部分代码，其余行为和没有这个功能时完全一样）。
+开关下面一行小字写着现在的状态：没开；开着，还没人来过；开着，上次几点来过；开不起来和原因。
+
+Claude 那边要配置一次，让它启动仓库里的 `mcp/server.mjs`（要先 `npm install` 过；路径换成你自己的）：
+
+- **Claude Code**：
+
+  ```bash
+  claude mcp add shadermind --scope user -- node C:/Users/你/ShaderMind/mcp/server.mjs
+  ```
+
+- **Claude 桌面版**：设置 → 开发者 → 编辑配置，在 `claude_desktop_config.json` 里加上下面这段，然后退出 Claude（托盘里也退掉）再打开：
+
+  ```json
+  {
+    "mcpServers": {
+      "shadermind": {
+        "command": "node",
+        "args": ["C:/Users/你/ShaderMind/mcp/server.mjs"]
+      }
+    }
+  }
+  ```
+
+配好以后 ShaderMind 关了再开、开关关了再开，都不用重启 Claude。正式版和开发版（`npm run tauri dev`）都开着时，连的是正式版。
+
+Claude 有三个工具：
+
+- **看**（`shadermind_look`）：开着哪些标签、代码（包括没保存的）、当前标签的报错、四个纹理槽、预览的大小和时间
+- **拍**（`shadermind_shoot`）：在后台按给定的时间和参数画几帧，拼成一张图：一列一个时间点，一行一组参数，最多 16 帧。拍的可以是标签、一段代码或一个文件；
+  能临时改最外层的 `const` 和 `#define`、鼠标位置、纹理槽里的图，都只影响这次拍，编辑器、预览和纹理槽不变
+- **放**（`shadermind_put`）：先编译，编过了才放进标签栏最右边的新标签（名字后面有个小标记），不改你的标签、文件和纹理槽。
+  同一个名字再放一次就更新上次那个（Ctrl+Z 能退回上一版）；你改过的、正看着的不动，另开一个「名字 2」。
+  你正在用 ShaderMind 时不换标签，只让新标签闪一下。没改过的关掉不问，关掉应用再打开也还在；Ctrl+S 存成文件以后就是普通标签。课程模式里不放
+
+只在本机：端口开在 `127.0.0.1`，每次换一个随机口令，写在配置目录的 `mcp.json` 里（开发版是 `mcp-dev.json`），关掉开关或退出应用时删掉。
+规则和各种情况怎么处理见 [ShaderMind 接 MCP 技术方案.md](<ShaderMind 接 MCP 技术方案.md>)。
+
 ### 快捷键
 
 与 VS Code 保持一致：
@@ -353,6 +394,8 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
 ShaderMind/
 ├─ index.html              页面骨架：顶栏 / 编辑区 / 预览区 / 状态栏
 ├─ docs/course-plan.md     课程模式的方案（以它为准）
+├─ ShaderMind 接 MCP 技术方案.md   让 Claude 连进来的方案（以它为准）
+├─ mcp/server.mjs          Claude 启动的 MCP 脚本：只递话，把调用转给开着的 ShaderMind
 ├─ course/                 课程内容：course.json、公共函数库 common.glsl、第三方许可 THIRD-PARTY.md、每节一个文件夹（L级-序号-id，用到的图在里面的 assets/）
 ├─ package.json
 ├─ vite.config.ts          Vite 配置（固定 1420 端口供 Tauri 连接）
@@ -375,6 +418,8 @@ ShaderMind/
 │  ├─ git.test.ts          状态表的单元测试
 │  ├─ glsl.ts              内置顶点着色器、片段着色器头部、示例代码、编译日志解析
 │  ├─ config.ts            配置结构、字段收敛，以及对 Rust 命令的封装
+│  ├─ tabs.ts              多文件标签的纯逻辑：从配置恢复、关掉后停在哪个、重命名检查、Claude 放代码时更新哪个标签还是另开
+│  ├─ dialogs.ts           系统对话框都从这里开，好知道现在有没有开着的
 │  ├─ settings.ts          编辑器设置的结构与默认值、字体预设与检测
 │  ├─ settings.test.ts     预检备用时间点的解析、截帧自检默认值的单元测试
 │  ├─ theme.css            设计变量：界面字号的根变量 --fs-ui，由它按比例算出各档字号（默认时最小 12、状态栏 12.5、次要 13、正文 14）、图标大小、间距、尺寸；圆角；5 套配色主题的颜色（每套一组，挂在 [data-theme] 上，含 6 个图标色和侧边栏底色）
@@ -419,6 +464,16 @@ ShaderMind/
 │  │  ├─ translate-dialog.ts 课页的「翻译成 Unity」浮层
 │  │  ├─ view.ts           课程地图（含第 7、8 级的筛选）和课页
 │  │  └─ *.test.ts         TODO 区、判定指标、格式、校验、讲解写法、进度、离屏画布丢了显卡上下文的单元测试
+│  ├─ mcp/                 让 Claude 连进来（开关关闭时不加载）
+│  │  ├─ link.ts           接 Rust 转来的请求、排队、算超时，做完交回去
+│  │  ├─ look.ts           看：标签、报错、纹理槽、预览写成一段文字
+│  │  ├─ args.ts           拍、放的参数检查
+│  │  ├─ camera.ts         拍照用的渲染器（自己的画布和 WebGL 上下文）
+│  │  ├─ shoot.ts          拍：编译、逐帧画、控制图的大小
+│  │  ├─ params.ts         改参数：替换最外层的 const 和 #define
+│  │  ├─ sheet.ts          每帧画多大、拼成一张图
+│  │  ├─ put.ts            放：编过了才交给 main.ts 放进标签
+│  │  └─ *.test.ts         看的文字、参数检查、改参数、每帧大小的单元测试
 │  ├─ editor/              编辑器
 │  │  ├─ index.ts          组装 CodeMirror：可热切换的设置、诊断、光标信息
 │  │  ├─ change-markers.ts 行号旁的 Git 改动标记、滚动条上的标记、点标记弹出的浮层和「撤回这处」
@@ -457,6 +512,7 @@ ShaderMind/
    └─ src/
       ├─ main.rs           入口
       ├─ git.rs            调本机 git（只读）：文件在 HEAD 里的内容、git status；不在仓库里、失败时返回空
+      ├─ mcp.rs            让 Claude 连进来的端口：只听 127.0.0.1、核对口令、把请求转给前端、超时兜底、写和删端口文件
       ├─ thumbs.rs         文件缩略图的缓存：读、写文件夹里的 .shadermind/thumbs/*.png（只碰这个缓存文件夹）
       └─ lib.rs            命令：配置和课程进度的读写、图片读取、文本文件读写、列目录，存进 shader 库用的判断在不在 / 建文件夹 / 复制文件（不覆盖）；AI 助手的密钥存取与请求转发
 ```
@@ -493,6 +549,7 @@ ShaderMind/
 %APPDATA%\com.shadermind.desktop\config.json          编辑器内容、文件路径、纹理路径与参数、编辑器设置
 %APPDATA%\com.shadermind.desktop\progress.json        课程模式的进度：每道题的状态、尝试次数、学员代码
 %APPDATA%\com.shadermind.desktop\.window-state.json   窗口尺寸与位置
+%APPDATA%\com.shadermind.desktop\mcp.json             让 Claude 连进来的端口和口令，开着时才有
 ```
 
 删掉 `config.json` 即可恢复成初始的示例着色器。AI 助手的 API 密钥由系统凭据存储单独保存。

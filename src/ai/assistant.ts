@@ -123,6 +123,10 @@ export class Assistant {
   private readonly panel: AiPanel;
   private history: Turn[] = [];
   private busy = false;
+  /** 正在等回复：回来的结果要应用到当前标签的代码上 */
+  get waiting(): boolean {
+    return this.busy;
+  }
   private destroyed = false;
   /** 进行中的请求：点「停止」时 abort */
   private abort: AbortController | null = null;
