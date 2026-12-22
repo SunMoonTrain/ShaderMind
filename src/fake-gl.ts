@@ -58,6 +58,14 @@ export class FakeGL {
   readonly COLOR_ATTACHMENT0 = 0x8ce0;
   readonly TRIANGLES = 0x0004;
   readonly COLOR_BUFFER_BIT = 0x4000;
+  readonly RGBA32F = 0x8814;
+  readonly FLOAT = 0x1406;
+  readonly PIXEL_PACK_BUFFER = 0x88eb;
+  readonly STREAM_READ = 0x88e1;
+  readonly SYNC_GPU_COMMANDS_COMPLETE = 0x9117;
+  readonly SYNC_STATUS = 0x9114;
+  readonly SIGNALED = 0x9119;
+  readonly UNSIGNALED = 0x9118;
 
   lost = false;
   /** 第几个上下文：每恢复一次加一，之前建的对象都作废 */
@@ -77,7 +85,14 @@ export class FakeGL {
   parallel = false;
   parallelPolls = 3;
   vao: FakeObject | null = null;
+  /** 有没有 EXT_color_buffer_float */
+  floatBuffers = true;
+  /** 显卡画完了没有：fenceSync 的状态 */
+  signaled = false;
+  /** 建过的缓冲、帧缓冲、fence、program，查有没有漏删 */
+  readonly objects: FakeObject[] = [];
 
+  private packBuffer: FakeObject | null = null;
   private boundTexture: FakeTexture | null = null;
   private current: FakeProgram | null = null;
   private lostEvent: Event | null = null;
@@ -102,6 +117,7 @@ export class FakeGL {
     this.flipY = false;
     this.vao = null;
     this.boundTexture = null;
+    this.packBuffer = null;
     this.current = null;
     this.canvas.dispatchEvent(new Event("webglcontextrestored"));
     return true;
@@ -119,6 +135,7 @@ export class FakeGL {
   getExtension(name: string): object | null {
     if (this.lost) return null;
     if (name === "KHR_parallel_shader_compile") return this.parallel ? { COMPLETION_STATUS_KHR: this.COMPLETION_STATUS_KHR } : null;
+    if (name === "EXT_color_buffer_float") return this.floatBuffers ? {} : null;
     if (name !== "WEBGL_lose_context") return null;
     return { loseContext: () => this.loseContext(), restoreContext: () => this.restoreContext() };
   }
@@ -127,7 +144,9 @@ export class FakeGL {
 
   private create<T extends FakeObject>(fields: Omit<T, keyof FakeObject>): T | null {
     if (this.lost) return null;
-    return { ...fields, generation: this.generation, deleted: false } as T;
+    const object = { ...fields, generation: this.generation, deleted: false } as T;
+    this.objects.push(object);
+    return object;
   }
 
   /** 参数能不能用：null 且不许为空时抛 TypeError（和浏览器一样）；丢了时不用；作废的对象记进 misuse */
@@ -251,6 +270,51 @@ export class FakeGL {
     else this.misuse.push("texParameteri: 没绑纹理");
   }
 
+  texStorage2D(_target: number, _levels: number, _format: number, width: number, height: number): void {
+    if (this.lost) return;
+    if (!this.boundTexture) return void this.misuse.push("texStorage2D: 没绑纹理");
+    this.boundTexture.width = width;
+    this.boundTexture.height = height;
+  }
+
+  createBuffer(): FakeObject | null {
+    return this.create<FakeObject>({});
+  }
+
+  bindBuffer(_target: number, buffer: FakeObject | null): void {
+    if (buffer === null) this.packBuffer = null;
+    else if (this.usable(buffer, "bindBuffer", true)) this.packBuffer = buffer;
+  }
+
+  bufferData(): void {
+    if (!this.lost && !this.packBuffer) this.misuse.push("bufferData: 没绑缓冲");
+  }
+
+  /** 第 i 个数写成 i，看得出每张图取的是哪一段 */
+  getBufferSubData(_target: number, _offset: number, out: Float32Array): void {
+    if (this.lost) return;
+    if (!this.packBuffer) return void this.misuse.push("getBufferSubData: 没绑缓冲");
+    for (let i = 0; i < out.length; i++) out[i] = i;
+  }
+
+  deleteBuffer(buffer: FakeObject | null): void {
+    if (this.usable(buffer, "deleteBuffer", true)) buffer.deleted = true;
+  }
+
+  fenceSync(): FakeObject | null {
+    return this.create<FakeObject>({});
+  }
+
+  getSyncParameter(sync: FakeObject | null): number {
+    return this.usable(sync, "getSyncParameter") && this.signaled ? this.SIGNALED : this.UNSIGNALED;
+  }
+
+  deleteSync(sync: FakeObject | null): void {
+    if (this.usable(sync, "deleteSync", true)) sync.deleted = true;
+  }
+
+  flush(): void {}
+
   deleteTexture(texture: FakeTexture | null): void {
     if (this.usable(texture, "deleteTexture", true)) texture.deleted = true;
   }
@@ -300,9 +364,11 @@ export class FakeGL {
     if (this.usable(framebuffer, "deleteFramebuffer", true)) framebuffer.deleted = true;
   }
 
-  readPixels(_x: number, _y: number, _width: number, _height: number, _format: number, _type: number, pixels: Uint8Array): void {
+  readPixels(_x: number, _y: number, _width: number, _height: number, _format: number, _type: number, pixels: Uint8Array | number): void {
     if (this.lost || this.dropReadback) return;
-    pixels.fill(this.readback);
+    // 往绑着的缓冲里读时传的是偏移，往数组里读时不能绑着缓冲
+    if ((typeof pixels === "number") !== (this.packBuffer !== null)) return void this.misuse.push("readPixels: 目标和绑着的缓冲对不上");
+    if (typeof pixels !== "number") pixels.fill(this.readback);
   }
 }
 

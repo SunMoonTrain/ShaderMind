@@ -2,10 +2,12 @@ import "katex/dist/katex.min.css";
 
 import katex from "katex";
 
-import type { ShaderDiagnostic } from "../glsl";
+import type { Renderer } from "../renderer";
 import type { FormulaRect, FormulaTab } from "../settings";
 import { FormulaPanel } from "../ui/formula-panel";
-import { findProbe, findRowAt, type GraphNode, type ParseOutcome, type ProbeTarget, type Skeleton } from "./model";
+import { findProbe, findRowAt, OUTPUT_KEY, previewOf, type GraphNode, type ParseOutcome, type ProbeTarget, type Skeleton } from "./model";
+import { paintUniform, sameText, type Paint, type PreviewType } from "./paint";
+import { Previews, type PreviewFrame, type PreviewRequest } from "./previews";
 import { buildProbeSource } from "./probe";
 
 /**
@@ -16,10 +18,8 @@ export interface FormulaTarget {
   getSource(): string;
   /** 主光标的位置 */
   cursor(): number;
-  /** 编译探针版代码，成功就显示它；失败时返回诊断，画面不变 */
-  compileProbe(code: string): ShaderDiagnostic[];
-  /** 退回原画面 */
-  clearProbe(): void;
+  /** 大预览：探针画在它上面，节点预览也用它的显卡上下文、时间、鼠标和纹理 */
+  renderer: Renderer;
   /** 预览区：探针角标放在这里 */
   canvasWrap: HTMLElement;
 }
@@ -43,6 +43,20 @@ export interface FormulaHost {
 /** KaTeX 把模板缓存下来：改一行代码时其余几十行不用重新排版 */
 const TEX_CACHE_LIMIT = 1000;
 
+/** 正在探的量没有别处在画时（逐行页签、拖出视野），按这么大算范围（像素） */
+const PROBE_CELL = { width: 144, height: 90 };
+
+const OUTPUT_LABEL = "输出（原画面）";
+
+/** 范围还没算出来时探针先这么画：float 和 vec2 按 −1 到 1 */
+const FALLBACK_PAINT: Record<PreviewType, Paint> = {
+  float: { mode: "diverging", a: 1, b: 0 },
+  vec2: { mode: "direction", a: 1, b: 0 },
+  vec3: { mode: "color", a: 0, b: 1 },
+  vec4: { mode: "color", a: 0, b: 1 },
+  output: { mode: "color", a: 0, b: 1 },
+};
+
 /**
  * 公式视图：把编辑器里的代码交给后台线程解析，结果显示在浮窗上；光标移动时高亮对应的行；点探针时编译探针版代码。
  * 第一次打开浮窗时才加载（main.ts 动态 import），没打开过就不加载解析器和 KaTeX。浮窗关着的时候不解析。
@@ -64,8 +78,13 @@ export class FormulaView {
   private queued: string | null = null;
   private lastRequested: string | null = null;
 
-  /** 正在看的探针。code 是编译成功的探针版代码；error 不为空时显示的是原画面 */
-  private probe: { key: string; label: string; code: string | null; error: string | null } | null = null;
+  private readonly previews: Previews;
+
+  /**
+   * 正在看的探针。code 是编译成功的探针版代码；error 不为空时显示的是原画面。key 是 OUTPUT_KEY 时看的是输出，
+   * 也就是原画面，但探针还算开着，再点别的盒子就跟过去。value：整个画面是同一个数时，这个数
+   */
+  private probe: { key: string; label: string; type: PreviewType; code: string | null; error: string | null; value: string | null } | null = null;
   private visible = true;
   private target: FormulaTarget;
 
@@ -94,6 +113,14 @@ export class FormulaView {
     this.badge.append(this.badgeLabel, this.badgeError);
     this.target.canvasWrap.append(this.badge);
 
+    this.previews = new Previews(this.target.renderer, {
+      requests: () => this.previewRequests(),
+      onFrame: (frame) => this.onPreview(frame),
+      onState: (fresh, problem) => this.panel.setPreviewState(fresh, problem),
+      onClock: (time, width, height) => this.panel.setClock(time, width, height),
+    });
+    this.previews.setRunning(true);
+
     this.worker = new Worker(new URL("./worker.ts", import.meta.url), { type: "module" });
     this.worker.addEventListener("message", (event: MessageEvent<ParseOutcome>) => this.onParsed(event.data));
     this.worker.addEventListener("error", (event) => {
@@ -113,6 +140,7 @@ export class FormulaView {
     this.visible = visible;
     if (!visible) this.exitProbe();
     this.panel.setVisible(visible);
+    this.previews.setRunning(visible);
     if (visible) {
       this.update();
       this.syncHighlight();
@@ -131,6 +159,7 @@ export class FormulaView {
     this.current = null;
     this.stale = false;
     this.lastRequested = null;
+    this.previews.setRenderer(target.renderer);
     this.panel.setActive(null);
     this.update();
   }
@@ -160,6 +189,7 @@ export class FormulaView {
     if (!outcome.ok) {
       this.stale = true;
       const where = outcome.line ? `第 ${outcome.line} 行` : "";
+      this.previews.setSource(null);
       this.panel.setStale(true, `解析失败${where ? `（${where}）` : ""}，显示的是上一次的结果`, outcome.message);
       this.panel.setActive(null);
       return;
@@ -167,6 +197,7 @@ export class FormulaView {
 
     this.stale = false;
     this.current = { source, skeleton: outcome.skeleton };
+    this.previews.setSource(outcome.skeleton && { source, skeleton: outcome.skeleton });
     this.panel.setRows(outcome.skeleton?.rows ?? []);
     this.panel.setGraph(outcome.skeleton?.graph ?? null, outcome.skeleton?.graphError);
     this.panel.setStale(false, outcome.skeleton ? "" : "这份代码没有 mainImage，公式视图只解析 mainImage");
@@ -211,19 +242,26 @@ export class FormulaView {
   }
 
   private startProbe(target: ProbeTarget): void {
-    this.probe = { key: target.key, label: target.label, code: null, error: null };
+    this.probe = { key: target.key, label: target.label, type: target.type as PreviewType, code: null, error: null, value: null };
     this.compileProbe(target);
   }
 
-  /** 探针开着时点了别的盒子：探针跟过去，点一路看一路。这个盒子探不了（函数、vec2）就留在原来的 */
+  /** 探针开着时点了别的盒子：探针跟过去，点一路看一路。点输出回到原画面。这个盒子探不了（函数）就留在原来的 */
   private followProbe(node: GraphNode): void {
-    if (this.probe && !this.stale && node.probe?.site && node.probe.key !== this.probe.key) this.startProbe(node.probe);
+    if (!this.probe || this.stale) return;
+    const key = previewOf(node)?.key;
+    if (!key || key === this.probe.key) return;
+    if (key !== OUTPUT_KEY) return this.startProbe(node.probe!);
+    this.target.renderer.clearProbe();
+    this.probe = { key, label: OUTPUT_LABEL, type: "output", code: null, error: null, value: null };
+    this.renderProbe();
   }
 
   /** 代码改了：同一个变量的同一个版本还在就重新生成探针版，不在了就退出 */
   private refreshProbe(): void {
     if (!this.probe) return;
     const skeleton = this.current?.skeleton;
+    if (skeleton && this.probe.key === OUTPUT_KEY) return;
     const target = skeleton ? findProbe(skeleton, this.probe.key) : undefined;
     if (!target?.site) {
       const label = this.probe.label;
@@ -232,17 +270,20 @@ export class FormulaView {
       return;
     }
     this.probe.label = target.label;
+    this.probe.type = target.type as PreviewType;
     this.compileProbe(target);
   }
 
   private compileProbe(target: ProbeTarget): void {
     const probe = this.probe!;
     const { source, skeleton } = this.current!;
-    const code = buildProbeSource(source, skeleton!, target);
+    const { code, uniform } = buildProbeSource(source, skeleton!, target);
+    const { renderer } = this.target;
+    this.syncPaint(this.previews.paintOf(probe.key));
     if (code !== probe.code) {
-      const errors = this.target.compileProbe(code).filter((d) => d.severity === "error");
+      const errors = renderer.compileProbe(code, uniform).filter((d) => d.severity === "error");
       if (errors.length) {
-        this.target.clearProbe();
+        renderer.clearProbe();
         const first = errors[0];
         probe.code = null;
         probe.error = `${first.line === null ? "" : `行 ${first.line}：`}${first.message}`;
@@ -254,11 +295,37 @@ export class FormulaView {
     this.renderProbe();
   }
 
+  /** 大预览的探针和小图用同一个配色、同一个范围；还没算出来就先用固定的 */
+  private syncPaint(paint: Paint | null): void {
+    if (this.probe) this.target.renderer.setProbePaint(paintUniform(paint ?? FALLBACK_PAINT[this.probe.type]));
+  }
+
+  // ------------------------------------------------------------ 节点预览
+
+  /** 正在探的排在最前面：大预览的配色靠它，切到逐行页签、节点拖出视野时也接着算 */
+  private previewRequests(): PreviewRequest[] {
+    const requests = this.panel.previewRequests();
+    const key = this.probe?.key;
+    if (!key || key === OUTPUT_KEY || this.stale) return requests;
+    const own = requests.find((request) => request.key === key && !request.value);
+    return [own ?? { key, ...PROBE_CELL }, ...requests.filter((request) => request.key !== key)];
+  }
+
+  private onPreview(frame: PreviewFrame): void {
+    this.panel.showPreview(frame);
+    if (this.probe?.key !== frame.key || frame.type === "output" || !frame.image) return;
+    this.syncPaint(frame.paint);
+    const value = sameText(frame.stats, frame.paint);
+    if (value === this.probe.value) return;
+    this.probe.value = value;
+    this.renderProbe();
+  }
+
   private renderProbe(): void {
     const probe = this.probe;
     this.badge.hidden = !probe;
     this.badge.classList.toggle("failed", !!probe?.error);
-    this.badgeLabel.textContent = probe ? `探针：${probe.label}${probe.error ? " 编译失败，显示的是原画面" : ""}` : "";
+    this.badgeLabel.textContent = probe ? `探针：${probe.label}${probe.error ? " 编译失败，显示的是原画面" : probe.value !== null ? ` = ${probe.value}` : ""}` : "";
     this.badgeError.hidden = !probe?.error;
     this.badgeError.textContent = probe?.error ?? "";
     this.panel.setProbe(probe?.key ?? null, !!probe?.error);
@@ -268,13 +335,14 @@ export class FormulaView {
   exitProbe(): boolean {
     if (!this.probe) return false;
     this.probe = null;
-    this.target.clearProbe();
+    this.target.renderer.clearProbe();
     this.renderProbe();
     return true;
   }
 
   destroy(): void {
     this.exitProbe();
+    this.previews.dispose();
     this.worker.terminate();
     this.badge.remove();
     this.panel.destroy();

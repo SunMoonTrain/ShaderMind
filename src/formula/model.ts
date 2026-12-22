@@ -26,6 +26,8 @@ export interface AssignRow {
   from: number;
   to: number;
   depth: number;
+  /** 变量的类型；推断不出来时是 unknown */
+  type: string;
   /** 显不显示探针按钮：只看变量类型 */
   probeable: boolean;
   /** 探针的插入点；不能探针时是 null */
@@ -58,12 +60,23 @@ export interface ProbeTarget {
   key: string;
   /** 角标上的名字 */
   label: string;
+  /** 看的是哪个变量（写进探针版代码的表达式） */
   name: string;
+  /** 它的类型：决定用哪种画法 */
+  type: string;
   /** 探针的插入点；不能探针时是 null */
   site: ProbeSite | null;
+  /**
+   * 还要插的地方，都在 site 前面。只有盒子的值写在 #if 里时才有：#if 和 #else 常常各写一份同名变量，
+   * 哪一份编译了只有显卡知道，所以每次赋值后面都插，最后走到的那次算数
+   */
+  also: ProbeSite[];
   /** 按钮置灰时的提示 */
   blocked: string | null;
 }
+
+/** 输出不是变量，是整个画面：预览和探针用这个编号认它 */
+export const OUTPUT_KEY = "output";
 
 /**
  * 依赖图里的东西。盒子：输出、变量、坐标（只靠 fragCoord、vUV 和常量算出来的变量）、辅助函数、代码块；
@@ -94,7 +107,7 @@ export interface GraphNode {
   /** where 每一行上面显示的源码注释 */
   whereNotes: string[][];
   whereProbes: (ProbeTarget | null)[];
-  /** 这个盒子最终的值：探针开着时点这个盒子，探针跟过来。函数、vec2 这些没有 */
+  /** 这个盒子最终的值：预览图画它；探针开着时点这个盒子，探针跟过来。函数、输出、画不出来的类型没有 */
   probe: ProbeTarget | null;
   /** 辅助函数的「其中」、代码块的块内逐行骨架 */
   rows: GraphRow[];
@@ -124,6 +137,8 @@ export interface Skeleton {
   rows: Row[];
   /** mainImage 定义的开头 */
   mainFrom: number;
+  /** mainImage 函数体的花括号后面 */
+  bodyFrom: number;
   /** mainImage 第一个参数的名字：探针写到这里（不一定叫 fragColor） */
   outParam: string;
   /** 依赖图；建图出错时是 null，这时看 graphError，逐行页签不受影响 */
@@ -155,19 +170,35 @@ export function rowLabel(row: AssignRow): string {
 }
 
 export function rowProbe(row: AssignRow): ProbeTarget {
-  return { key: probeKey(row), label: rowLabel(row), name: row.name, site: row.site, blocked: row.blocked };
+  return { key: probeKey(row), label: rowLabel(row), name: row.name, type: row.type, site: row.site, also: [], blocked: row.blocked };
 }
 
 /** 依赖图上这个节点所有的探针：它的公式、其中、流出的变量、块内的行 */
 export function nodeProbes(node: GraphNode): ProbeTarget[] {
   const inRows = node.kind === "block" ? node.rows.flatMap((row) => (row.kind === "assign" && row.probeable ? [rowProbe(row)] : [])) : [];
-  return [...node.texProbes, ...node.whereProbes, ...node.flowProbes, ...inRows].filter((probe) => probe !== null);
+  return [node.probe, ...node.texProbes, ...node.whereProbes, ...node.flowProbes, ...inRows].filter((probe) => probe !== null);
 }
 
-/** 按 key 找探针目标：逐行页签的行，加上依赖图多出来的 */
+/** 所有能插进去的探针目标，每个 key 一个。盒子最终的值排在前面：同一个 key 在逐行页签里也有，但盒子的插入点可能不止一处 */
+export function probeTargets(skeleton: Skeleton): ProbeTarget[] {
+  const nodes = skeleton.graph?.nodes ?? [];
+  const rows = skeleton.rows.flatMap((row) => (row.kind === "assign" && row.probeable ? [rowProbe(row)] : []));
+  const targets = new Map<string, ProbeTarget>();
+  for (const probe of [...nodes.map((node) => node.probe), ...rows, ...nodes.flatMap(nodeProbes)]) {
+    if (probe?.site && !targets.has(probe.key)) targets.set(probe.key, probe);
+  }
+  return [...targets.values()];
+}
+
+/** 盒子的图画什么：输出是原画面，别的是它最终的值。函数、画不出来或插不进去的没有图 */
+export function previewOf(node: GraphNode): { key: string; type: string } | null {
+  if (node.kind === "output") return { key: OUTPUT_KEY, type: "output" };
+  return node.probe?.site ? { key: node.probe.key, type: node.probe.type } : null;
+}
+
+/** 按 key 找能插进去的探针目标 */
 export function findProbe(skeleton: Skeleton, key: string): ProbeTarget | undefined {
-  for (const row of skeleton.rows) if (row.kind === "assign" && probeKey(row) === key) return rowProbe(row);
-  return skeleton.graph?.nodes.flatMap(nodeProbes).find((probe) => probe.key === key);
+  return probeTargets(skeleton).find((probe) => probe.key === key);
 }
 
 /**

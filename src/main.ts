@@ -638,8 +638,7 @@ async function main(): Promise<void> {
   const freeFormulaTarget: FormulaTarget = {
     getSource: () => editor.getSource(),
     cursor: () => editor.view.state.selection.main.head,
-    compileProbe: (code) => renderer.compileProbe(code),
-    clearProbe: () => renderer.clearProbe(),
+    renderer,
     canvasWrap: el.canvasWrap,
   };
 

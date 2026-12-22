@@ -331,8 +331,7 @@ export class CourseView {
     this.formula = {
       getSource: () => this.editor.getSource(),
       cursor: () => this.editor.view.state.selection.main.head,
-      compileProbe: (code) => this.preview.compileProbe(code),
-      clearProbe: () => this.preview.clearProbe(),
+      renderer: this.preview,
       canvasWrap: previewView.box,
     };
   }

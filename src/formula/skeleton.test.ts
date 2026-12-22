@@ -299,14 +299,14 @@ describe("结构", () => {
     ]);
   });
 
-  it("写在函数里的预处理指令也能解析，位置不变；#if 块里的探针置灰", () => {
+  it("写在函数里的预处理指令也能解析，位置不变；#if 块里的也能探", () => {
     const source = wrap("float a = 1.0;\n#ifdef HQ\n    float b = 2.0;\n#endif\n    float c = 3.0;");
     const rows = assigns(skeletonOf(source));
     expect(rows.map((r) => r.name)).toEqual(["a", "b", "c"]);
     expect(source.slice(rows[2].from, rows[2].to)).toBe("float c = 3.0;");
     expect(rows[0].blocked).toBeNull();
-    expect(rows[1].blocked).toContain("#if");
-    expect(rows[1].site).toBeNull();
+    expect(rows[1].blocked).toBeNull();
+    expect(rows[1].site?.at).toBe(rows[1].to);
     expect(rows[2].blocked).toBeNull();
   });
 

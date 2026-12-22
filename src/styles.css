@@ -1302,31 +1302,48 @@ button.explorer-row.active:hover { background: color-mix(in srgb, var(--accent) 
 .has-selection .graph-edge.direct { opacity: 1; }
 .has-selection .graph-edge.direct { stroke: var(--accent); stroke-width: 1.6; }
 .graph-box, .graph-label { cursor: pointer; }
+.graph-box text.start, .graph-label text.start { text-anchor: start; }
 .graph-box text, .graph-label text { text-anchor: middle; dominant-baseline: central; pointer-events: none; font-family: var(--font-mono); }
-.graph-box rect { fill: var(--bg-raised); stroke: color-mix(in srgb, var(--text-secondary) 45%, var(--border)); }
-.graph-box text { font-size: var(--fs-secondary); fill: var(--text-primary); }
-.graph-box.kind-output rect { stroke-width: 1.6; stroke: var(--text-secondary); }
-.graph-box.kind-function rect { fill: color-mix(in srgb, var(--text-secondary) 14%, var(--bg-raised)); }
-.graph-box.kind-block rect { stroke-dasharray: 4 3; }
+.graph-box > rect { fill: var(--bg-raised); stroke: color-mix(in srgb, var(--text-secondary) 45%, var(--border)); }
+.graph-box > text { font-size: var(--fs-secondary); fill: var(--text-primary); }
+.graph-box.kind-output > rect { stroke-width: 1.6; stroke: var(--text-secondary); }
+.graph-box.kind-function > rect { fill: color-mix(in srgb, var(--text-secondary) 14%, var(--bg-raised)); }
+.graph-box.kind-block > rect { stroke-dasharray: 4 3; }
 .graph-label rect { fill: color-mix(in srgb, var(--text-secondary) 12%, transparent); stroke: none; }
 .graph-label text { font-size: var(--fs-min); fill: var(--text-secondary); }
 /* 名字后面的数据类型：小一号、颜色淡；高亮名字时它不跟着变色（选中时底色变了，另说，见下面的 .selected） */
 .graph-box .graph-type, .graph-label .graph-type { font-size: var(--fs-min); fill: var(--text-secondary); }
 .graph-label .graph-type { font-size: var(--fs-min); opacity: .8; }
-.has-selection .graph-box { opacity: .5; }
-.has-selection .graph-box.related { opacity: 1; }
-.has-selection .graph-box.direct rect { stroke: var(--accent); stroke-width: 1.4; }
+/* 盒子里的图不跟着名字和边框变淡：看颜色靠它 */
+.has-selection .graph-box > rect, .has-selection .graph-box > text { opacity: .5; }
+.has-selection .graph-box.related > rect, .has-selection .graph-box.related > text { opacity: 1; }
+.has-selection .graph-box.direct > rect { stroke: var(--accent); stroke-width: 1.4; }
 .has-selection .graph-label { opacity: .55; }
 .has-selection .graph-label.related { opacity: 1; }
 .has-selection .graph-label.related text { fill: var(--text-primary); }
 .has-selection .graph-label.direct text { fill: var(--accent); font-weight: 600; }
-.has-selection .graph-box.selected, .has-selection .graph-label.selected { opacity: 1; }
-.has-selection .graph-box.selected rect, .has-selection .graph-label.selected rect { fill: var(--accent); stroke: var(--accent); }
-.has-selection .graph-box.selected text, .has-selection .graph-label.selected text { fill: var(--accent-fg); }
+.has-selection .graph-box.selected > rect, .has-selection .graph-box.selected > text, .has-selection .graph-label.selected { opacity: 1; }
+.has-selection .graph-box.selected > rect, .has-selection .graph-label.selected rect { fill: var(--accent); stroke: var(--accent); }
+.has-selection .graph-box.selected > text, .has-selection .graph-label.selected text { fill: var(--accent-fg); }
 .has-selection .graph-box.selected .graph-type, .has-selection .graph-label.selected .graph-type { fill: var(--accent-fg); opacity: .75; }
 /* 预览里正在画的是哪个盒子：选中的盒子换了也看得出来 */
-.has-selection .graph-box.probing, .has-selection .graph-label.probing { opacity: 1; }
-.has-selection .graph-box.probing rect, .has-selection .graph-label.probing rect { stroke: var(--warning); stroke-width: 2; }
+.has-selection .graph-box.probing > rect, .has-selection .graph-box.probing > text, .has-selection .graph-label.probing { opacity: 1; }
+.has-selection .graph-box.probing > rect, .has-selection .graph-label.probing rect { stroke: var(--warning); stroke-width: 2; }
+/* 节点里的图。底色和「整个画面同一个数」的底色一样，见 formula/paint.ts */
+.graph-picture { pointer-events: none; }
+.graph-picture rect { fill: var(--bg-base); }
+.graph-picture canvas { display: block; }
+.graph-picture canvas[hidden] { display: none; }
+.graph-picture .graph-number, .graph-picture .graph-flow { font-weight: 600; fill: #f2f2f2; stroke: rgb(0 0 0 / .65); stroke-width: 3px; paint-order: stroke; }
+.graph-picture .graph-flow { text-anchor: start; font-size: 11px; }
+/* 代码改了，图还是旧的：变淡，等新的 */
+.formula-graph.previews-stale :is(.graph-picture, .graph-value, .graph-detail-picture, .graph-detail-range) { opacity: .35; }
+.graph-detail-picture { position: relative; margin: 0 auto var(--space-6); }
+.graph-detail-picture[hidden] { display: none; }
+.graph-detail-picture canvas { display: block; width: 100%; height: 100%; border-radius: var(--radius-sm); }
+.graph-detail-number { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-family: var(--font-mono); font-weight: 600; color: #f2f2f2; text-shadow: 0 0 4px rgb(0 0 0 / .8); white-space: nowrap; }
+.graph-detail-range { margin-bottom: var(--space-6); font-size: var(--fs-secondary); font-variant-numeric: tabular-nums; color: var(--text-secondary); }
+.graph-detail-range:empty { display: none; }
 .graph-detail { min-width: 0; min-height: 0; overflow: auto; padding: var(--space-8) var(--space-10) var(--space-12); font-size: var(--fs-secondary); container-type: inline-size; }
 /* 面板窄时比逐行页签小一点：折行时行尾的运算符要留在面板里，看不见 + 会读成相乘。面板宽时放大，这里的主角是公式 */
 .graph-detail .katex { font-size: 1.08em; }

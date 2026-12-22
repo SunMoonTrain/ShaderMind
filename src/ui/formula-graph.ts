@@ -1,7 +1,9 @@
 import { APP_SYMBOLS } from "../editor/glsl-data";
 import { themeValue } from "../editor/themes";
 import { BOX_HEIGHT, layoutGraph, LABEL_HEIGHT, type GraphLayout } from "../formula/layout";
-import { nodeProbes, rowProbe, type Graph, type GraphNode, type GraphNodeKind, type GraphRow, type ProbeTarget } from "../formula/model";
+import { nodeProbes, OUTPUT_KEY, previewOf, rowProbe, type Graph, type GraphNode, type GraphNodeKind, type GraphRow, type ProbeTarget } from "../formula/model";
+import { describe, formatValue, longestValue, sameText } from "../formula/paint";
+import { fitInside, type PreviewFrame, type PreviewRequest } from "../formula/previews";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -49,6 +51,34 @@ const CLICK_SLOP = 4;
 const REVEAL_MARGIN = 16;
 const NEW_SHADER_OVERLAP = 0.5;
 
+/** 盒子里放图的地方：固定大小，画面按比例完整放进去，这样改画面比例时不用重新布局 */
+const PICTURE = { width: 112, height: 70, pad: 6 };
+/** 小图画多少像素：比显示的大一点，放大看、高分屏上不糊 */
+const CELL = { width: 144, height: 90 };
+/** 内容面板的大图最高占面板多少、最多画多少像素 */
+const DETAIL_HEIGHT = 0.4;
+const DETAIL_PIXELS = 160_000;
+const NOT_REACHED = "没走到";
+
+/** 灰标签名字后面显示的不是类型而是当前的值。返回最长写成什么样，按它留宽度；显示类型的返回 null */
+function valueRoom(node: GraphNode): string | null {
+  if (node.layer >= 0) return null;
+  if (node.kind === "builtin") return node.label === "iTime" ? "1.23e5" : node.label === "iResolution" ? "(99900, 99900, 1)" : null;
+  const type = previewOf(node)?.type;
+  return type ? longestValue(type === "float" ? 1 : Number(type.slice(-1))) : null;
+}
+
+/** 盒子里的图，或者内容面板里的大图：画布上面叠着字（整个画面同一个数时的数字、「没走到」） */
+interface Picture {
+  canvas: HTMLCanvasElement;
+  /** 画过了没有；没画过就只有底色 */
+  drawn: boolean;
+  /** 叠在上面的字 */
+  text: string;
+}
+
+const newPicture = (): Picture => ({ canvas: el("canvas"), drawn: false, text: "" });
+
 const PROBE_HINT = "在预览里画出这个量（再点一次或按 Esc 退出）。开着时点别的盒子，探针跟过去";
 const SUM_PROBE_HINT = "在预览里画出加到这一项为止的结果（再点一次或按 Esc 退出）";
 
@@ -57,6 +87,15 @@ export interface FormulaGraphOptions {
   probeButton(target: ProbeTarget, hint: string): HTMLElement;
   /** 用户点了一个盒子或灰标签（包括内容面板里的名字），选中的东西变了 */
   onPick(node: GraphNode): void;
+}
+
+function drawInto(picture: Picture, image: ImageData, text: string): void {
+  const { canvas } = picture;
+  if (canvas.width !== image.width) canvas.width = image.width;
+  if (canvas.height !== image.height) canvas.height = image.height;
+  canvas.getContext("2d")!.putImageData(image, 0, 0);
+  picture.drawn = true;
+  picture.text = text;
 }
 
 /**
@@ -85,6 +124,20 @@ export class FormulaGraph {
   /** 用户自己拖过或缩放过：之后面板大小变了也不再自动摆放 */
   private touched = false;
 
+  /** 盒子的图，按节点编号留着：重新布局、预览版重新编译时旧图还在 */
+  private readonly pictures = new Map<string, Picture>();
+  /** 预览的编号（见 previewOf）→ 画着它的节点 */
+  private previewNodes = new Map<string, GraphNode[]>();
+  /** 图和内容面板的大小：每一帧都要算哪些看得见，不能每次都去问浏览器 */
+  private viewport = { width: 0, height: 0 };
+  private detailSize = { width: 0, height: 0 };
+  private readonly detailPicture = newPicture();
+  private readonly detailFrame = el("div", "graph-detail-picture");
+  private readonly detailNumber = el("div", "graph-detail-number");
+  private readonly detailRange = el("div", "graph-detail-range");
+  /** 大图的宽高比：和大预览一样 */
+  private aspect = 1;
+
   constructor(private readonly options: FormulaGraphOptions) {
     this.root = el("div", "formula-graph");
     this.canvas = el("div", "graph-canvas");
@@ -104,13 +157,20 @@ export class FormulaGraph {
 
     this.canvas.append(this.surface, this.message);
     this.detail = el("div", "graph-detail");
+    this.detailFrame.append(this.detailPicture.canvas, this.detailNumber);
     this.root.append(this.canvas, this.detail);
 
     this.bindPointer();
     this.resize = new ResizeObserver(() => {
+      this.viewport = { width: this.canvas.clientWidth, height: this.canvas.clientHeight };
+      const style = getComputedStyle(this.detail);
+      const width = this.detail.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
+      this.detailSize = { width: Math.max(0, width), height: this.detail.clientHeight * DETAIL_HEIGHT };
+      this.placeDetail();
       if (!this.touched) this.fit(MIN_AUTO_SCALE);
     });
     this.resize.observe(this.canvas);
+    this.resize.observe(this.detail);
   }
 
   /** 新的解析结果。选中的东西还在就继续选中，不在了回到顶层盒子 */
@@ -118,10 +178,15 @@ export class FormulaGraph {
     const before = this.nodes;
     this.graph = graph;
     this.nodes = new Map(graph?.nodes.map((node) => [node.id, node]) ?? []);
+    this.previewNodes = new Map();
+    for (const node of this.nodes.values()) {
+      const key = previewOf(node)?.key;
+      if (key) this.previewNodes.set(key, [...(this.previewNodes.get(key) ?? []), node]);
+    }
     this.message.hidden = !!graph;
     this.message.textContent = graph ? "" : error ? `依赖图生成出错：${error}` : "没有 mainImage，画不出依赖图";
 
-    const signature = JSON.stringify(graph?.nodes.map((n) => [n.id, n.label, n.type, n.layer, n.deps, n.inputs]) ?? null);
+    const signature = JSON.stringify(graph?.nodes.map((n) => [n.id, n.label, n.type, n.layer, n.deps, n.inputs, previewOf(n) && n.probe?.label]) ?? null);
     if (signature !== this.signature) {
       this.signature = signature;
       // 盒子换掉一大半：多半是打开了另一份着色器，上一份拖到的位置对它没有意义
@@ -129,6 +194,7 @@ export class FormulaGraph {
       if (kept < Math.max(before.size, this.nodes.size) * NEW_SHADER_OVERLAP) {
         this.touched = false;
         this.selected = null;
+        this.pictures.clear();
       }
       this.draw();
       if (!this.touched) this.fit(MIN_AUTO_SCALE);
@@ -149,7 +215,9 @@ export class FormulaGraph {
   }
 
   private syncProbing(): void {
-    const owner = this.probeKey === null ? undefined : this.graph?.nodes.find((node) => nodeProbes(node).some((probe) => probe.key === this.probeKey));
+    const key = this.probeKey;
+    const owner =
+      key === null ? undefined : this.graph?.nodes.find((node) => (key === OUTPUT_KEY ? node.kind === "output" : nodeProbes(node).some((probe) => probe.key === key)));
     this.content.querySelectorAll<SVGGElement>("[data-id]").forEach((group) => {
       group.classList.toggle("probing", group.dataset.id === owner?.id);
     });
@@ -167,18 +235,27 @@ export class FormulaGraph {
     return this.measure.measureText(text).width;
   }
 
+  /** 节点编号 → 图上的那一组 */
+  private readonly groups = new Map<string, SVGGElement>();
+
   private draw(): void {
     const graph = this.graph;
     this.content.replaceChildren();
+    this.groups.clear();
     this.layout = null;
+    for (const id of this.pictures.keys()) if (!this.nodes.has(id)) this.pictures.delete(id);
     if (!graph) return;
-    const textOf = (node: GraphNode, font: number, typeFont: number) =>
-      this.textWidth(node.label, font) + (node.type ? TYPE_GAP + this.textWidth(node.type, typeFont) : 0);
+    const textOf = (node: GraphNode, font: number, typeFont: number) => {
+      const after = valueRoom(node) ?? node.type;
+      return this.textWidth(node.label, font) + (after ? TYPE_GAP + this.textWidth(after, typeFont) : 0);
+    };
     const [labelFont, labelTypeFont, boxFont, boxTypeFont] = [LABEL_FONT(), LABEL_TYPE_FONT(), BOX_FONT(), BOX_TYPE_FONT()];
     const layout = layoutGraph(graph, (node) =>
       node.layer < 0
         ? { width: Math.ceil(textOf(node, labelFont, labelTypeFont)) + 14, height: LABEL_HEIGHT }
-        : { width: Math.max(Math.ceil(textOf(node, boxFont, boxTypeFont)) + 20, 40), height: BOX_HEIGHT },
+        : previewOf(node)
+          ? { width: Math.max(Math.ceil(textOf(node, boxFont, boxTypeFont)) + 20, PICTURE.width + 2 * PICTURE.pad), height: BOX_HEIGHT + PICTURE.height + PICTURE.pad }
+          : { width: Math.max(Math.ceil(textOf(node, boxFont, boxTypeFont)) + 20, 40), height: BOX_HEIGHT },
     );
     this.layout = layout;
 
@@ -196,6 +273,7 @@ export class FormulaGraph {
       const place = layout.nodes.get(node.id)!;
       const group = svg("g", node.layer < 0 ? `graph-label kind-${node.kind}` : `graph-box kind-${node.kind}`);
       group.dataset.id = node.id;
+      this.groups.set(node.id, group);
       group.setAttribute("transform", `translate(${place.x} ${place.y})`);
       group.setAttribute("role", "button");
       group.setAttribute("aria-label", `${KIND_NAMES[node.kind]} ${node.label}${node.type ? ` ${node.type}` : ""}`);
@@ -203,22 +281,167 @@ export class FormulaGraph {
       rect.setAttribute("width", String(place.width));
       rect.setAttribute("height", String(place.height));
       rect.setAttribute("rx", node.layer < 0 ? String(LABEL_HEIGHT / 2) : "6");
-      const text = svg("text");
-      text.setAttribute("x", String(place.width / 2));
-      text.setAttribute("y", String(place.height / 2));
+      const text = svg("text", "graph-title");
+      const room = valueRoom(node);
+      // 后面跟着会变的数时靠左放：居中的话数字一变，名字跟着挪
+      if (room) text.classList.add("start");
+      text.setAttribute("x", String(room ? 7 : place.width / 2));
+      text.setAttribute("y", String((node.layer < 0 ? place.height : BOX_HEIGHT) / 2));
       const name = svg("tspan", "graph-name");
       name.textContent = node.label;
       text.append(name);
-      if (node.type) {
-        const type = svg("tspan", "graph-type");
+      if (room || node.type) {
+        const type = svg("tspan", room ? "graph-type graph-value" : "graph-type");
         type.setAttribute("dx", String(TYPE_GAP));
-        type.textContent = node.type;
+        type.textContent = room ? (this.values.get(node.id) ?? "") : node.type;
         text.append(type);
       }
       group.append(rect, text);
+      if (node.layer >= 0 && previewOf(node)) group.append(this.pictureEl(node, place.width));
       items.append(group);
     }
     this.content.append(edges, items, temp);
+  }
+
+  // ------------------------------------------------------------ 预览
+
+  /** 灰标签现在的值，按节点编号 */
+  private readonly values = new Map<string, string>();
+
+  /** 盒子里放图的地方。画布用 foreignObject 放进 SVG：直接往里写像素，不用每次生成图片地址 */
+  private pictureEl(node: GraphNode, boxWidth: number): SVGGElement {
+    let picture = this.pictures.get(node.id);
+    if (!picture) this.pictures.set(node.id, (picture = newPicture()));
+    const group = svg("g", "graph-picture");
+    group.setAttribute("transform", `translate(${(boxWidth - PICTURE.width) / 2} ${BOX_HEIGHT})`);
+    const [back, holder, number] = [svg("rect"), svg("foreignObject"), svg("text", "graph-number")];
+    for (const box of [back, holder]) {
+      box.setAttribute("width", String(PICTURE.width));
+      box.setAttribute("height", String(PICTURE.height));
+    }
+    holder.append(picture.canvas);
+    number.setAttribute("x", String(PICTURE.width / 2));
+    number.setAttribute("y", String(PICTURE.height / 2));
+    group.append(back, holder, number);
+    // 代码块画的是流出的变量，要说是哪一个
+    if (node.kind === "block") {
+      const name = svg("text", "graph-flow");
+      name.setAttribute("x", "4");
+      name.setAttribute("y", "9");
+      name.textContent = node.probe!.name;
+      group.append(name);
+    }
+    this.placePicture(picture, number);
+    return group;
+  }
+
+  private placePicture(picture: Picture, number: SVGTextElement): void {
+    const { canvas, text } = picture;
+    const [width, height] = fitInside(canvas.width / canvas.height, PICTURE.width, PICTURE.height);
+    canvas.style.width = `${width}px`;
+    canvas.style.height = `${height}px`;
+    canvas.style.margin = `${(PICTURE.height - height) / 2}px ${(PICTURE.width - width) / 2}px`;
+    canvas.hidden = !picture.drawn;
+    if (number.textContent === text) return;
+    number.textContent = text;
+    // 两个长数字也要放得下
+    number.style.fontSize = `${Math.min(24, (PICTURE.width - 8) / (Math.max(text.length, 1) * 0.62))}px`;
+  }
+
+  /** 要画哪些：看得见的盒子和灰标签，加上选中的那个（内容面板里的大图） */
+  previewRequests(): PreviewRequest[] {
+    const { layout, graph } = this;
+    if (!graph || !layout || !this.viewport.width) return [];
+    const { x, y, scale } = this.view;
+    const requests: PreviewRequest[] = [];
+    for (const node of graph.nodes) {
+      const preview = previewOf(node);
+      if (!preview) continue;
+      if (node.id === this.selected && this.detailSize.height >= 1) {
+        const pixels = Math.min(window.devicePixelRatio || 1, Math.sqrt(DETAIL_PIXELS / (this.detailSize.width * this.detailSize.height)));
+        requests.push({ key: preview.key, width: this.detailSize.width * pixels, height: this.detailSize.height * pixels });
+        continue;
+      }
+      const place = layout.nodes.get(node.id)!;
+      const [left, top] = [x + place.x * scale, y + place.y * scale];
+      if (left > this.viewport.width || top > this.viewport.height || left + place.width * scale < 0 || top + place.height * scale < 0) continue;
+      requests.push(node.layer < 0 ? { key: preview.key, width: 1, height: 1, value: true } : { key: preview.key, ...CELL });
+    }
+    return requests;
+  }
+
+  showPreview(frame: PreviewFrame): void {
+    for (const node of this.previewNodes.get(frame.key) ?? []) {
+      if (node.layer < 0) {
+        // 选中或者正在探的时候画了整张图，值从统计里拿；vec4 的第四个分量统计里没有，留着上一次的
+        const value = frame.value ?? (frame.image && frame.type !== "vec4" && frame.stats.finite ? frame.stats.max : null);
+        if (value) this.setValue(node.id, formatValue(value));
+        else if (!frame.stats.reached) this.setValue(node.id, NOT_REACHED);
+      }
+      if (!frame.image) continue;
+      const text = frame.type === "output" ? "" : !frame.stats.reached ? NOT_REACHED : (sameText(frame.stats, frame.paint) ?? "");
+      const picture = this.pictures.get(node.id);
+      if (picture) {
+        drawInto(picture, frame.image, text);
+        const number = this.groupOf(node.id)?.querySelector<SVGTextElement>(".graph-number");
+        if (number) this.placePicture(picture, number);
+      }
+      if (node.id === this.selected) {
+        drawInto(this.detailPicture, frame.image, text);
+        this.detailRange.replaceChildren(...describe(frame.stats, frame.type).map((line) => el("div", "", line)));
+        this.placeDetail();
+      }
+    }
+  }
+
+  private groupOf(id: string): SVGGElement | null {
+    return this.groups.get(id) ?? null;
+  }
+
+  private setValue(id: string, value: string): void {
+    if (this.values.get(id) === value) return;
+    this.values.set(id, value);
+    const text = this.groupOf(id)?.querySelector(".graph-value");
+    if (text) text.textContent = value;
+  }
+
+  /** iTime、iResolution 不用问显卡 */
+  setClock(time: number, width: number, height: number): void {
+    this.setValue("i:iTime", formatValue([time]));
+    this.setValue("i:iResolution", formatValue([width, height, 1]));
+  }
+
+  /** 图是不是现在的代码画的：不是的话变淡，等新的 */
+  setPreviewsFresh(fresh: boolean): void {
+    this.root.classList.toggle("previews-stale", !fresh);
+  }
+
+  private placeDetail(): void {
+    const { canvas, drawn, text } = this.detailPicture;
+    if (drawn) this.aspect = canvas.width / canvas.height;
+    const [width, height] = fitInside(this.aspect, this.detailSize.width, this.detailSize.height);
+    this.detailFrame.hidden = !drawn || this.detailSize.height < 1;
+    this.detailFrame.style.width = `${width}px`;
+    this.detailFrame.style.height = `${height}px`;
+    this.detailNumber.textContent = text;
+    this.detailNumber.style.fontSize = `${Math.min(40, height * 0.6, (width - 12) / (Math.max(text.length, 1) * 0.62))}px`;
+  }
+
+  /** 换了选中的节点：大图先用小图垫着，不留着上一个节点的 */
+  private resetDetail(node: GraphNode): void {
+    const small = this.pictures.get(node.id);
+    this.detailPicture.drawn = false;
+    this.detailPicture.text = "";
+    this.detailRange.replaceChildren();
+    if (small?.drawn) {
+      const { canvas } = this.detailPicture;
+      canvas.width = small.canvas.width;
+      canvas.height = small.canvas.height;
+      canvas.getContext("2d")!.drawImage(small.canvas, 0, 0);
+      this.detailPicture.drawn = true;
+      this.detailPicture.text = small.text;
+    }
+    this.placeDetail();
   }
 
   /** 摆到面板中间。minScale：放不下时最多缩到多小；放不下的部分靠拖动，先露出输出那一头（最右边） */
@@ -343,9 +566,11 @@ export class FormulaGraph {
   }
 
   private select(id: string, reveal: boolean): void {
+    const changed = id !== this.selected;
     this.selected = id;
     const node = this.nodes.get(id);
     if (!node) return;
+    if (changed) this.resetDetail(node);
     this.syncHighlight(node);
     this.renderDetail(node);
     if (reveal) this.reveal(id);
@@ -404,7 +629,7 @@ export class FormulaGraph {
     head.append(el("span", "graph-detail-name", node.label));
     if (node.type) head.append(el("code", "graph-detail-type", node.type));
     head.append(el("span", "graph-detail-kind", KIND_NAMES[node.kind]));
-    const parts: HTMLElement[] = [head];
+    const parts: HTMLElement[] = previewOf(node) ? [this.detailFrame, this.detailRange, head] : [head];
 
     if (node.kind === "builtin") parts.push(this.builtinInfo(node));
     parts.push(...node.notes.map((note) => this.noteEl(note)));

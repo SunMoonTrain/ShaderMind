@@ -1,4 +1,5 @@
 import { rowProbe, type AssignRow, type Graph, type GraphNode, type ProbeTarget, type Row } from "../formula/model";
+import type { PreviewFrame, PreviewRequest } from "../formula/previews";
 import { FORMULA_WINDOW, type FormulaRect, type FormulaTab } from "../settings";
 import { FormulaGraph } from "./formula-graph";
 import { icon } from "./icons";
@@ -54,6 +55,8 @@ export class FormulaPanel {
   private activeId: number | null = null;
   private probeKey: string | null = null;
   private hintTimer = 0;
+  private parseStatus = { text: "", detail: "", warn: false };
+  private previewProblem: string | null = null;
 
   constructor(private readonly options: FormulaPanelOptions) {
     this.tab = options.tab;
@@ -225,10 +228,36 @@ export class FormulaPanel {
   /** 解析失败时整体变灰并说明原因；text 为空表示恢复正常 */
   setStale(stale: boolean, text: string, detail = ""): void {
     this.root.classList.toggle("stale", stale);
+    this.parseStatus = { text, detail, warn: stale };
+    this.syncStatus();
+  }
+
+  /** 节点里的图对不对得上现在的代码；problem 是预览版编译失败的原因，图和公式照常能用 */
+  setPreviewState(fresh: boolean, problem: string | null): void {
+    this.graph.setPreviewsFresh(fresh);
+    this.previewProblem = problem;
+    this.syncStatus();
+  }
+
+  private syncStatus(): void {
+    const { text, detail, warn } = this.parseStatus.text ? this.parseStatus : { text: this.previewProblem ?? "", detail: "", warn: true };
     this.status.hidden = !text;
     this.status.textContent = text;
     this.status.title = detail;
-    this.status.classList.toggle("warn", stale);
+    this.status.classList.toggle("warn", warn);
+  }
+
+  /** 现在看得见、要画预览的节点；逐行页签没有 */
+  previewRequests(): PreviewRequest[] {
+    return this.tab === "graph" ? this.graph.previewRequests() : [];
+  }
+
+  showPreview(frame: PreviewFrame): void {
+    this.graph.showPreview(frame);
+  }
+
+  setClock(time: number, width: number, height: number): void {
+    if (this.tab === "graph") this.graph.setClock(time, width, height);
   }
 
   /** 一闪而过的提示：点了灰色按钮、探针目标没了 */

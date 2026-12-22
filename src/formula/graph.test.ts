@@ -357,8 +357,8 @@ describe("探针", () => {
     const skeleton = outcome.ok ? outcome.skeleton! : null;
     const effect = findProbe(skeleton!, "p#call1")!;
     expect(effect.site!.wrapFrom).toBe(source.indexOf("f(ro, p);"));
-    const code = buildProbeSource(source, skeleton!, effect);
-    expect(code).toContain("if (iTime > 1.0) { f(ro, p); fragColor = _viz(p); return; }");
+    const { code } = buildProbeSource(source, skeleton!, effect);
+    expect(code).toContain("if (iTime > 1.0) { f(ro, p); _fvR(0, p); }");
   });
 
   it("else if：里层汇合的探针也要包一层", () => {
@@ -395,11 +395,40 @@ describe("探针", () => {
     expect(outcome.ok && findProbe(outcome.skeleton!, "p#call1")).toBeFalsy();
   });
 
-  it("写在 #if 块里的汇合：置灰，和逐行页签一样的提示", () => {
+  it("写在 #if 块里的汇合：能探，这个盒子里前面的每次赋值后面也插；归别的盒子（b）的版本不插", () => {
     const source = wrap(`float a = iTime * 2.0 * 3.0 * 4.0 * 5.0;\n#ifdef X\nif (iTime > 1.0) { a = 1.0; a += 2.0; float b = a; a = b; }\n#endif\nfragColor = vec4(a);`, "#define X");
     const probe = get(graphOf(source), "a").probe!;
-    expect(probe.site).toBeNull();
-    expect(probe.blocked).toContain("#if");
+    expect(probe.blocked).toBeNull();
+    const before = (site: { at: number }) => source.slice(0, site.at).split("\n").at(-1)!.trim();
+    expect(before(probe.site!)).toBe("if (iTime > 1.0) { a = 1.0; a += 2.0; float b = a; a = b; }");
+    expect(probe.also.map(before)).toEqual(["float a = iTime * 2.0 * 3.0 * 4.0 * 5.0;", "if (iTime > 1.0) { a = 1.0; a += 2.0; float b = a; a = b;"]);
+  });
+
+  it("#if 和 #else 各声明一份同名变量：两份都插，不管编译的是哪一份", () => {
+    const source = wrap("#if 1\nfloat d = iTime;\n#else\nfloat d = 2.0;\n#endif\nfragColor = vec4(d);");
+    const probe = get(graphOf(source), "d").probe!;
+    expect([...probe.also, probe.site!].map((site) => source.slice(0, site.at).split("\n").at(-1))).toEqual(["float d = iTime;", "float d = 2.0;"]);
+  });
+
+  it("不在 #if 里的盒子只插一处；进了别的盒子的旧版本不插", () => {
+    expect(get(graph, "col").probe?.also).toEqual([]);
+    const split = get(graphBody(`vec4 col = ${LONG};\nvec4 l = col * ${LONG};\n#if 1\ncol = mix(col, vec4(1.0), l);\n#endif\nfragColor = col;`), "col");
+    expect(split.probe?.also).toEqual([]);
+  });
+
+  it("fragCoord、vUV 没有赋值语句：插在 mainImage 开头", () => {
+    const source = wrap("fragColor = vec4(fragCoord, vUV);");
+    const g = graphOf(source);
+    for (const label of ["fragCoord", "vUV"]) {
+      expect(get(g, label).probe).toMatchObject({ key: `${label}#in`, name: label, type: "vec2" });
+      expect(source.slice(0, get(g, label).probe!.site!.at).endsWith("in vec2 fragCoord) {")).toBe(true);
+    }
+  });
+
+  it("全局数组不能探：插进去编译不过", () => {
+    const g = graphBody("fill();\nfloat s = A[0].x + B[1];\nfragColor = vec4(s);", "vec4 A[2];\nfloat B[2];\nvoid fill() { A[0] = vec4(iTime); B[1] = 1.0; }");
+    expect(get(g, "A")).toMatchObject({ type: "vec4[]", probe: null });
+    expect(get(g, "B")).toMatchObject({ type: "float[]", probe: null });
   });
 
   it("findProbe：逐行的行、依赖图多出来的都找得到，已经没有的是空的", () => {

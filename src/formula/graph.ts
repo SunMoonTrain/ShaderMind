@@ -1,4 +1,4 @@
-import { rowProbe, versionLabel, type Graph, type GraphNode, type GraphNodeKind, type GraphRow, type ParseOutcome, type ProbeTarget, type Row } from "./model";
+import { rowProbe, versionLabel, type Graph, type GraphNode, type GraphNodeKind, type GraphRow, type ParseOutcome, type ProbeSite, type ProbeTarget, type Row } from "./model";
 import { SourceNotes } from "./notes";
 import {
   SkeletonBuilder,
@@ -49,6 +49,8 @@ interface Sym {
   type: string;
   /** mainImage 的坐标参数：没被改写时算内建输入 */
   builtin: boolean;
+  /** 同一个作用域里又声明了一遍的，指向第一次声明的那个：只会是 #if 和 #else 各写了一份，其实是同一个变量 */
+  first?: Sym;
 }
 
 /** 一段代码读到了什么 */
@@ -302,9 +304,11 @@ class GraphBuilder implements TexEnv {
   private readonly reachedFlows = new Set<Version>();
   private readonly draftOf = new Map<Version | Block, Draft>();
   private readonly functionDrafts = new Map<string, Draft>();
+  /** mainImage 函数体的花括号后面 */
+  private bodyFrom = 0;
 
   constructor(private readonly parsed: ParsedShader) {
-    this.detail = new SkeletonBuilder(parsed.text, parsed.macros, parsed.conditionals, { detail: true });
+    this.detail = new SkeletonBuilder(parsed.text, parsed.macros, { detail: true });
     this.notes = new SourceNotes(parsed.text);
     this.functions = this.detail.functions;
     this.structs = this.detail.structs;
@@ -471,8 +475,10 @@ class GraphBuilder implements TexEnv {
   }
 
   private declare(name: string, type: string): Sym {
-    const sym: Sym = { name, type, builtin: false };
-    this.scopes[this.scopes.length - 1].set(name, sym);
+    const scope = this.scopes[this.scopes.length - 1];
+    const before = scope.get(name);
+    const sym: Sym = { name, type, builtin: false, first: before?.first ?? before };
+    scope.set(name, sym);
     return sym;
   }
 
@@ -490,9 +496,37 @@ class GraphBuilder implements TexEnv {
   private probeAfter(sym: Sym, statement: Node | null, key: string, label: string): ProbeTarget | null {
     if (!statement || !isProbeType(sym.type)) return null;
     const from: number = statement.location.start.offset;
-    const blocked = this.detail.probeBlocked(from);
+    const blocked = this.detail.probeBlocked();
     const site = blocked ? null : { at: statementEnd(statement), wrapFrom: this.braceless.has(statement) ? from : null };
-    return { key, label, name: sym.name, site, blocked };
+    return { key, label, name: sym.name, type: sym.type, site, also: [], blocked };
+  }
+
+  /**
+   * 盒子最终的值。写在 #if 里时，这个盒子里前面的每次赋值后面也要插（见 ProbeTarget.also）。
+   * 解析时看不见 #if，#else 那份好像盖掉了 #if 那份，所以没进图的版本也算；进了别的盒子的不算
+   */
+  private finalProbe(draft: Draft, last: Version | undefined): ProbeTarget | null {
+    const probe = last?.probe ?? null;
+    const at = probe?.site?.at;
+    if (!probe || !last || at === undefined || !this.parsed.conditionals.some(([from, to]) => from <= at && at <= to)) return probe;
+    const variable = (sym: Sym) => sym.first ?? sym;
+    const also = new Map<number, ProbeSite>();
+    for (const version of this.versions) {
+      const site = version.probe?.site;
+      if (!site || version.index >= last.index || site.at === at) continue;
+      if (variable(version.sym) !== variable(last.sym) || version.sym.type !== last.sym.type) continue;
+      const owner = this.draftOf.get(version.kind === "flow" ? version.block! : version);
+      if (!owner || owner === draft) also.set(site.at, site);
+    }
+    return { ...probe, also: [...also.values()] };
+  }
+
+  /** fragCoord、vUV 没有赋值语句：插在 mainImage 开头，看它自己的值 */
+  private coordinateProbe(name: string): ProbeTarget | null {
+    if (!this.coordinates.has(name)) return null;
+    const blocked = this.detail.probeBlocked();
+    const expression = name === "gl_FragCoord" ? "gl_FragCoord.xy" : name;
+    return { key: `${name}#in`, label: name, name: expression, type: "vec2", site: blocked ? null : { at: this.bodyFrom, wrapFrom: null }, also: [], blocked };
   }
 
   /** 没有版本号的探针目标，按同名的第几个来认 */
@@ -1208,8 +1242,8 @@ class GraphBuilder implements TexEnv {
     const tex: string[] = [];
     const rows: GraphRow[] = [];
     for (const fn of this.info.get(name)!.nodes) {
-      const { text, macros, conditionals, program } = this.parsed;
-      const content = new SkeletonBuilder(text, macros, conditionals, { detail: true, functionBody: true }).buildFunction(program, fn);
+      const { text, macros, program } = this.parsed;
+      const content = new SkeletonBuilder(text, macros, { detail: true, functionBody: true }).buildFunction(program, fn);
       notes.push(...this.freshNotes(spanOfHead(fn), seen));
       tex.push(content.tex);
       rows.push(...this.annotate(content.rows, seen));
@@ -1250,23 +1284,24 @@ class GraphBuilder implements TexEnv {
         flows: flows.map((f) => f.sym.name),
         flowProbes: flows.map((f) => f.probe),
         flowTypes: flows.map((f) => knownType(f.sym.type)),
-        probe: flows.find((f) => f.probe)?.probe ?? null,
+        // 第一个真的能插进去的
+        probe: flows.find((f) => f.probe?.site)?.probe ?? null,
       };
     }
     const lines = this.lines(draft, seen);
     const asides = this.asideLines(draft, seen);
     const last = draft.versions.filter((v) => !v.inline && !v.aside && v.value).pop();
-    if (draft.kind === "output" && last) lines.probes = lines.probes.map((probe) => (probe === last.probe ? null : probe));
+    // 输出就是原画面，不当成 vec4 变量探
+    const final = draft.kind === "output" ? null : this.finalProbe(draft, last);
     return {
       ...none,
       tex: lines.tex,
       texNotes: lines.notes,
-      texProbes: lines.probes,
+      texProbes: lines.probes.map((probe) => (probe && probe === last?.probe ? final : probe)),
       where: asides.tex,
       whereNotes: asides.notes,
       whereProbes: asides.probes,
-      // 输出就是原画面，不当成 vec4 变量探
-      probe: draft.kind === "output" ? null : last?.probe ?? null,
+      probe: final,
     };
   }
 
@@ -1275,7 +1310,7 @@ class GraphBuilder implements TexEnv {
     const outName: string | undefined = params[0]?.identifier?.identifier;
     if (!outName) return null;
 
-    this.detail.build(this.parsed.program);
+    this.bodyFrom = this.detail.build(this.parsed.program)?.bodyFrom ?? 0;
     this.collectGlobals();
     this.collectFunctions();
 
@@ -1365,7 +1400,7 @@ class GraphBuilder implements TexEnv {
       if (!node) {
         const type = knownType(this.paramTypes.get(name) ?? this.lookup(name));
         const layer = this.coordinates.has(name) ? 0 : -1;
-        node = { id: `i:${name}`, kind: "builtin", label: name, type, notes: [], tex: [], texNotes: [], texProbes: [], where: [], whereNotes: [], whereProbes: [], probe: null, rows: [], deps: [], inputs: [], users: [], flows: [], flowProbes: [], flowTypes: [], layer };
+        node = { id: `i:${name}`, kind: "builtin", label: name, type, notes: [], tex: [], texNotes: [], texProbes: [], where: [], whereNotes: [], whereProbes: [], probe: this.coordinateProbe(name), rows: [], deps: [], inputs: [], users: [], flows: [], flowProbes: [], flowTypes: [], layer };
         builtinNodes.set(name, node);
       }
       return node;
@@ -1411,10 +1446,10 @@ export function buildFormula(source: string): ParseOutcome {
   const result = parseShader(source);
   if (!result.ok) return result;
   if (!result.parsed) return { ok: true, skeleton: null };
-  const { text, macros, conditionals, program } = result.parsed;
+  const { text, macros, program } = result.parsed;
   let skeleton;
   try {
-    skeleton = new SkeletonBuilder(text, macros, conditionals).build(program);
+    skeleton = new SkeletonBuilder(text, macros).build(program);
   } catch (err) {
     return { ok: false, line: 0, column: 0, message: `公式生成出错：${String(err)}` };
   }

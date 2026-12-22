@@ -1,94 +1,150 @@
 import { describe, expect, it } from "vitest";
+import { buildFormula } from "./graph";
 import liquidGlass from "./liquid-glass.fixture.glsl?raw";
-import { rowLabel, type AssignRow, type Skeleton } from "./model";
-import { buildProbeSource } from "./probe";
-import { buildSkeleton } from "./skeleton";
+import { findProbe, probeTargets, rowLabel, rowProbe, type AssignRow, type ProbeTarget } from "./model";
+import { buildPreviewSource, buildProbeSource, targetLines } from "./probe";
 
 function setup(source: string) {
-  const outcome = buildSkeleton(source);
+  const outcome = buildFormula(source);
   if (!outcome.ok || !outcome.skeleton) throw new Error("解析失败");
-  const skeleton: Skeleton = outcome.skeleton;
+  const { skeleton } = outcome;
   const rows = skeleton.rows.filter((r): r is AssignRow => r.kind === "assign");
-  const row = (label: string) => rows.find((r) => rowLabel(r) === label)!;
-  const probe = (label: string) => buildProbeSource(source, skeleton, row(label));
-  return { row, probe };
+  const target = (label: string) => rowProbe(rows.find((r) => rowLabel(r) === label)!);
+  const probe = (label: string) => buildProbeSource(source, skeleton, target(label)).code;
+  const preview = (targets: ProbeTarget[] = probeTargets(skeleton)) => buildPreviewSource(source, skeleton, targets, "opaque").code;
+  return { skeleton, target, probe, preview };
 }
 
 const wrap = (body: string) => `void mainImage(out vec4 fragColor, in vec2 fragCoord) {\n${body}\n}\n`;
+/** 去掉插进去的东西 */
+const restore = (code: string) =>
+  code
+    .slice(0, code.lastIndexOf("\nvoid main() {"))
+    .replace(/uniform (vec3|int) _fv.*?(?=void mainImage)/, "")
+    .replace(/ _fvR\(\d+, [\w.]+\);/g, "");
 
-describe("探针版代码", () => {
+describe("大预览的探针", () => {
   const glass = setup(liquidGlass);
 
-  it("插在用户点的那个版本后面，不是最后一次赋值", () => {
-    expect(glass.probe("d")).toContain("float d = sdGlass(p); fragColor = _viz(d); return;");
-    expect(glass.probe("col⁽²⁾")).toContain("smoothstep(0.18, -0.02, sh); fragColor = _viz(col); return;");
-    expect(glass.probe("col⁽²⁾")).not.toContain("mix(col, glass, mask); fragColor");
-    expect(glass.probe("col⁽³⁾")).toContain("col = mix(col, glass, mask); fragColor = _viz(col); return;");
-    expect(glass.probe("col⁽¹⁾")).toContain("vec3 col = bg(uv); fragColor = _viz(col); return;");
+  it("插在用户点的那个版本后面，不是最后一次赋值；只记录，不提前返回", () => {
+    expect(glass.probe("d")).toContain("float d = sdGlass(p); _fvR(0, d);");
+    expect(glass.probe("col⁽²⁾")).toContain("smoothstep(0.18, -0.02, sh); _fvR(0, col);");
+    expect(glass.probe("col⁽³⁾")).toContain("col = mix(col, glass, mask); _fvR(0, col);");
+    expect(glass.probe("col⁽¹⁾").match(/ _fvR\(0, /g)).toHaveLength(1);
+    expect(glass.probe("d").match(/return;/g)).toBeNull();
   });
 
-  it("行数不变：探针版的编译错误行号和编辑器一致", () => {
-    for (const label of ["d", "col⁽¹⁾", "col⁽⁴⁾", "k"]) {
-      expect(glass.probe(label).split("\n").length).toBe(liquidGlass.split("\n").length);
+  it("用户的代码一个字不动，行号不变；加的东西在 mainImage 前面和最后", () => {
+    for (const label of ["d", "col⁽¹⁾", "col⁽⁴⁾", "k", "n⁽²⁾"]) {
+      const code = glass.probe(label);
+      expect(restore(code)).toBe(liquidGlass);
+      const lineOf = (text: string, part: string) => text.slice(0, text.indexOf(part)).split("\n").length;
+      expect(lineOf(code, "fragColor = vec4(col, 1.0)")).toBe(lineOf(liquidGlass, "fragColor = vec4(col, 1.0)"));
     }
   });
 
-  it("vec2 也能探：插入点一样，_viz 有 vec2 的重载，长度为 0 时先画黑色", () => {
-    const code = glass.probe("n⁽²⁾");
-    expect(code).toContain("n = n / (length(n) + 1e-5); fragColor = _viz(n); return;");
-    expect(code).toContain("vec4 _viz(vec2 v) {");
-    expect(code).toContain("if (l < 1e-8) return vec4(0.0, 0.0, 0.0, 1.0);");
-    expect(code.split("\n").length).toBe(liquidGlass.split("\n").length);
-  });
-
-  it("_viz 定义在 mainImage 前面，用户代码其余部分一个字不动", () => {
+  it("没走到的像素画斜条纹，不是原画面；NaN 画品红", () => {
     const code = glass.probe("d");
-    const viz = code.indexOf("vec4 _viz(float v)");
-    expect(viz).toBeGreaterThan(0);
-    expect(viz).toBeLessThan(code.indexOf("void mainImage"));
-    const restored = code
-      .replace(/vec4 _viz\(float v\).*vec4 _viz\(vec4 v\) \{ return vec4\(v\.rgb, 1\.0\); \} /, "")
-      .replace(" fragColor = _viz(d); return;", "");
-    expect(restored).toBe(liquidGlass);
+    expect(code).toContain("if (_fvp_v.a == 0.0) _fvp_c = vec3(mod(");
+    expect(code).toContain("floatBitsToUint(_fvp_v.x)");
+    expect(code).toContain("_fvp_c = vec3(1.0, 0.0, 1.0);");
   });
 
-  it("名字里不能有连续两个下划线：WebGL 不让编译", () => {
-    expect(glass.probe("d")).not.toContain("__");
+  it("名字里没有连续两个下划线：WebGL 不让编译", () => {
+    expect(glass.probe("d") + glass.preview()).not.toContain("__");
   });
 
-  it("if 块里的语句：插入语句在同一个块里", () => {
+  it("用户代码里已经有这个前缀：换一个", () => {
+    const code = setup(`float _fvR = 1.0;\n${wrap("float a = _fvR; fragColor = vec4(a);")}`).probe("a");
+    expect(code).toContain("float a = _fvR; _fv1xR(0, a);");
+    expect(code).toContain("void _fv1xR(int _fv1xi, float _fv1xv)");
+  });
+
+  it("用户自己写了 main()：改个名字照样调用，不会有两个入口", () => {
+    const code = setup(`${wrap("float a = gl_FragCoord.x; fragColor = vec4(a);")}void main() { mainImage(fragColor, gl_FragCoord.xy); }\n`).probe("a");
+    expect(code).toContain("void _fvMain() { mainImage(fragColor, gl_FragCoord.xy); }");
+    expect(code.match(/void main\(/g)).toHaveLength(1);
+    expect(code).toContain("_fvMain(); color = fragColor;");
+  });
+});
+
+describe("插入点", () => {
+  it("if 块里的语句：插在同一个块里", () => {
     const source = wrap("float a = 0.0;\nif (fragCoord.x > 0.0) {\n  a = 1.0;\n  a *= 2.0;\n}\nfragColor = vec4(a);");
-    const code = setup(source).probe("a⁽²⁾");
-    expect(code).toContain("{\n  a = 1.0; fragColor = _viz(a); return;\n  a *= 2.0;\n}");
+    expect(setup(source).probe("a⁽²⁾")).toContain("{\n  a = 1.0; _fvR(0, a);\n  a *= 2.0;\n}");
   });
 
-  it("不带花括号的 if / else 分支：包一层花括号，否则 return 会跑到 if 外面", () => {
+  it("不带花括号的分支：包一层花括号，否则记录会跑到 if 外面", () => {
     const source = wrap("float a = 0.0;\nif (fragCoord.x > 0.0) a = 1.0; else a = 2.0;\nfragColor = vec4(a);");
-    const { probe } = setup(source);
-    expect(probe("a⁽²⁾")).toContain("if (fragCoord.x > 0.0) { a = 1.0; fragColor = _viz(a); return; } else a = 2.0;");
-    expect(probe("a⁽³⁾")).toContain("else { a = 2.0; fragColor = _viz(a); return; }");
-    expect(probe("a⁽¹⁾")).toContain("float a = 0.0; fragColor = _viz(a); return;\nif");
+    const { probe, preview, target } = setup(source);
+    expect(probe("a⁽²⁾")).toContain("if (fragCoord.x > 0.0) { a = 1.0; _fvR(0, a); } else a = 2.0;");
+    expect(probe("a⁽³⁾")).toContain("else { a = 2.0; _fvR(0, a); }");
+    expect(preview([target("a⁽²⁾"), target("a⁽³⁾")])).toContain("if (fragCoord.x > 0.0) { a = 1.0; _fvR(0, a); } else { a = 2.0; _fvR(1, a); }");
+  });
+
+  it("一句话同时是里外两层分支的结尾：先收里面的花括号，再写外面的", () => {
+    const source = wrap("float a = 0.0;\nif (fragCoord.x > 0.0) if (fragCoord.y > 0.0) a = 1.0;\nfragColor = vec4(a);");
+    const inner = setup(source).target("a⁽²⁾");
+    const at = inner.site!.at;
+    const outer = { ...inner, site: { at, wrapFrom: source.indexOf("if (fragCoord.y") } };
+    const after = { ...inner, site: { at, wrapFrom: null } };
+    expect(setup(source).preview([after, outer, inner])).toContain(
+      "if (fragCoord.x > 0.0) { if (fragCoord.y > 0.0) { a = 1.0; _fvR(2, a); } _fvR(1, a); } _fvR(0, a);",
+    );
   });
 
   it("switch 分支里的语句", () => {
     const source = wrap("float a = 0.0; int k = 1;\nswitch (k) { case 1: a = 1.0; break; default: a = 2.0; }\nfragColor = vec4(a);");
-    expect(setup(source).probe("a⁽²⁾")).toContain("case 1: a = 1.0; fragColor = _viz(a); return; break;");
+    expect(setup(source).probe("a⁽²⁾")).toContain("case 1: a = 1.0; _fvR(0, a); break;");
   });
 
-  it("参数名不叫 fragColor：写到实际的参数上（写到全局的 fragColor 会被入口函数覆盖）", () => {
-    const source = "void mainImage(out vec4 O, in vec2 U) { float a = U.x; O = vec4(a); }";
-    expect(setup(source).probe("a")).toContain("float a = U.x; O = _viz(a); return;");
+  it("一条声明里有几个变量：都插在整条声明后面", () => {
+    expect(setup(wrap("float a = 1.0, b = 2.0;\nfragColor = vec4(a + b);")).preview()).toMatch(/float a = 1\.0, b = 2\.0; _fvR\(\d, a\); _fvR\(\d, b\);/);
   });
 
-  it("用户代码里已经有 _viz：换一个名字", () => {
-    const source = `float _viz = 1.0;\n${wrap("float a = _viz; fragColor = vec4(a);")}`;
-    const code = setup(source).probe("a");
-    expect(code).toContain("float a = _viz; fragColor = _viz1(a); return;");
-    expect(code).toContain("vec4 _viz1(float v)");
+  it("#if 和 #else 各写一份：都插，用同一个编号", () => {
+    const { skeleton, preview } = setup(wrap("#if 1\nfloat d = iTime;\n#else\nfloat d = 2.0;\n#endif\nfragColor = vec4(d);"));
+    const d = skeleton.graph!.nodes.find((node) => node.label === "d")!.probe!;
+    const code = preview([d]);
+    expect(code).toContain("float d = iTime; _fvR(0, d);");
+    expect(code).toContain("float d = 2.0; _fvR(0, d);");
   });
 
-  it("多个变量的声明：插在整条声明后面", () => {
-    const source = wrap("float a = 1.0, b = 2.0;\nfragColor = vec4(a + b);");
-    expect(setup(source).probe("a")).toContain("float a = 1.0, b = 2.0; fragColor = _viz(a); return;");
+  it("报错时按行号找得到是哪个量", () => {
+    const { skeleton } = setup(wrap("#if 1\nfloat d = iTime;\n#else\nfloat d = 2.0;\n#endif\nfragColor = vec4(d);"));
+    const d = skeleton.graph!.nodes.find((node) => node.label === "d")!.probe!;
+    expect(targetLines(wrap("#if 1\nfloat d = iTime;\n#else\nfloat d = 2.0;\n#endif\nfragColor = vec4(d);"), d)).toEqual([3, 5]);
+  });
+});
+
+describe("节点预览：一份代码装下所有的量", () => {
+  const glass = setup(liquidGlass);
+
+  it("每个量一个编号，只记编号对得上的", () => {
+    const targets = probeTargets(glass.skeleton);
+    const code = glass.preview();
+    expect(new Set(targets.map((t) => t.key)).size).toBe(targets.length);
+    const index = targets.findIndex((t) => t.key === "d#1");
+    expect(code).toContain(`float d = sdGlass(p); _fvR(${index}, d);`);
+    expect(code).toContain("uniform int _fvI;");
+    expect(code).toContain("if (_fvi == _fvI) _fvV = vec4(_fvv, 0.0, 0.0, 1.0);");
+    expect(restore(code)).toBe(liquidGlass);
+  });
+
+  it("坐标按大预览算：mainImage 收到的、代码里直接写的 gl_FragCoord 都换算", () => {
+    const code = setup(wrap("vec2 a = gl_FragCoord.xy;\nfragColor = vec4(a, fragCoord);")).preview();
+    expect(code).toContain("mainImage(color, (floor(vUV * iResolution.xy) + 0.5));");
+    expect(code).toContain("vec2 a = vec4((floor(vUV * iResolution.xy) + 0.5), gl_FragCoord.zw).xy;");
+  });
+
+  it("透明的课：棋盘格也按大预览的坐标画", () => {
+    const { code } = buildPreviewSource(liquidGlass, glass.skeleton, [], "checker");
+    expect(code).toContain("vec2 cell = floor((floor(vUV * iResolution.xy) + 0.5) / 8.0);");
+  });
+
+  it("fragCoord 插在 mainImage 开头", () => {
+    const { skeleton, preview } = setup(wrap("fragColor = vec4(fragCoord, 0.0, 1.0);"));
+    const target = findProbe(skeleton, "fragCoord#in")!;
+    expect(preview([target])).toContain("in vec2 fragCoord) { _fvR(0, fragCoord);\n");
   });
 });

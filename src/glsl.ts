@@ -59,35 +59,26 @@ export type AlphaMode = "opaque" | "keep" | "checker";
 export const CHECKER_CELL = 8;
 export const CHECKER_COLORS: [number, number] = [0.8, 0.62];
 
+/** 把 mainImage 写出的 color 显示出来的语句。coord：这个像素在画布上的坐标，棋盘格按它画 */
+export function showColor(alpha: AlphaMode, coord: string): string {
+  if (alpha === "opaque") return "fragColor = vec4(color.rgb, 1.0);";
+  if (alpha === "keep") return "fragColor = color;";
+  return `vec2 cell = floor(${coord} / ${CHECKER_CELL.toFixed(1)});
+  vec3 board = mix(vec3(${CHECKER_COLORS[0].toFixed(2)}), vec3(${CHECKER_COLORS[1].toFixed(2)}), mod(cell.x + cell.y, 2.0));
+  fragColor = vec4(mix(board, clamp(color.rgb, 0.0, 1.0), clamp(color.a, 0.0, 1.0)), 1.0);`;
+}
+
 /**
  * 用户代码写的是 Shadertoy 的 mainImage() 时，接在末尾的入口。
  * 拼在末尾不影响用户代码的行号。默认 alpha 固定为 1，和 Shadertoy 的显示效果一致。
  */
-const MAIN_IMAGE_FOOTERS: Record<AlphaMode, string> = {
-  opaque: `
+const mainImageFooter = (alpha: AlphaMode) => `
 void main() {
   vec4 color = vec4(0.0, 0.0, 0.0, 1.0);
   mainImage(color, gl_FragCoord.xy);
-  fragColor = vec4(color.rgb, 1.0);
+  ${showColor(alpha, "gl_FragCoord.xy")}
 }
-`,
-  keep: `
-void main() {
-  vec4 color = vec4(0.0, 0.0, 0.0, 1.0);
-  mainImage(color, gl_FragCoord.xy);
-  fragColor = color;
-}
-`,
-  checker: `
-void main() {
-  vec4 color = vec4(0.0, 0.0, 0.0, 1.0);
-  mainImage(color, gl_FragCoord.xy);
-  vec2 cell = floor(gl_FragCoord.xy / ${CHECKER_CELL.toFixed(1)});
-  vec3 board = mix(vec3(${CHECKER_COLORS[0].toFixed(2)}), vec3(${CHECKER_COLORS[1].toFixed(2)}), mod(cell.x + cell.y, 2.0));
-  fragColor = vec4(mix(board, clamp(color.rgb, 0.0, 1.0), clamp(color.a, 0.0, 1.0)), 1.0);
-}
-`,
-};
+`;
 
 /**
  * 用户可能从别处粘贴带 `#version` 的代码，而 `#version` 必须在第一行。
@@ -101,16 +92,21 @@ function stripComments(source: string): string {
   return source.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g, "");
 }
 
+const MAIN = /\bvoid\s+main\s*\(/;
+
+/** 用户自己写了 main() */
+export function definesMain(userSource: string): boolean {
+  return MAIN.test(stripComments(userSource));
+}
+
 /**
  * 两种写法都支持：
- * - Shadertoy 风格：定义 `mainImage(out vec4, in vec2)`，入口由 MAIN_IMAGE_FOOTERS 补上；
+ * - Shadertoy 风格：定义 `mainImage(out vec4, in vec2)`，入口由 mainImageFooter 补上；
  * - 直接写 `main()`，把颜色写进 `fragColor`（这时 alpha 怎么处理由用户自己写，alpha 参数不起作用）。
  */
 export function buildFragmentSource(userSource: string, alpha: AlphaMode = "opaque"): string {
-  const code = stripComments(userSource);
-  const hasMainImage = /\bvoid\s+mainImage\s*\(/.test(code);
-  const hasMain = /\bvoid\s+main\s*\(/.test(code);
-  const footer = hasMainImage && !hasMain ? MAIN_IMAGE_FOOTERS[alpha] : "";
+  const hasMainImage = /\bvoid\s+mainImage\s*\(/.test(stripComments(userSource));
+  const footer = hasMainImage && !definesMain(userSource) ? mainImageFooter(alpha) : "";
   return FRAGMENT_HEADER + stripVersionDirective(userSource) + footer;
 }
 

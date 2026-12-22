@@ -228,7 +228,6 @@ export class SkeletonBuilder implements TexEnv {
   constructor(
     private readonly text: string,
     private readonly macros: Map<string, string>,
-    private readonly conditionals: [number, number][],
     private readonly options: BuilderOptions = {},
   ) {
     this.graphStyle = !!options.detail;
@@ -326,7 +325,7 @@ export class SkeletonBuilder implements TexEnv {
   ): void {
     const type = this.lookup(name) ?? UNKNOWN;
     const probeable = PROBE_TYPES.has(type);
-    const blocked = probeable ? this.blockedReason(range[0], context, site) : null;
+    const blocked = probeable ? this.blockedReason(context, site) : null;
     const row: AssignRow = {
       kind: "assign",
       id: 0,
@@ -337,6 +336,7 @@ export class SkeletonBuilder implements TexEnv {
       from: range[0],
       to: range[1],
       depth: context.depth,
+      type,
       probeable,
       site: probeable && !blocked ? site : null,
       blocked,
@@ -353,14 +353,14 @@ export class SkeletonBuilder implements TexEnv {
   }
 
   /** 依赖图里没有对应行的探针目标（if 汇合之后、循环之后）能不能探。它们都不在循环里：依赖图不走进循环 */
-  probeBlocked(from: number): string | null {
-    return this.blockedReason(from, { depth: 0, inLoop: false, braceless: false }, { at: from, wrapFrom: null });
+  probeBlocked(): string | null {
+    return this.blockedReason({ depth: 0, inLoop: false, braceless: false }, { at: 0, wrapFrom: null });
   }
 
-  private blockedReason(from: number, context: Context, site: ProbeSite | null): string | null {
+  /** 写在 #if 里的不用挡：那一段没编译时，插进去的那句跟着一起没了，结果就是「没走到」 */
+  private blockedReason(context: Context, site: ProbeSite | null): string | null {
     if (context.inLoop) return "循环里的变量下一版支持";
     if (!site) return "这条赋值写在条件表达式里，探针不支持";
-    if (this.conditionals.some(([a, b]) => a <= from && from <= b)) return "写在 #if 块里，可能根本没编译，探针不支持";
     if (!this.outParamOk) return "mainImage 的第一个参数不是 vec4，探针不知道写到哪里";
     return null;
   }
@@ -620,7 +620,7 @@ export class SkeletonBuilder implements TexEnv {
     }
     this.scopes.pop();
 
-    return { rows: this.finish(), mainFrom: start(main), outParam };
+    return { rows: this.finish(), mainFrom: start(main), bodyFrom: start(main.body.lb) + 1, outParam };
   }
 
   /**
@@ -692,6 +692,7 @@ export interface ParsedShader {
   macros: Map<string, string>;
   /** 所有宏的内容（带参数的也在）：查它们依赖了什么 */
   macroBodies: Map<string, string>;
+  /** #if 到 #endif 的范围 */
   conditionals: [number, number][];
   program: Node[];
 }
@@ -720,9 +721,9 @@ export function buildSkeleton(source: string): ParseOutcome {
   const result = parseShader(source);
   if (!result.ok) return result;
   if (!result.parsed) return { ok: true, skeleton: null };
-  const { text, macros, conditionals, program } = result.parsed;
+  const { text, macros, program } = result.parsed;
   try {
-    return { ok: true, skeleton: new SkeletonBuilder(text, macros, conditionals).build(program) };
+    return { ok: true, skeleton: new SkeletonBuilder(text, macros).build(program) };
   } catch (err) {
     return { ok: false, line: 0, column: 0, message: `公式生成出错：${String(err)}` };
   }

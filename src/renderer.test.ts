@@ -269,3 +269,87 @@ describe("后台编译（compileAsync）", () => {
     expect(gl.draws.at(-1)).toContain("shader-a");
   });
 });
+
+describe("节点预览", () => {
+  const P = `uniform int _fvI; ${shader("preview")}\nvoid main() {}`;
+  const jobs = [
+    { index: 0, width: 4, height: 2 },
+    { index: 1, width: 1, height: 1 },
+  ];
+
+  it("另编一份程序，画进自己的纹理，不影响大预览；读回不等显卡，画完了才有结果", async () => {
+    const { gl, renderer } = setup();
+    renderer.compile(A);
+    renderer.start();
+    expect(renderer.drawPreviews(jobs)).toBeNull();
+    expect(await renderer.compilePreview(P, "_fvI")).toEqual([]);
+    const ticket = renderer.drawPreviews(jobs)!;
+    expect(gl.draws.filter((source) => source.includes("shader-preview"))).toHaveLength(2);
+    expect(ticket.read()).toBeUndefined();
+    gl.signaled = true;
+    // 图集 4 像素宽：第一张占前两行，第二张是第三行的第一个像素
+    const [first, second] = ticket.read()!;
+    expect([first.length, first[0], second.length, second[0]]).toEqual([32, 0, 4, 32]);
+    expect(ticket.read()![0]).toBe(first);
+    nextFrame(16);
+    expect(gl.draws.at(-1)).toContain("shader-a");
+    expect(gl.misuse).toEqual([]);
+  });
+
+  it("编不过返回诊断，之前编好的接着用", async () => {
+    const { renderer } = setup();
+    await renderer.compilePreview(P, "_fvI");
+    expect(await renderer.compilePreview(BAD, "_fvI")).not.toEqual([]);
+    expect(renderer.hasPreview).toBe(true);
+  });
+
+  it("clearPreview：程序、纹理、帧缓冲、读回缓冲都删掉，还在路上的读完也不留", async () => {
+    const { gl, renderer } = setup();
+    renderer.compile(A);
+    const alive = () => gl.objects.filter((object) => !object.deleted).length;
+    const before = alive();
+    await renderer.compilePreview(P, "_fvI");
+    gl.signaled = true;
+    renderer.drawPreviews(jobs)!.read();
+    const late = renderer.drawPreviews(jobs)!;
+    renderer.clearPreview();
+    late.dispose();
+    expect(alive()).toBe(before);
+    expect(renderer.hasPreview).toBe(false);
+    expect(gl.misuse).toEqual([]);
+  });
+
+  it("显卡上下文丢了：在路上的返回 null，程序没了，恢复后能重新编译", async () => {
+    const { gl, renderer } = setup();
+    renderer.compile(A);
+    await renderer.compilePreview(P, "_fvI");
+    const ticket = renderer.drawPreviews(jobs)!;
+    gl.loseContext();
+    expect(ticket.read()).toBeNull();
+    expect(renderer.drawPreviews(jobs)).toBeNull();
+    expect(await renderer.compilePreview(P, "_fvI")).toBeNull();
+    gl.restoreContext();
+    ticket.dispose();
+    expect(renderer.hasPreview).toBe(false);
+    expect(await renderer.compilePreview(P, "_fvI")).toEqual([]);
+    expect(renderer.drawPreviews(jobs)).not.toBeNull();
+    expect(gl.misuse).toEqual([]);
+  });
+
+  it("输入没变就不用重画：换纹理、换采样方式、时间走了才变", async () => {
+    const { renderer } = setup();
+    renderer.compile(A);
+    await renderer.compilePreview(P, "_fvI");
+    renderer.setPaused(true);
+    // 假的 uniform 位置都不为空，iDate 每次都不一样：固定住
+    vi.spyOn(Date, "now").mockReturnValue(0);
+    const before = renderer.previewInputs();
+    expect(renderer.previewInputs()).toBe(before);
+    renderer.setChannelParams(0, { filter: "nearest" });
+    const next = renderer.previewInputs();
+    expect(next).not.toBe(before);
+    renderer.setChannelImage(1, image(4, 2));
+    expect(renderer.previewInputs()).not.toBe(next);
+    vi.restoreAllMocks();
+  });
+});
