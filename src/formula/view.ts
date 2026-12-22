@@ -3,7 +3,7 @@ import "katex/dist/katex.min.css";
 import katex from "katex";
 
 import type { Renderer } from "../renderer";
-import type { FormulaRect, FormulaTab } from "../settings";
+import type { FormulaDetail, FormulaRect, FormulaTab } from "../settings";
 import { LatestJob } from "../latest-job";
 import { FormulaPanel } from "../ui/formula-panel";
 import { findProbe, findRowAt, OUTPUT_KEY, previewOf, type GraphNode, type ParseOutcome, type ProbeTarget, type Skeleton } from "./model";
@@ -34,8 +34,10 @@ export interface FormulaHost {
   /** 一开始看着的代码 */
   target: FormulaTarget;
   panelRect: FormulaRect | null;
+  panelDetail: FormulaDetail;
   panelTab: FormulaTab;
   setPanelRect(rect: FormulaRect): void;
+  setPanelDetail(detail: FormulaDetail): void;
   setPanelTab(tab: FormulaTab): void;
   /** 点了浮窗右上角的叉 */
   closePanel(): void;
@@ -122,9 +124,11 @@ export class FormulaView {
       parent: host.parent,
       toolbar: host.toolbar,
       rect: host.panelRect,
+      detail: host.panelDetail,
       tab: host.panelTab,
       renderTex: (target, tex) => this.renderTex(target, tex),
       onRect: (rect) => host.setPanelRect(rect),
+      onDetail: (detail) => host.setPanelDetail(detail),
       onClose: () => host.closePanel(),
       onTab: (tab) => host.setPanelTab(tab),
       onProbe: (target) => this.toggleProbe(target),

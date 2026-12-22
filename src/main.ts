@@ -294,6 +294,7 @@ async function main(): Promise<void> {
   let aiTranslateTarget = config.aiTranslateTarget;
   let formulaOpen = config.formulaOpen;
   let formulaWindow = config.formulaWindow;
+  let formulaDetail = config.formulaDetail;
   let formulaPanelTab = config.formulaPanelTab;
   let explorerOpen = config.explorerOpen;
   let explorerWidth = config.explorerWidth;
@@ -364,6 +365,7 @@ async function main(): Promise<void> {
       aiTranslateTarget,
       formulaOpen,
       formulaWindow,
+      formulaDetail,
       formulaPanelTab,
       settings,
       explorerOpen,
@@ -700,9 +702,14 @@ async function main(): Promise<void> {
           toolbar: el.toolbar,
           target: current,
           panelRect: formulaWindow,
+          panelDetail: formulaDetail,
           panelTab: formulaPanelTab,
           setPanelRect: (rect) => {
             formulaWindow = rect;
+            scheduleSave();
+          },
+          setPanelDetail: (detail) => {
+            formulaDetail = detail;
             scheduleSave();
           },
           setPanelTab: (tab) => {

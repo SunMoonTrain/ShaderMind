@@ -215,6 +215,12 @@ export interface FormulaRect {
   height: number;
 }
 
+/** 依赖图里内容面板的大小：在图的右边时是宽度（像素），放到图的下面时是占的高度比例。没有拖过的是 null */
+export interface FormulaDetail {
+  width: number | null;
+  ratio: number | null;
+}
+
 /** 公式浮窗的页签：依赖图是主视图，逐行是调试视图 */
 export type FormulaTab = "graph" | "rows";
 

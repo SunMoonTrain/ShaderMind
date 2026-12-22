@@ -1250,8 +1250,23 @@ button.explorer-row.active:hover { background: color-mix(in srgb, var(--accent) 
 .formula-list[hidden], .formula-graph[hidden] { display: none; }
 
 /* 依赖图：左边是图，右边是内容面板；浮窗窄时（.narrow，见 formula-panel.ts）内容面板放到图的下面 */
-.formula-graph { flex: 1; min-height: 0; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr) 320px; }
-.formula-panel.narrow .formula-graph { grid-template: minmax(0, 3fr) minmax(0, 2fr) / minmax(0, 1fr); }
+.formula-graph {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  /* --detail-w、--detail-h 是拖分隔条拖出来的（见 formula-graph.ts）。上限先让：浮窗变小时两边都还在 */
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr) clamp(200px, var(--detail-w, calc(320px * var(--ui-scale))), 100% - 200px);
+}
+.formula-panel.narrow .formula-graph { grid-template: minmax(0, 1fr) clamp(80px, var(--detail-h, 40%), 100% - 80px) / minmax(0, 1fr); }
+.graph-canvas { grid-area: 1 / 1; }
+.graph-detail, .graph-divider { grid-area: 1 / 2; }
+.formula-panel.narrow :is(.graph-detail, .graph-divider) { grid-area: 2 / 1; }
+/* 分隔条压在边线上，平时看不见，悬停或拖动时显示一条主色线 */
+.graph-divider { position: relative; z-index: 5; width: 9px; margin-left: -5px; cursor: col-resize; touch-action: none; }
+.graph-divider::after { content: ""; position: absolute; inset: 0 auto 0 3px; width: var(--grip-w); background: var(--accent); opacity: 0; transition: opacity .12s; }
+.graph-divider:hover::after, .graph-divider.dragging::after { opacity: 1; }
+.formula-panel.narrow .graph-divider { width: auto; height: 9px; margin: -5px 0 0; cursor: row-resize; }
+.formula-panel.narrow .graph-divider::after { inset: 3px 0 auto; width: auto; height: var(--grip-w); }
 .formula-panel.stale .formula-graph { filter: grayscale(1); opacity: .45; }
 .graph-canvas { position: relative; min-width: 0; min-height: 0; overflow: hidden; border-right: 1px solid var(--border); }
 .formula-panel.narrow .graph-canvas { border-right: none; border-bottom: 1px solid var(--border); }
@@ -1330,11 +1345,9 @@ button.explorer-row.active:hover { background: color-mix(in srgb, var(--accent) 
 .graph-detail-range { margin-bottom: var(--space-6); font-size: var(--fs-secondary); font-variant-numeric: tabular-nums; color: var(--text-secondary); }
 .graph-detail-range:empty { display: none; }
 .graph-detail { min-width: 0; min-height: 0; overflow: auto; padding: var(--space-8) var(--space-10) var(--space-12); font-size: var(--fs-secondary); container-type: inline-size; }
-/* 面板窄时比逐行页签小一点：折行时行尾的运算符要留在面板里，看不见 + 会读成相乘。面板宽时放大，这里的主角是公式 */
-.graph-detail .katex { font-size: 1.08em; }
-@container (min-width: 420px) {
-  .graph-detail .katex { font-size: 1.25em; }
-}
+/* 面板窄时比逐行页签小一点：折行时行尾的运算符要留在面板里，看不见 + 会读成相乘。面板宽时放大，这里的主角是公式。
+   跟着宽度慢慢放大，不一下跳上去：不然拖宽一点反而多折一行 */
+.graph-detail .katex { font-size: clamp(1.08em, .82em + .85cqi, 1.25em); }
 .graph-detail-head { display: flex; align-items: baseline; gap: var(--space-8); margin-bottom: var(--space-4); }
 .graph-detail-name { font-family: var(--font-mono); font-size: var(--fs-body); font-weight: 600; color: var(--text-primary); }
 .graph-detail-kind { font-size: var(--fs-min); color: var(--text-secondary); }
@@ -1354,8 +1367,9 @@ button.explorer-row.active:hover { background: color-mix(in srgb, var(--accent) 
 .graph-link-title { flex: none; font-size: var(--fs-secondary); color: var(--text-secondary); }
 .graph-link-none, .graph-link-text { font-family: var(--font-mono); font-size: var(--fs-secondary); color: var(--text-secondary); }
 .graph-chip {
-  height: 20px;
+  height: calc(20px * var(--ui-scale));
   padding: 0 var(--space-6);
+  line-height: 1;
   font-family: var(--font-mono);
   font-size: var(--fs-secondary);
   color: var(--text-primary);

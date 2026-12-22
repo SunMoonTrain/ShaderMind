@@ -4,7 +4,7 @@ import { CHANNEL_COUNT, type FilterMode, type WrapMode } from "./renderer";
 import { DEFAULT_SHADER } from "./glsl";
 import { sanitizeExplorer, type DirEntry, type ExplorerConfig } from "./explorer";
 import { sanitizeTabs, type TabConfig } from "./tabs";
-import { AI_PANEL_RATIO, DEFAULT_SETTINGS, sanitizeSettings, type EditorSettings, type FormulaRect, type FormulaTab } from "./settings";
+import { AI_PANEL_RATIO, DEFAULT_SETTINGS, sanitizeSettings, type EditorSettings, type FormulaDetail, type FormulaRect, type FormulaTab } from "./settings";
 
 /** 单个纹理槽的持久化内容 —— 只存路径，不存图片数据。 */
 export interface ChannelConfig {
@@ -42,6 +42,8 @@ export interface AppConfig extends ExplorerConfig {
    * 0.3.5 以前存在 formulaRect 里，那是竖窗口的位置，不再读
    */
   formulaWindow: FormulaRect | null;
+  /** 依赖图里内容面板拖成了多大 */
+  formulaDetail: FormulaDetail;
   /** 公式浮窗显示哪个页签 */
   formulaPanelTab: FormulaTab;
   /** 编辑器外观与行为设置 */
@@ -63,6 +65,7 @@ export function defaultConfig(): AppConfig {
     aiTranslateTarget: "object",
     formulaOpen: false,
     formulaWindow: null,
+    formulaDetail: { width: null, ratio: null },
     formulaPanelTab: "graph",
     settings: { ...DEFAULT_SETTINGS },
     ...sanitizeExplorer({}),
@@ -82,6 +85,14 @@ function sanitizeRect(value: unknown): FormulaRect | null {
   const { x, y, width, height } = value as Record<string, unknown>;
   if (![x, y, width, height].every(Number.isFinite)) return null;
   return { x, y, width, height } as FormulaRect;
+}
+
+function sanitizeDetail(value: unknown): FormulaDetail {
+  const { width, ratio } = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
+  return {
+    width: typeof width === "number" && width > 0 && Number.isFinite(width) ? width : null,
+    ratio: typeof ratio === "number" && ratio > 0 && ratio < 1 ? ratio : null,
+  };
 }
 
 function sanitizeChannel(value: unknown): ChannelConfig | null {
@@ -146,6 +157,7 @@ function sanitize(value: unknown): AppConfig {
     aiTranslateTarget: raw.aiTranslateTarget === "fullscreen" ? "fullscreen" : "object",
     formulaOpen: raw.formulaOpen === true,
     formulaWindow: sanitizeRect(raw.formulaWindow),
+    formulaDetail: sanitizeDetail(raw.formulaDetail),
     formulaPanelTab: raw.formulaPanelTab === "rows" ? "rows" : "graph",
     settings: sanitizeSettings(raw.settings),
     ...sanitizeExplorer(raw),

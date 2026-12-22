@@ -1,6 +1,6 @@
 import { rowProbe, type AssignRow, type Graph, type GraphNode, type ProbeTarget, type Row } from "../formula/model";
 import type { PreviewFrame, PreviewRequest } from "../formula/previews";
-import { FORMULA_WINDOW, type FormulaRect, type FormulaTab } from "../settings";
+import { FORMULA_WINDOW, type FormulaDetail, type FormulaRect, type FormulaTab } from "../settings";
 import { FormulaGraph } from "./formula-graph";
 import { icon } from "./icons";
 
@@ -23,9 +23,12 @@ export interface FormulaPanelOptions {
   toolbar: HTMLElement;
   /** 上次的位置和大小；没有拖过时是 null */
   rect: FormulaRect | null;
+  /** 上次把内容面板拖成了多大 */
+  detail: FormulaDetail;
   tab: FormulaTab;
   renderTex(target: HTMLElement, tex: string): void;
   onRect(rect: FormulaRect): void;
+  onDetail(detail: FormulaDetail): void;
   onClose(): void;
   onTab(tab: FormulaTab): void;
   onProbe(target: ProbeTarget): void;
@@ -97,6 +100,8 @@ export class FormulaPanel {
       probeButton: (target, hint) => this.probeButton(target, hint),
       onPick: options.onPick,
       previewSize: options.previewSize,
+      detail: options.detail,
+      onDetail: options.onDetail,
     });
     tabs.append(el("span", "ai-fill"), this.graph.fitButton);
     this.list = el("div", "formula-list");

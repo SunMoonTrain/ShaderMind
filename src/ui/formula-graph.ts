@@ -5,6 +5,7 @@ import { nodeProbes, OUTPUT_KEY, previewOf, rowProbe, type Graph, type GraphNode
 import { describe, formatValue, longestValue, sameText } from "../formula/paint";
 import { fitInside, type PreviewFrame, type PreviewRequest } from "../formula/previews";
 import { cellSize, fitTitle, pictureSize, titleFont } from "../formula/sizing";
+import type { FormulaDetail } from "../settings";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
 
@@ -97,6 +98,9 @@ export interface FormulaGraphOptions {
   onPick(node: GraphNode): void;
   /** 大预览现在多大：图的比例跟着它 */
   previewSize(): Size;
+  /** 上次把内容面板拖成了多大 */
+  detail: FormulaDetail;
+  onDetail(detail: FormulaDetail): void;
 }
 
 /** 盒子上的名字：缩小时要换字号、去掉类型、截断 */
@@ -136,6 +140,9 @@ export class FormulaGraph {
   private readonly surface: SVGSVGElement;
   private readonly content: SVGGElement;
   private readonly detail: HTMLElement;
+  /** 图和内容面板之间的分隔条 */
+  private readonly divider: HTMLElement;
+  private detailShape: FormulaDetail;
   private readonly message: HTMLElement;
   private readonly measure = document.createElement("canvas").getContext("2d")!;
   private readonly resize: ResizeObserver;
@@ -201,7 +208,12 @@ export class FormulaGraph {
     this.canvas.append(this.surface, this.message);
     this.detail = el("div", "graph-detail");
     this.detailFrame.append(this.detailPicture.canvas, this.detailNumber);
-    this.root.append(this.canvas, this.detail);
+    this.divider = el("div", "graph-divider");
+    this.divider.title = "拖动调整内容面板的大小，双击恢复默认";
+    this.root.append(this.canvas, this.detail, this.divider);
+    this.detailShape = options.detail;
+    this.applyDetail();
+    this.bindDivider();
 
     this.bindPointer();
     this.resize = new ResizeObserver(() => {
@@ -210,10 +222,63 @@ export class FormulaGraph {
       const width = this.detail.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
       this.detailSize = { width: Math.max(0, width), height: this.detail.clientHeight * DETAIL_HEIGHT };
       this.placeDetail();
-      if (!this.touched) this.fit(MIN_AUTO_SCALE);
+      // 名字的字号等停下来再换：拖着改大小时每一下都重新排字会卡
+      if (!this.touched) this.fitView(MIN_AUTO_SCALE);
     });
     this.resize.observe(this.canvas);
     this.resize.observe(this.detail);
+  }
+
+  // ------------------------------------------------------------ 内容面板的大小
+
+  /** 上下限在 styles.css 里：两边都至少留一块。没拖过时不写，用那里的默认值 */
+  private applyDetail(): void {
+    const { width, ratio } = this.detailShape;
+    this.root.style.setProperty("--detail-w", width === null ? null : `${width}px`);
+    this.root.style.setProperty("--detail-h", ratio === null ? null : `${ratio * 100}%`);
+  }
+
+  private bindDivider(): void {
+    const { divider } = this;
+    // 不抢焦点：拖完还能接着在编辑器里打字
+    divider.addEventListener("mousedown", (event) => event.preventDefault());
+    divider.addEventListener("pointerdown", (event) => {
+      if (event.button !== 0) return;
+      divider.setPointerCapture(event.pointerId);
+      divider.classList.add("dragging");
+      const box = this.root.getBoundingClientRect();
+      const start = this.detail.getBoundingClientRect();
+      const below = start.top > box.top + 1;
+      let moved = false;
+      const onMove = (move: PointerEvent) => {
+        moved = true;
+        this.detailShape = below
+          ? { ...this.detailShape, ratio: Math.min(0.99, Math.max(0.01, (start.height + event.clientY - move.clientY) / box.height)) }
+          : { ...this.detailShape, width: Math.max(1, start.width + event.clientX - move.clientX) };
+        this.applyDetail();
+      };
+      const onUp = () => {
+        divider.classList.remove("dragging");
+        divider.removeEventListener("pointermove", onMove);
+        divider.removeEventListener("pointerup", onUp);
+        divider.removeEventListener("pointercancel", onUp);
+        if (!moved) return;
+        // 拖过头时记实际的大小，不然下次要先拖回来一段才动
+        const end = this.detail.getBoundingClientRect();
+        this.detailShape = below ? { ...this.detailShape, ratio: end.height / box.height } : { ...this.detailShape, width: end.width };
+        this.applyDetail();
+        this.options.onDetail(this.detailShape);
+      };
+      divider.addEventListener("pointermove", onMove);
+      divider.addEventListener("pointerup", onUp);
+      divider.addEventListener("pointercancel", onUp);
+    });
+    divider.addEventListener("dblclick", () => {
+      const below = this.detail.getBoundingClientRect().top > this.root.getBoundingClientRect().top + 1;
+      this.detailShape = below ? { ...this.detailShape, ratio: null } : { ...this.detailShape, width: null };
+      this.applyDetail();
+      this.options.onDetail(this.detailShape);
+    });
   }
 
   /** 新的解析结果。选中的东西还在就继续选中，不在了回到顶层盒子 */
