@@ -32,7 +32,7 @@ import { fontStack, type EditorSettings } from "../settings";
 import { glslCompletionSource, glslHover } from "./completion";
 import { bracketColors, colorSwatches, fullHeightSelection, numberScrub, wrapIndent } from "./decorations";
 import { glsl } from "./glsl-language";
-import { valueSliders } from "./sliders";
+import { openedSlider, valueSliders } from "./sliders";
 import { definitionNavigation } from "./definition";
 import { signatureHelp } from "./signature-help";
 import { vscodeKeymap } from "./keymap";
@@ -428,6 +428,11 @@ export interface EditorHandle {
   destroy(): void;
 }
 
+export interface TextRange {
+  from: number;
+  to: number;
+}
+
 export interface EditorOptions {
   parent: HTMLElement;
   doc: string;
@@ -436,9 +441,11 @@ export interface EditorOptions {
   extensions?: Extension[];
   /**
    * 每次文档变化时调用（未做防抖，防抖在调用方）。
-   * live 为 true 表示改动来自拖动调值 / 滑条 / 取色，调用方应立即重编译。
+   * live 不是 null 表示改动来自拖动调值 / 滑条 / 取色，调用方应立即更新画面；它是正在调的那几个数在 source 里的位置。
    */
-  onChange(source: string, live: boolean): void;
+  onChange(source: string, live: TextRange | null): void;
+  /** 点开了滑条、调节板或取色板，还没拖：range 是它要调的那几个数 */
+  onSliderOpen?(source: string, range: TextRange): void;
   onCursor(info: CursorInfo): void;
 }
 
@@ -485,9 +492,14 @@ export function createEditor(options: EditorOptions): EditorHandle {
 
   const listener = EditorView.updateListener.of((update) => {
     if (update.docChanged) {
-      const live = update.transactions.some((tr) => LIVE_EVENTS.some((event) => tr.isUserEvent(event)));
-      options.onChange(update.state.doc.toString(), live);
+      let range: TextRange | null = null;
+      for (const tr of update.transactions) {
+        if (LIVE_EVENTS.some((event) => tr.isUserEvent(event))) tr.changes.iterChanges((_fromA, _toA, from, to) => (range = { from, to }));
+      }
+      options.onChange(update.state.doc.toString(), range);
     }
+    const opened = options.onSliderOpen && openedSlider(update);
+    if (opened) options.onSliderOpen!(update.state.doc.toString(), opened);
     if (update.docChanged || update.selectionSet) options.onCursor(cursorInfo(update.state));
   });
 

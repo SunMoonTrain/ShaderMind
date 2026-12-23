@@ -1,5 +1,5 @@
 import { Prec, StateEffect, StateField, Transaction, type EditorState, type Extension } from "@codemirror/state";
-import { EditorView, keymap, showTooltip, type Tooltip } from "@codemirror/view";
+import { EditorView, keymap, showTooltip, type Tooltip, type ViewUpdate } from "@codemirror/view";
 
 import { formatFloat, numberAt } from "./decorations";
 import { isLocked } from "./locks";
@@ -52,6 +52,13 @@ const sliderField = StateField.define<SliderState | null>({
       s ? { pos: s.from, above: false, strictSide: false, arrow: true, create: s.create } : null,
     ),
 });
+
+/** 这次更新刚弹出一个调节器：它要调的文本范围；没有是 null */
+export function openedSlider(update: ViewUpdate): { from: number; to: number } | null {
+  const now = update.state.field(sliderField, false);
+  if (!now || now.create === update.startState.field(sliderField, false)?.create) return null;
+  return { from: now.from, to: now.to };
+}
 
 // ------------------------------------------------------------------ 定位
 

@@ -326,7 +326,7 @@ export class CourseView {
       parent: editorHost,
       doc: "",
       settings: host.settings(),
-      onChange: (source, live) => this.onEdit(source, live),
+      onChange: (source, live) => this.onEdit(source, live !== null),
       onCursor: (info) => host.onCursor(info),
     });
 

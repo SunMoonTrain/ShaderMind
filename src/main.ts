@@ -46,6 +46,7 @@ import type { McpLink } from "./mcp/link";
 import type { PutResult } from "./mcp/put";
 import { DEFAULT_SHADER, type ShaderDiagnostic } from "./glsl";
 import { LatestJob } from "./latest-job";
+import { LiveKnob } from "./live-knob";
 import { ThumbStore, thumbKey } from "./thumbs";
 import { CHANNEL_COUNT, Renderer } from "./renderer";
 import { FONT_SIZE_RANGE, UI_FONT_SIZE_RANGE, sanitizeSettings, type EditorSettings } from "./settings";
@@ -336,9 +337,20 @@ async function main(): Promise<void> {
         active.dirty = dirty;
         updateFileLabel();
       }
-      if (live) compileNextFrame();
-      else scheduleCompile();
+      if (live) {
+        // 换成了只传数值的话，停下来再编真正的代码。公式浮窗开着时照旧每次重编：探针、节点里的图要跟着编好的代码走
+        if (!formulaShown() && liveKnob.drag(source, live.from, live.to)) {
+          dot.setBusy(liveKnob.compiling);
+          scheduleCompile();
+        } else compileNextFrame();
+      } else {
+        liveKnob.end();
+        scheduleCompile();
+      }
       scheduleSave();
+    },
+    onSliderOpen: (source, range) => {
+      if (!formulaShown()) liveKnob.prepare(source, range.from, range.to);
     },
     onCursor: (info) => {
       showCursor(info);
@@ -543,6 +555,7 @@ async function main(): Promise<void> {
 
   /** 打开文件、换标签、启动时用：顶掉正在编的；编得久就在预览上盖「正在编译」 */
   function compileOpened(): void {
+    liveKnob.end();
     compilingOpened = true;
     compileJob.start();
   }
@@ -555,7 +568,8 @@ async function main(): Promise<void> {
 
   const scheduleCompile = debounce(compileEdited, () => settings.compileDelay);
 
-  // 拖动调值时不等停手，画面跟手
+  // 拖动调值时画面跟手：正在拖的数换成 uniform，只传数值；换不了的（整数、数组大小）不等停手，每次重新编译
+  const liveKnob = new LiveKnob(renderer, compileNextFrame);
   let compileFrame = 0;
   function compileNextFrame(): void {
     if (compileFrame) return;
@@ -635,6 +649,7 @@ async function main(): Promise<void> {
   // ------------------------------------------------------------ 公式视图
 
   let formulaLoading = false;
+  const formulaShown = (): boolean => settings.formulaView && formulaOpen;
   let formulaButton: HTMLButtonElement | null = null;
 
   /** 顶栏右边那组分段按钮里的一个（「公式」「课程」）：图标 + 短文字，开着时用主色底（.on） */

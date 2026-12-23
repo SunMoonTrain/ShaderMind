@@ -6,6 +6,7 @@ import {
   type AlphaMode,
   type ShaderDiagnostic,
 } from "./glsl";
+import { KNOB_UNIFORM } from "./knob";
 
 export type WrapMode = "repeat" | "clamp";
 export type FilterMode = "linear" | "nearest";
@@ -155,6 +156,16 @@ export class Renderer {
   private probeGeneration = 0;
   /** 探针的配色，见 formula/paint.ts 的 paintUniform */
   private probePaint: [number, number, number] = [0, 0, 1];
+  /** 正在拖的数换成 uniform 的那份（knob.ts）：拖的时候画面显示它，只传数值，不重新编译。上下文丢了就没了 */
+  private knob: LinkedProgram | null = null;
+  /** 刚编好、还没 setKnob 过的那份：这之前画面可能还显示着上一个拖的数的 */
+  private nextKnob: LinkedProgram | null = null;
+  private knobGeneration = 0;
+  private knobValues: [number, number, number, number] = [0, 0, 0, 0];
+  /** 画面现在显示的是不是它 */
+  private knobShown = false;
+  /** 数值每变一次加一：编译期间又拖过的话，编好的代码已经旧了，画面留在 knob 上 */
+  private knobVersion = 0;
   /** 公式视图的节点预览：另一份程序，画进自己的浮点纹理，不影响画布。上下文丢了就没了，由公式视图重新编译 */
   private preview: LinkedProgram | null = null;
   private previewGeneration = 0;
@@ -275,6 +286,9 @@ export class Renderer {
     this.program = null;
     this.uniforms = null;
     this.probe = null;
+    this.knob = null;
+    this.nextKnob = null;
+    this.knobShown = false;
     this.preview = null;
     this.previewGeneration++;
     this.previewTexture = null;
@@ -336,7 +350,7 @@ export class Renderer {
   compile(userSource: string): ShaderDiagnostic[] {
     this.compileGeneration++;
     const alpha = this.alphaMode;
-    return this.adopt(this.link(userSource, alpha), userSource, alpha);
+    return this.adopt(this.link(userSource, alpha), userSource, alpha, this.knobVersion);
   }
 
   /**
@@ -348,10 +362,11 @@ export class Renderer {
     if (!this.parallel || !this.vertexShader || this.gl.isContextLost()) return Promise.resolve(this.compile(userSource));
     const generation = ++this.compileGeneration;
     const alpha = this.alphaMode;
+    const knobVersion = this.knobVersion;
     const pending = this.startLink(userSource, alpha);
     if (!pending) return Promise.resolve([]);
     return this.whenLinked(pending, () => generation === this.compileGeneration).then((current) =>
-      current ? this.adopt(this.finishLink(pending), userSource, alpha) : null,
+      current ? this.adopt(this.finishLink(pending), userSource, alpha, knobVersion) : null,
     );
   }
 
@@ -392,6 +407,7 @@ export class Renderer {
     linked: LinkedProgram | ShaderDiagnostic[] | null,
     userSource: string,
     alpha: AlphaMode,
+    knobVersion: number,
   ): ShaderDiagnostic[] {
     if (!linked) return [];
     if (Array.isArray(linked)) return linked;
@@ -399,6 +415,7 @@ export class Renderer {
     this.program = linked.program;
     this.uniforms = linked.uniforms;
     this.programSource = { source: userSource, alpha };
+    if (knobVersion === this.knobVersion) this.knobShown = false;
     return [];
   }
 
@@ -444,6 +461,40 @@ export class Renderer {
     if (!this.probe) return;
     this.gl.deleteProgram(this.probe.program);
     this.probe = null;
+  }
+
+  /**
+   * 在后台编译把正在拖的数换成 uniform 的代码（knob.ts 的 knobSource）。编好返回 true，画面先不变，等 setKnob。
+   * 编不过、没法在后台编译、显卡上下文丢了返回 false；编完之前又发起过一次返回 null。
+   */
+  async compileKnob(source: string): Promise<boolean | null> {
+    const generation = ++this.knobGeneration;
+    if (!this.parallel) return false;
+    const pending = this.startLink(source, this.alphaMode);
+    if (!pending) return false;
+    if (!(await this.whenLinked(pending, () => generation === this.knobGeneration))) return generation === this.knobGeneration ? false : null;
+    const linked = this.finishLink(pending, KNOB_UNIFORM);
+    if (!linked || Array.isArray(linked)) return false;
+    if (this.nextKnob) this.gl.deleteProgram(this.nextKnob.program);
+    this.nextKnob = linked;
+    return true;
+  }
+
+  /**
+   * 拖到了新的数值：从下一帧起画 compileKnob 编的那份，直到在这之后发起的 compile / compileAsync 编好，画面换回真正的代码。
+   * 没有编好的返回 false（显卡上下文丢过）。
+   */
+  setKnob(values: readonly number[]): boolean {
+    if (this.nextKnob) {
+      if (this.knob) this.gl.deleteProgram(this.knob.program);
+      this.knob = this.nextKnob;
+      this.nextKnob = null;
+    }
+    if (!this.knob) return false;
+    values.forEach((value, i) => (this.knobValues[i] = value));
+    this.knobShown = true;
+    this.knobVersion++;
+    return true;
   }
 
   /** 编译、链接一份用户代码。编不过返回诊断；显卡上下文丢了（之前就丢了，或者编到一半丢了）返回 null */
@@ -840,10 +891,14 @@ export class Renderer {
     const gl = this.gl;
     if (this.program) gl.deleteProgram(this.program);
     if (this.probe) gl.deleteProgram(this.probe.program);
+    if (this.knob) gl.deleteProgram(this.knob.program);
+    if (this.nextKnob) gl.deleteProgram(this.nextKnob.program);
     this.clearPreview();
     this.program = null;
     this.uniforms = null;
     this.probe = null;
+    this.knob = null;
+    this.nextKnob = null;
     this.programSource = null;
     this.probeSource = null;
     gl.deleteShader(this.vertexShader);
@@ -872,7 +927,7 @@ export class Renderer {
    * 用当前的时间、输入和纹理画一帧到画布上；不推进时间和帧序号。没有可用的着色器时返回 false。
    * fixedTime：按这个时间画（截帧自检用），同一份代码每次画得一样，和用户怎么操作、什么时候截无关：
    * 帧序号、帧耗时、帧率按 60 fps 换算成固定值，鼠标当作没点过，日期固定成 2000 年 1 月 1 日 0 点过 fixedTime 秒。
-   * useProbe 为 false 时不管探针，画用户的代码（截帧给 AI 助手用）。
+   * asShown 为 false 时不管探针、也不管正在拖的数，画用户的代码（截帧给 AI 助手用）。
    * fixedMouse：按固定时间画时鼠标按在哪，见 renderToPixels。
    */
   private render(
@@ -880,16 +935,18 @@ export class Renderer {
     height: number,
     dt: number,
     fixedTime?: number,
-    useProbe = true,
+    asShown = true,
     fixedMouse?: readonly [number, number],
   ): boolean {
     const gl = this.gl;
-    const probe = useProbe ? this.probe : null;
-    const program = probe ? probe.program : this.program;
-    const u = probe ? probe.uniforms : this.uniforms;
+    const probe = asShown ? this.probe : null;
+    const knob = asShown && !probe && this.knobShown ? this.knob : null;
+    const program = (probe ?? knob)?.program ?? this.program;
+    const u = (probe ?? knob)?.uniforms ?? this.uniforms;
     if (!program || !u) return false;
     gl.useProgram(program);
     if (probe?.extra) gl.uniform3f(probe.extra, ...this.probePaint);
+    if (knob?.extra) gl.uniform4f(knob.extra, ...this.knobValues);
     this.bindInputs(u, width, height, dt, fixedTime, fixedMouse);
     gl.drawArrays(gl.TRIANGLES, 0, 3);
     return true;
@@ -970,7 +1027,7 @@ export class Renderer {
     ctx.drawImage(this.canvas, 0, 0, out.width, out.height);
     // 画的时候上下文丢了：截到的不是这份代码的画面
     if (this.gl.isContextLost()) return null;
-    if (fixedTime !== undefined || this.probe) this.render(width, height, 0);
+    if (fixedTime !== undefined || this.probe || this.knobShown) this.render(width, height, 0);
     return {
       dataUrl: out.toDataURL("image/jpeg", quality),
       width: out.width,

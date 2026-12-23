@@ -424,3 +424,82 @@ describe("节点预览", () => {
     vi.restoreAllMocks();
   });
 });
+
+describe("拖参数时换成 uniform 的那份（compileKnob / setKnob）", () => {
+  const K1 = "// knob-1";
+  const K2 = "// knob-2";
+  function setup() {
+    const canvas = new FakeCanvas();
+    canvas.gl.parallel = true;
+    const renderer = new Renderer(canvas as unknown as HTMLCanvasElement);
+    renderer.compile(A);
+    renderer.start();
+    let now = 0;
+    const shown = () => {
+      nextFrame((now += 16));
+      return canvas.gl.draws.at(-1);
+    };
+    const done = async <T>(job: Promise<T>) => {
+      await vi.runAllTimersAsync();
+      return job;
+    };
+    return { gl: canvas.gl, renderer, shown, done };
+  }
+
+  beforeEach(() => vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] }));
+  afterEach(() => vi.useRealTimers());
+
+  it("编好了画面先不变，给了数值才换上；之后编好的代码换回来", async () => {
+    const { gl, renderer, shown, done } = setup();
+    expect(await done(renderer.compileKnob(K1))).toBe(true);
+    expect(shown()).toContain("shader-a");
+    expect(renderer.setKnob([0.5])).toBe(true);
+    expect(shown()).toContain("knob-1");
+    expect(await done(renderer.compileAsync(B))).toEqual([]);
+    expect(shown()).toContain("shader-b");
+    // 接着拖：不用再编
+    renderer.setKnob([0.6]);
+    expect(shown()).toContain("knob-1");
+    expect(gl.misuse).toEqual([]);
+  });
+
+  it("编代码的时候又拖了：编好的已经旧了，画面留在正在拖的那份上", async () => {
+    const { renderer, shown, done } = setup();
+    await done(renderer.compileKnob(K1));
+    renderer.setKnob([0.5]);
+    const old = renderer.compileAsync(B);
+    renderer.setKnob([0.6]);
+    await done(old);
+    expect(shown()).toContain("knob-1");
+  });
+
+  it("换一个数来拖：新的编好、还没动之前，画面还是上一个的", async () => {
+    const { gl, renderer, shown, done } = setup();
+    await done(renderer.compileKnob(K1));
+    renderer.setKnob([0.5]);
+    await done(renderer.compileKnob(K2));
+    expect(shown()).toContain("knob-1");
+    renderer.setKnob([0.5]);
+    expect(shown()).toContain("knob-2");
+    expect(gl.misuse).toEqual([]);
+  });
+
+  it("编不过返回 false；上下文丢过以后 setKnob 返回 false，画面是用户的代码", async () => {
+    const { gl, renderer, shown, done } = setup();
+    expect(await done(renderer.compileKnob(BAD))).toBe(false);
+    expect(renderer.setKnob([1])).toBe(false);
+    await done(renderer.compileKnob(K1));
+    renderer.setKnob([1]);
+    gl.loseContext();
+    gl.restoreContext();
+    expect(renderer.setKnob([1])).toBe(false);
+    expect(shown()).toContain("shader-a");
+    expect(gl.misuse).toEqual([]);
+  });
+
+  it("不能后台编译时不换：同步编译会卡住界面", async () => {
+    const canvas = new FakeCanvas();
+    const renderer = new Renderer(canvas as unknown as HTMLCanvasElement);
+    expect(await renderer.compileKnob(K1)).toBe(false);
+  });
+});
