@@ -80,6 +80,8 @@ import {
 } from "./tabs";
 
 const CONFIG_DEBOUNCE_MS = 600;
+/** 拖完参数最多等多久编真正的代码 */
+const MAX_SETTLE_MS = 5000;
 
 const $ = <T extends HTMLElement>(id: string): T => document.getElementById(id) as T;
 
@@ -131,10 +133,12 @@ function hydrateIcons(root: ParentNode = document): void {
 
 function debounce<A extends unknown[]>(fn: (...args: A) => void, ms: () => number) {
   let timer = 0;
-  return (...args: A) => {
+  const call = (...args: A) => {
     clearTimeout(timer);
     timer = window.setTimeout(() => fn(...args), ms());
   };
+  call.cancel = () => clearTimeout(timer);
+  return call;
 }
 
 /**
@@ -337,20 +341,24 @@ async function main(): Promise<void> {
         active.dirty = dirty;
         updateFileLabel();
       }
-      if (live) {
-        // 换成了只传数值的话，停下来再编真正的代码。公式浮窗开着时照旧每次重编：探针、节点里的图要跟着编好的代码走
-        if (!formulaShown() && liveKnob.drag(source, live.from, live.to)) {
-          dot.setBusy(liveKnob.compiling);
-          scheduleCompile();
-        } else compileNextFrame();
+      // 换成了只传数值的话，停下来再编真正的代码。公式浮窗开着时照旧每次重编：探针、节点里的图要跟着编好的代码走
+      if (live && !formulaShown() && liveKnob.drag(source, live.from, live.to)) {
+        recompiling = false;
+        settleKnob();
+      } else if (live) {
+        recompileLive();
       } else {
+        recompiling = false;
         liveKnob.end();
         scheduleCompile();
       }
+      updateLiveHint();
       scheduleSave();
     },
     onSliderOpen: (source, range) => {
-      if (!formulaShown()) liveKnob.prepare(source, range.from, range.to);
+      if (formulaShown()) return;
+      liveKnob.prepare(source, range.from, range.to);
+      if (liveKnob.compiling) scheduleCompile.cancel();
     },
     onCursor: (info) => {
       showCursor(info);
@@ -508,6 +516,24 @@ async function main(): Promise<void> {
   el.canvasWrap.append(compilingBox);
   let compilingTimer = 0;
 
+  // 拖参数时画面要等编译才会变：不说的话像是拖了没反应
+  const liveHint = compilingHint("正在编译，编好后画面会跟着变", true);
+  el.canvasWrap.append(liveHint);
+  let liveHintTimer = 0;
+  /** 拖的数换不了，只能每次重新编译，正等着编好 */
+  let recompiling = false;
+
+  function updateLiveHint(): void {
+    const waiting = recompiling || (liveKnob.compiling && liveKnob.moved);
+    if (!waiting) {
+      clearTimeout(liveHintTimer);
+      liveHintTimer = 0;
+      liveHint.hidden = true;
+    } else if (!liveHintTimer) {
+      liveHintTimer = window.setTimeout(() => (liveHint.hidden = false), COMPILING_HINT_DELAY);
+    }
+  }
+
   function hideCompiling(): void {
     clearTimeout(compilingTimer);
     compilingBox.hidden = true;
@@ -522,6 +548,8 @@ async function main(): Promise<void> {
     if (renderer.isContextLost()) return [];
     const source = editor.getSource();
     const diagnostics = renderer.compile(source);
+    recompiling = false;
+    updateLiveHint();
     compiledSource = source;
     compiled(diagnostics);
     return diagnostics;
@@ -533,7 +561,11 @@ async function main(): Promise<void> {
   const compileJob = new LatestJob(async (wanted) => {
     hideCompiling();
     // 上下文丢了：恢复后 onContextChange 里再编
-    if (renderer.isContextLost()) return;
+    if (renderer.isContextLost()) {
+      recompiling = false;
+      updateLiveHint();
+      return;
+    }
     if (compilingOpened) compilingTimer = window.setTimeout(() => (compilingBox.hidden = false), COMPILING_HINT_DELAY);
     else dot.setBusy(true);
     const source = editor.getSource();
@@ -542,6 +574,8 @@ async function main(): Promise<void> {
     const diagnostics = await renderer.compileAsync(source);
     if (!wanted()) return;
     hideCompiling();
+    recompiling = false;
+    updateLiveHint();
     if (!diagnostics) return;
     if (source === editor.getSource()) {
       compiledSource = source;
@@ -556,6 +590,8 @@ async function main(): Promise<void> {
   /** 打开文件、换标签、启动时用：顶掉正在编的；编得久就在预览上盖「正在编译」 */
   function compileOpened(): void {
     liveKnob.end();
+    recompiling = false;
+    updateLiveHint();
     compilingOpened = true;
     compileJob.start();
   }
@@ -566,10 +602,32 @@ async function main(): Promise<void> {
     compileJob.request();
   }
 
-  const scheduleCompile = debounce(compileEdited, () => settings.compileDelay);
+  // 拖参数时画面已经是最新的，真正的代码等久一点再编（编一次要多久就等多久）：
+  // 重的着色器接着去拖别的数时，不会有一份正在编、跟它抢
+  const scheduleCompile = debounce(compileEdited, () =>
+    Math.max(settings.compileDelay, liveKnob.ready ? Math.min(liveKnob.compileMs, MAX_SETTLE_MS) : 0),
+  );
 
   // 拖动调值时画面跟手：正在拖的数换成 uniform，只传数值；换不了的（整数、数组大小）不等停手，每次重新编译
-  const liveKnob = new LiveKnob(renderer, compileNextFrame);
+  const liveKnob = new LiveKnob(renderer, (ok) => {
+    if (compiledSource !== editor.getSource()) {
+      if (ok) scheduleCompile();
+      else recompileLive();
+    }
+    updateLiveHint();
+  });
+
+  /** 拖的是 liveKnob 管着的数：它编好之前不编真正的代码，编好以后等停手 */
+  function settleKnob(): void {
+    if (liveKnob.compiling) scheduleCompile.cancel();
+    else scheduleCompile();
+  }
+
+  function recompileLive(): void {
+    recompiling = true;
+    compileNextFrame();
+  }
+
   let compileFrame = 0;
   function compileNextFrame(): void {
     if (compileFrame) return;

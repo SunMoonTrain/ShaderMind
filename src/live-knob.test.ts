@@ -10,15 +10,15 @@ function setup() {
     compileKnob: vi.fn((_source: string) => new Promise<boolean | null>((resolve) => pending.push(resolve))),
     setKnob: vi.fn((_values: readonly number[]) => true),
   };
-  const onFail = vi.fn();
-  const live = new LiveKnob(renderer, onFail);
+  const onDone = vi.fn();
+  const live = new LiveKnob(renderer, onDone);
   const drag = (value: string) => live.drag(code(value), FROM, FROM + value.length);
   const settle = async (ok: boolean | null, i = pending.length - 1) => {
     pending[i](ok);
     await Promise.resolve();
     await Promise.resolve();
   };
-  return { renderer, onFail, live, drag, settle };
+  return { renderer, onDone, live, drag, settle };
 }
 
 describe("拖参数时只传数值", () => {
@@ -43,17 +43,23 @@ describe("拖参数时只传数值", () => {
     expect(renderer.compileKnob).toHaveBeenCalledTimes(1);
   });
 
-  it("编不过：在拖就请调用方重新编译，之后都照旧；没拖过就不打扰", async () => {
-    const { onFail, live, drag, settle } = setup();
-    live.prepare(code("0.1"), FROM, FROM + 3);
-    await settle(false);
-    expect(onFail).not.toHaveBeenCalled();
-    expect(drag("0.2")).toBe(false);
-    live.end();
+  it("编不过：告诉调用方，之后都照旧重新编译", async () => {
+    const { onDone, drag, live, settle } = setup();
     expect(drag("0.3")).toBe(true);
+    expect(live.compiling).toBe(true);
     await settle(false);
-    expect(onFail).toHaveBeenCalledTimes(1);
+    expect(onDone).toHaveBeenCalledExactlyOnceWith(false);
+    expect([live.compiling, live.ready]).toEqual([false, false]);
     expect(drag("0.4")).toBe(false);
+  });
+
+  it("编好了告诉调用方：真正的代码等着它没编，现在可以编了；没拖过也要说", async () => {
+    const { onDone, live, settle } = setup();
+    live.prepare(code("0.1"), FROM, FROM + 3);
+    expect(live.moved).toBe(false);
+    await settle(true);
+    expect(onDone).toHaveBeenCalledExactlyOnceWith(true);
+    expect(live.ready).toBe(true);
   });
 
   it("整数照旧重新编译", () => {
@@ -63,14 +69,14 @@ describe("拖参数时只传数值", () => {
   });
 
   it("编的时候换了别的数、或者不拖了：结果不算", async () => {
-    const { renderer, onFail, live, drag, settle } = setup();
+    const { renderer, onDone, live, drag, settle } = setup();
     drag("0.1");
     live.drag(code("0.1, 0.2, 0.3"), FROM, FROM + 13);
     await settle(true, 0);
     expect(renderer.setKnob).not.toHaveBeenCalled();
     live.end();
     await settle(false, 1);
-    expect(onFail).not.toHaveBeenCalled();
+    expect(onDone).not.toHaveBeenCalled();
   });
 
   it("显卡上下文丢过：编好的那份没了，照旧重新编译", async () => {

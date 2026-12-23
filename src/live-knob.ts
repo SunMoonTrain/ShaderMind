@@ -14,17 +14,25 @@ export class LiveKnob {
   private knob: Knob | null = null;
   private state: "compiling" | "ready" | "failed" = "failed";
   /** 动过了：只是点开滑条、还没拖时，画面不变 */
-  private moved = false;
+  moved = false;
 
   constructor(
     private readonly renderer: KnobRenderer,
-    /** 已经在拖了才发现换不了：调用方编一次最新的代码 */
-    private readonly onFail: () => void,
+    /** 这份编完了（ok 为 false 是换不了、编不过）：真正的代码等着它没编的，调用方现在可以编了 */
+    private readonly onDone: (ok: boolean) => void,
   ) {}
 
-  /** 编好之前画面不动 */
+  /** 上一份编了多少毫秒 */
+  compileMs = 0;
+
+  /** 编好之前画面不动。这时别去编真正的代码：两份抢着编，重的着色器要多等一倍 */
   get compiling(): boolean {
     return this.state === "compiling";
+  }
+
+  /** 编好了，正在用：画面已经是最新的，真正的代码不急着编 */
+  get ready(): boolean {
+    return this.state === "ready";
   }
 
   /** 点开了滑条，还没拖：先编着，拖的时候多半已经好了 */
@@ -63,10 +71,12 @@ export class LiveKnob {
   }
 
   private async compile(source: string, begun: Knob): Promise<void> {
+    const started = performance.now();
     const ok = await this.renderer.compileKnob(source);
     // 编的时候又换了别的数来拖
     if (ok === null || !this.knob || !sameKnob(this.knob, begun)) return;
     this.state = ok && (!this.moved || this.renderer.setKnob(this.knob.values)) ? "ready" : "failed";
-    if (this.state === "failed" && this.moved) this.onFail();
+    this.compileMs = performance.now() - started;
+    this.onDone(this.state === "ready");
   }
 }

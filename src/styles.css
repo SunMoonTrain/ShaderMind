@@ -884,6 +884,15 @@ button.explorer-row.active:hover { background: color-mix(in srgb, var(--accent) 
   animation: fade .15s ease-out;
 }
 .compiling-hint[hidden] { display: none; }
+/* 拖参数时等编译：放在上边，不挡画面 */
+.compiling-hint.small {
+  top: var(--space-12);
+  transform: translateX(-50%);
+  gap: var(--space-6);
+  width: max-content;
+  padding: var(--space-6) var(--space-12) var(--space-8);
+  font-size: var(--fs-secondary);
+}
 .compiling-bar {
   position: relative;
   width: 100%;
