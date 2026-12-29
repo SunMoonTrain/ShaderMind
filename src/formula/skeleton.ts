@@ -21,7 +21,7 @@ export const isProbeType = (type: string) => PROBE_TYPES.has(type);
 const DIRECTIVE = /^[ \t]*#(?:[^\n\\]|\\[\s\S])*/gm;
 
 /** 着色器头部的 uniform，加上 GLSL 自带的片段着色器变量 */
-function builtinVariables(): Map<string, string> {
+export function builtinVariables(): Map<string, string> {
   const vars = new Map<string, string>([
     ["gl_FragCoord", "vec4"],
     ["gl_FrontFacing", "bool"],

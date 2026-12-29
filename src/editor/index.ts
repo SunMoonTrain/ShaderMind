@@ -32,6 +32,7 @@ import { fontStack, type EditorSettings } from "../settings";
 import { glslCompletionSource, glslHover } from "./completion";
 import { bracketColors, colorSwatches, fullHeightSelection, numberScrub, wrapIndent } from "./decorations";
 import { glsl } from "./glsl-language";
+import { variablePeek, type PeekProvider } from "./peek";
 import { openedSlider, valueSliders } from "./sliders";
 import { definitionNavigation } from "./definition";
 import { signatureHelp } from "./signature-help";
@@ -447,6 +448,8 @@ export interface EditorOptions {
   /** 点开了滑条、调节板或取色板，还没拖：range 是它要调的那几个数 */
   onSliderOpen?(source: string, range: TextRange): void;
   onCursor(info: CursorInfo): void;
+  /** 双击变量弹出的悬浮窗里画什么（见 peek.ts）；不给就没有这个功能 */
+  peek?: PeekProvider;
 }
 
 export function cursorInfo(state: EditorState): CursorInfo {
@@ -526,6 +529,7 @@ export function createEditor(options: EditorOptions): EditorHandle {
         scrollPastEnd(),
         glsl(),
         glslHover,
+        options.peek ? variablePeek(options.peek) : [],
         numberScrub,
         definitionNavigation,
         signatureHelp,

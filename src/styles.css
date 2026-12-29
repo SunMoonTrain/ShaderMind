@@ -2088,6 +2088,20 @@ button.sb-item:hover { background: var(--bg-hover); color: var(--text-primary); 
 
 /* 补全 / 悬停里的符号说明 */
 .sm-info { padding: var(--space-8) var(--space-12) var(--space-8); max-width: 480px; font-family: var(--font-ui); font-size: var(--fs-body); }
+/* 双击变量弹出的悬浮窗（editor/peek.ts、formula/peek-view.ts）：上面是图和是哪一步的值，下面是类型和声明的行号 */
+.sm-peek { max-width: calc(300px * var(--ui-scale)); font-family: var(--font-ui); font-size: var(--fs-secondary); }
+.cm-tooltip.sm-peek.pending { visibility: hidden; }
+.sm-peek-value { padding: var(--space-8) var(--space-8) 0; color: var(--text-secondary); }
+.sm-peek-picture { position: relative; margin: 0 auto var(--space-6); background: var(--bg-base); border-radius: var(--radius-sm); overflow: hidden; }
+.sm-peek-picture canvas { display: block; width: 100%; height: 100%; }
+.sm-peek-note { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; white-space: nowrap; }
+.sm-peek-note.number { font-family: var(--font-mono); font-weight: 600; color: #f2f2f2; text-shadow: 0 0 4px rgb(0 0 0 / .8); }
+.sm-peek-when { min-height: 1.5em; line-height: 1.5; color: var(--text-primary); }
+.sm-peek-reason { max-width: calc(260px * var(--ui-scale)); line-height: 1.5; color: var(--warning); }
+.sm-peek-range { line-height: 1.5; font-variant-numeric: tabular-nums; }
+.sm-peek-range[data-lines="1"] { min-height: 1.5em; }
+.sm-peek-range[data-lines="2"] { min-height: 3em; }
+.sm-peek .sm-info { margin-top: var(--space-6); padding: var(--space-6) var(--space-8) var(--space-8); border-top: 1px solid var(--border); }
 .sm-sig { font-size: var(--fs-body); line-height: 1.55; color: var(--text-primary); white-space: pre-wrap; }
 .sm-tok-fn { color: var(--syn-function); }
 .sm-tok-type { color: var(--syn-type); }

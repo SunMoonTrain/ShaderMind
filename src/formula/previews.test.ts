@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { PreviewJob, Renderer } from "../renderer";
+import type { PreviewJob, PreviewSlot, Renderer } from "../renderer";
 import { buildFormula } from "./graph";
-import { OUTPUT_KEY, probeTargets, type Skeleton } from "./model";
+import { OUTPUT_KEY, probeTargets, type ProbeTarget, type Skeleton } from "./model";
 import { fitInside, Previews, withoutBroken, type PreviewFrame, type PreviewRequest } from "./previews";
 
 const wrap = (body: string) => `void mainImage(out vec4 fragColor, in vec2 fragCoord) {\n${body}\n}\n`;
@@ -16,7 +16,8 @@ function parse(source: string): { source: string; skeleton: Skeleton } {
 /** 假的大预览：编译立刻有结果，画的图每个像素都是编号 */
 class StubRenderer {
   compiled: { source: string; alpha: "opaque" } | null = { source: SOURCE, alpha: "opaque" };
-  hasPreview = false;
+  ready = false;
+  hasPreview = () => this.ready;
   canPreview = true;
   size = { width: 800, height: 400 };
   lost = false;
@@ -24,22 +25,24 @@ class StubRenderer {
   /** 代码里有这个就编不过，报在第几行 */
   broken: { text: string; line: number } | null = null;
   readonly codes: string[] = [];
+  readonly slots: PreviewSlot[] = [];
   readonly drawn: PreviewJob[][] = [];
   cleared = 0;
   isContextLost = () => this.lost;
   getTime = () => 1;
   previewInputs = () => this.inputs;
-  async compilePreview(code: string) {
+  async compilePreview(slot: PreviewSlot, code: string) {
+    this.slots.push(slot);
     this.codes.push(code);
     if (this.broken && code.includes(this.broken.text)) return [{ severity: "error", line: this.broken.line, message: "坏了", raw: "" }];
-    this.hasPreview = true;
+    this.ready = true;
     return [];
   }
   clearPreview() {
-    this.hasPreview = false;
+    this.ready = false;
     this.cleared++;
   }
-  drawPreviews(jobs: PreviewJob[]) {
+  drawPreviews(_slot: PreviewSlot, jobs: PreviewJob[]) {
     this.drawn.push(jobs);
     const cells = jobs.map((job) => new Float32Array(job.width * job.height * 4).fill(1));
     return { read: () => cells, dispose: () => {} };
@@ -60,7 +63,7 @@ async function run(ms: number, frame = 25): Promise<void> {
   }
 }
 
-function setup(requests: PreviewRequest[] = [{ key: "a#1", width: 40, height: 40 }]) {
+function setup(requests: PreviewRequest[] = [{ key: "a#1", width: 40, height: 40 }], single?: ProbeTarget) {
   const renderer = new StubRenderer();
   const frames: PreviewFrame[] = [];
   const states: [boolean, string | null][] = [];
@@ -73,6 +76,7 @@ function setup(requests: PreviewRequest[] = [{ key: "a#1", width: 40, height: 40
     onFrame: (frame) => frames.push(frame),
     onState: (fresh, problem) => states.push([fresh, problem]),
     onClock: () => {},
+    single,
   });
   const setSource = previews.setSource.bind(previews);
   previews.setSource = (next) => {
@@ -156,6 +160,19 @@ describe("什么时候编译", () => {
     expect(renderer.codes.length).toBeLessThanOrEqual(5);
   });
 
+  it("只画一个量：不等停手和大预览，马上编，只插这一个，用自己的位置", async () => {
+    const { source, skeleton } = parse(SOURCE);
+    const single = probeTargets(skeleton).find((target) => target.name === "b")!;
+    const { renderer, previews, frames } = setup([{ key: single.key, width: 40, height: 40 }], single);
+    renderer.compiled = null;
+    previews.setSource({ source, skeleton });
+    await run(100);
+    expect(renderer.slots).toEqual(["peek"]);
+    expect(renderer.codes[0]).toContain("_fvR(0, b);");
+    expect(renderer.codes[0]).not.toContain(", a);");
+    expect(frames[0].key).toBe(single.key);
+  });
+
   it("显卡上下文丢了再恢复：重新编译", async () => {
     const { renderer, previews } = setup();
     previews.setSource(parse(SOURCE));
@@ -163,7 +180,7 @@ describe("什么时候编译", () => {
     renderer.lost = true;
     await run(200);
     renderer.lost = false;
-    renderer.hasPreview = false;
+    renderer.ready = false;
     await run(100);
     expect(renderer.codes).toHaveLength(2);
   });

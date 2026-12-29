@@ -352,9 +352,9 @@ describe("节点预览", () => {
     const { gl, renderer } = setup();
     renderer.compile(A);
     renderer.start();
-    expect(renderer.drawPreviews(jobs)).toBeNull();
-    expect(await renderer.compilePreview(P, "_fvI")).toEqual([]);
-    const ticket = renderer.drawPreviews(jobs)!;
+    expect(renderer.drawPreviews("graph", jobs)).toBeNull();
+    expect(await renderer.compilePreview("graph", P, "_fvI")).toEqual([]);
+    const ticket = renderer.drawPreviews("graph", jobs)!;
     expect(gl.draws.filter((source) => source.includes("shader-preview"))).toHaveLength(2);
     expect(ticket.read()).toBeUndefined();
     gl.signaled = true;
@@ -369,9 +369,9 @@ describe("节点预览", () => {
 
   it("编不过返回诊断，之前编好的接着用", async () => {
     const { renderer } = setup();
-    await renderer.compilePreview(P, "_fvI");
-    expect(await renderer.compilePreview(BAD, "_fvI")).not.toEqual([]);
-    expect(renderer.hasPreview).toBe(true);
+    await renderer.compilePreview("graph", P, "_fvI");
+    expect(await renderer.compilePreview("graph", BAD, "_fvI")).not.toEqual([]);
+    expect(renderer.hasPreview("graph")).toBe(true);
   });
 
   it("clearPreview：程序、纹理、帧缓冲、读回缓冲都删掉，还在路上的读完也不留", async () => {
@@ -379,48 +379,48 @@ describe("节点预览", () => {
     renderer.compile(A);
     const alive = () => gl.objects.filter((object) => !object.deleted).length;
     const before = alive();
-    await renderer.compilePreview(P, "_fvI");
+    await renderer.compilePreview("graph", P, "_fvI");
     gl.signaled = true;
-    renderer.drawPreviews(jobs)!.read();
-    const late = renderer.drawPreviews(jobs)!;
-    renderer.clearPreview();
+    renderer.drawPreviews("graph", jobs)!.read();
+    const late = renderer.drawPreviews("graph", jobs)!;
+    renderer.clearPreview("graph");
     late.dispose();
     expect(alive()).toBe(before);
-    expect(renderer.hasPreview).toBe(false);
+    expect(renderer.hasPreview("graph")).toBe(false);
     expect(gl.misuse).toEqual([]);
   });
 
   it("显卡上下文丢了：在路上的返回 null，程序没了，恢复后能重新编译", async () => {
     const { gl, renderer } = setup();
     renderer.compile(A);
-    await renderer.compilePreview(P, "_fvI");
-    const ticket = renderer.drawPreviews(jobs)!;
+    await renderer.compilePreview("graph", P, "_fvI");
+    const ticket = renderer.drawPreviews("graph", jobs)!;
     gl.loseContext();
     expect(ticket.read()).toBeNull();
-    expect(renderer.drawPreviews(jobs)).toBeNull();
-    expect(await renderer.compilePreview(P, "_fvI")).toBeNull();
+    expect(renderer.drawPreviews("graph", jobs)).toBeNull();
+    expect(await renderer.compilePreview("graph", P, "_fvI")).toBeNull();
     gl.restoreContext();
     ticket.dispose();
-    expect(renderer.hasPreview).toBe(false);
-    expect(await renderer.compilePreview(P, "_fvI")).toEqual([]);
-    expect(renderer.drawPreviews(jobs)).not.toBeNull();
+    expect(renderer.hasPreview("graph")).toBe(false);
+    expect(await renderer.compilePreview("graph", P, "_fvI")).toEqual([]);
+    expect(renderer.drawPreviews("graph", jobs)).not.toBeNull();
     expect(gl.misuse).toEqual([]);
   });
 
   it("输入没变就不用重画：换纹理、换采样方式、时间走了才变", async () => {
     const { renderer } = setup();
     renderer.compile(A);
-    await renderer.compilePreview(P, "_fvI");
+    await renderer.compilePreview("graph", P, "_fvI");
     renderer.setPaused(true);
     // 假的 uniform 位置都不为空，iDate 每次都不一样：固定住
     vi.spyOn(Date, "now").mockReturnValue(0);
-    const before = renderer.previewInputs();
-    expect(renderer.previewInputs()).toBe(before);
+    const before = renderer.previewInputs("graph");
+    expect(renderer.previewInputs("graph")).toBe(before);
     renderer.setChannelParams(0, { filter: "nearest" });
-    const next = renderer.previewInputs();
+    const next = renderer.previewInputs("graph");
     expect(next).not.toBe(before);
     renderer.setChannelImage(1, image(4, 2));
-    expect(renderer.previewInputs()).not.toBe(next);
+    expect(renderer.previewInputs("graph")).not.toBe(next);
     vi.restoreAllMocks();
   });
 });

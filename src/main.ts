@@ -42,6 +42,7 @@ import { EXPLORER_WIDTH, SHADER_EXTENSIONS, clampWidth, isInside, remapPath } fr
 import { connectFileOpens, tauriFileOpenBridge } from "./file-open";
 import { THEMES, applyTheme, applyUiFontSize, findTheme, themeValue } from "./editor/themes";
 import type { FormulaTarget, FormulaView } from "./formula/view";
+import { peekWith } from "./peek";
 import type { McpLink } from "./mcp/link";
 import type { PutResult } from "./mcp/put";
 import { DEFAULT_SHADER, type ShaderDiagnostic } from "./glsl";
@@ -364,6 +365,7 @@ async function main(): Promise<void> {
       showCursor(info);
       formula?.cursorMoved();
     },
+    peek: peekWith(renderer),
   });
 
   tabs = restoredTabs.map((t) => ({ id: nextTabId++, path: t.path, dirty: t.dirty, state: editor.createState(t.source, t.cursor), claude: t.claude }));

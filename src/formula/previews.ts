@@ -1,4 +1,4 @@
-import type { PreviewTicket, Renderer } from "../renderer";
+import type { PreviewSlot, PreviewTicket, Renderer } from "../renderer";
 import { OUTPUT_KEY, probeTargets, type ProbeTarget, type Skeleton } from "./model";
 import { colorize, measure, RangeTracker, type FrameStats, type Paint, type PreviewType } from "./paint";
 import { alphaIndex, buildPreviewSource, OUTPUT_INDEX, targetLines } from "./probe";
@@ -59,7 +59,12 @@ export interface PreviewsOptions {
   /** fresh：图对应的是现在的代码；为 false 时旧图留着、变淡。problem：预览版编译失败的原因 */
   onState(fresh: boolean, problem: string | null): void;
   /** 时间和画布大小，大约每 REFRESH_MS 一次：iTime、iResolution 的灰标签显示它们 */
-  onClock(time: number, width: number, height: number): void;
+  onClock?(time: number, width: number, height: number): void;
+  /**
+   * 只画这一个量（双击变量弹出的悬浮窗）：不等停手、不等大预览编好，马上编译，和公式视图各用各的程序。
+   * 不给就画代码里所有的量
+   */
+  single?: ProbeTarget;
 }
 
 interface State {
@@ -93,6 +98,7 @@ export function fitInside(aspect: number, width: number, height: number): [numbe
  */
 export class Previews {
   private renderer: Renderer;
+  private readonly slot: PreviewSlot;
   private running = false;
   private raf = 0;
 
@@ -119,6 +125,7 @@ export class Previews {
     private readonly options: PreviewsOptions,
   ) {
     this.renderer = renderer;
+    this.slot = options.single ? "peek" : "graph";
   }
 
   /** 换一个大预览看（进出课程模式）：原来那边的显卡资源还回去 */
@@ -172,7 +179,7 @@ export class Previews {
 
   private release(): void {
     this.dropBatches();
-    this.renderer.clearPreview();
+    this.renderer.clearPreview(this.slot);
     this.compiling = null;
     this.program = null;
     this.states.clear();
@@ -201,7 +208,7 @@ export class Previews {
     this.lastFrame = now;
     if (this.renderer.isContextLost()) return;
     // 显卡上下文丢过：程序没了，重新编译
-    if (this.program && !this.renderer.hasPreview) {
+    if (this.program && !this.renderer.hasPreview(this.slot)) {
       this.dropBatches();
       this.program = null;
       this.report();
@@ -216,9 +223,10 @@ export class Previews {
   /** 大预览已经编好同一份代码、并且停手半秒以后才编译 */
   private compileIfSettled(now: number): void {
     const { wanted, renderer } = this;
-    if (!wanted || this.fresh || now - wanted.since < SETTLE_MS) return;
+    if (!wanted || this.fresh) return;
     if (this.compiling?.source === wanted.source || this.failed?.source === wanted.source) return;
-    if (renderer.compiled?.source !== wanted.source) return;
+    if (this.options.single) return void this.compile(wanted.source, wanted.skeleton);
+    if (now - wanted.since < SETTLE_MS || renderer.compiled?.source !== wanted.source) return;
     // 大预览编得久的时候，编完时早就过了半秒，但可能还在打字、拖滑条
     if (this.options.getSource() !== wanted.source) return;
     void this.compile(wanted.source, wanted.skeleton);
@@ -233,18 +241,19 @@ export class Previews {
       this.failed = { source, problem };
       this.report();
     };
-    if (!renderer.canPreview) return fail("显卡不支持浮点渲染，节点里没有图");
+    if (!renderer.canPreview) return fail("显卡不支持浮点渲染，画不出中间的值");
 
-    let targets = probeTargets(skeleton);
+    const { single } = this.options;
+    let targets = single ? [single] : probeTargets(skeleton);
     for (let round = 1; ; round++) {
-      const code = buildPreviewSource(source, skeleton, targets, renderer.compiled!.alpha);
-      const diagnostics = await renderer.compilePreview(code.code, code.uniform);
+      const code = buildPreviewSource(source, skeleton, targets, renderer.compiled?.alpha ?? "opaque");
+      const diagnostics = await renderer.compilePreview(this.slot, code.code, code.uniform);
       if (this.compiling !== job) return;
       // 显卡上下文丢了：恢复后重来
       if (!diagnostics) return void (this.compiling = null);
       const errors = diagnostics.filter((d) => d.severity === "error");
       if (!errors.length) break;
-      if (!targets.length) return fail(`节点预览编译失败：${errors[0].message}`);
+      if (!targets.length) return fail(single ? `代码编译不过，改好以后再双击。${errors[0].message}` : `节点预览编译失败：${errors[0].message}`);
       targets = round < MAX_ROUNDS ? withoutBroken(source, targets, errors.map((d) => d.line)) : [];
     }
     this.compiling = null;
@@ -268,10 +277,10 @@ export class Previews {
     if (now - this.clockAt >= REFRESH_MS) {
       this.clockAt = now;
       const { width, height } = renderer.size;
-      this.options.onClock(renderer.getTime(), width, height);
+      this.options.onClock?.(renderer.getTime(), width, height);
     }
     if (!program || !this.fresh) return;
-    const inputs = renderer.previewInputs();
+    const inputs = renderer.previewInputs(this.slot);
     if (inputs !== this.inputs) {
       this.inputs = inputs;
       this.inputsChangedAt = now;
@@ -315,7 +324,7 @@ export class Previews {
       state.inFlight = true;
     }
     if (!jobs.length) return;
-    const ticket = renderer.drawPreviews(jobs);
+    const ticket = renderer.drawPreviews(this.slot, jobs);
     if (ticket) this.batches.push({ ...batch, ticket });
     else for (const { state } of batch.items) state.inFlight = false;
   }

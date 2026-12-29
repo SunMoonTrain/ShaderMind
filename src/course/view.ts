@@ -12,6 +12,7 @@ import { copyFile, createDir, pathExists, writeTextFile } from "../config";
 import { createEditor, type CursorInfo, type EditorHandle } from "../editor";
 import { lockedEditing } from "../editor/locks";
 import type { FormulaTarget } from "../formula/view";
+import { peekWith } from "../peek";
 import type { AlphaMode, ShaderDiagnostic } from "../glsl";
 import { CHANNEL_COUNT, Clock, Renderer } from "../renderer";
 import type { EditorSettings } from "../settings";
@@ -328,6 +329,7 @@ export class CourseView {
       settings: host.settings(),
       onChange: (source, live) => this.onEdit(source, live !== null),
       onCursor: (info) => host.onCursor(info),
+      peek: peekWith(this.preview),
     });
 
     // 公式视图只看编辑器里的代码，探针画在预览上；「检查」判的还是编辑器里的代码，不受探针影响

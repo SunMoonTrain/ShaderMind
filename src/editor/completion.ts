@@ -20,6 +20,7 @@ import {
   lookupSymbol,
   type SymbolDoc,
 } from "./glsl-data";
+import { opensPeek, peekShown } from "./peek";
 
 // ------------------------------------------------------------------ 签名着色
 
@@ -265,6 +266,7 @@ export function glslCompletionSource(context: CompletionContext): CompletionResu
 
 export const glslHover = hoverTooltip(
   (view, pos, side) => {
+    if (peekShown(view.state)) return null;
     const line = view.state.doc.lineAt(pos);
     let start = pos;
     let end = pos;
@@ -293,5 +295,5 @@ export const glslHover = hoverTooltip(
     const content = dom;
     return { pos: start, end, above: true, create: () => ({ dom: content }) };
   },
-  { hoverTime: 350 },
+  { hoverTime: 350, hideOn: (tr) => opensPeek(tr.effects) },
 );

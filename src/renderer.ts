@@ -69,6 +69,21 @@ interface ProgramSource {
   extra?: string;
 }
 
+/** 节点预览各用各的程序和纹理：公式视图的依赖图，双击变量弹出的悬浮窗。两边能同时开着 */
+export type PreviewSlot = "graph" | "peek";
+
+interface PreviewState {
+  program: LinkedProgram | null;
+  generation: number;
+  texture: WebGLTexture | null;
+  framebuffer: WebGLFramebuffer | null;
+  size: [number, number];
+  /** 用完了、下一批还能用的读回缓冲 */
+  buffers: WebGLBuffer[];
+}
+
+const newPreviewState = (generation = 0): PreviewState => ({ program: null, generation, texture: null, framebuffer: null, size: [0, 0], buffers: [] });
+
 /** 节点预览要画的一张小图：画第几个量，多大 */
 export interface PreviewJob {
   index: number;
@@ -167,13 +182,7 @@ export class Renderer {
   /** 数值每变一次加一：编译期间又拖过的话，编好的代码已经旧了，画面留在 knob 上 */
   private knobVersion = 0;
   /** 公式视图的节点预览：另一份程序，画进自己的浮点纹理，不影响画布。上下文丢了就没了，由公式视图重新编译 */
-  private preview: LinkedProgram | null = null;
-  private previewGeneration = 0;
-  private previewTexture: WebGLTexture | null = null;
-  private previewFramebuffer: WebGLFramebuffer | null = null;
-  private previewSize: [number, number] = [0, 0];
-  /** 用完了、下一批还能用的读回缓冲 */
-  private previewBuffers: WebGLBuffer[] = [];
+  private readonly previews: Record<PreviewSlot, PreviewState> = { graph: newPreviewState(), peek: newPreviewState() };
   /** 纹理或采样方式每变一次加一 */
   private channelVersion = 0;
   private lastDt = 0;
@@ -289,11 +298,8 @@ export class Renderer {
     this.knob = null;
     this.nextKnob = null;
     this.knobShown = false;
-    this.preview = null;
-    this.previewGeneration++;
-    this.previewTexture = null;
-    this.previewFramebuffer = null;
-    this.previewBuffers = [];
+    // 正在编的也作废：号要接着往上数
+    for (const slot of ["graph", "peek"] as const) this.previews[slot] = newPreviewState(this.previews[slot].generation + 1);
     for (const channel of this.channels) channel.texture = null;
   }
 
@@ -597,45 +603,42 @@ export class Renderer {
   }
 
   /** 编译好的节点预览还在不在：显卡上下文丢过就没了，要重新编译 */
-  get hasPreview(): boolean {
-    return this.preview !== null;
+  hasPreview(slot: PreviewSlot): boolean {
+    return this.previews[slot].program !== null;
   }
 
   /**
    * 在后台编译节点预览用的代码（见 formula/probe.ts 的 buildPreviewSource），编好就换上。返回诊断，空的是成功；
    * 编完之前又发起一次、clearPreview 过或者显卡上下文丢了，返回 null。
    */
-  async compilePreview(source: string, indexUniform: string): Promise<ShaderDiagnostic[] | null> {
-    const generation = ++this.previewGeneration;
+  async compilePreview(slot: PreviewSlot, source: string, indexUniform: string): Promise<ShaderDiagnostic[] | null> {
+    const generation = ++this.previews[slot].generation;
     const pending = this.startLink(source, "opaque");
-    if (!pending || !(await this.whenLinked(pending, () => generation === this.previewGeneration))) return null;
+    if (!pending || !(await this.whenLinked(pending, () => generation === this.previews[slot].generation))) return null;
     const linked = this.finishLink(pending, indexUniform);
     if (!linked || Array.isArray(linked)) return linked;
-    if (this.preview) this.gl.deleteProgram(this.preview.program);
-    this.preview = linked;
+    const preview = this.previews[slot];
+    if (preview.program) this.gl.deleteProgram(preview.program.program);
+    preview.program = linked;
     return [];
   }
 
   /** 不要节点预览了：程序、纹理、缓冲都还给显卡 */
-  clearPreview(): void {
-    this.previewGeneration++;
+  clearPreview(slot: PreviewSlot): void {
     const gl = this.gl;
-    if (this.preview) gl.deleteProgram(this.preview.program);
-    gl.deleteFramebuffer(this.previewFramebuffer);
-    gl.deleteTexture(this.previewTexture);
-    for (const buffer of this.previewBuffers) gl.deleteBuffer(buffer);
-    this.preview = null;
-    this.previewFramebuffer = null;
-    this.previewTexture = null;
-    this.previewSize = [0, 0];
-    this.previewBuffers = [];
+    const { program, framebuffer, texture, buffers, generation } = this.previews[slot];
+    if (program) gl.deleteProgram(program.program);
+    gl.deleteFramebuffer(framebuffer);
+    gl.deleteTexture(texture);
+    for (const buffer of buffers) gl.deleteBuffer(buffer);
+    this.previews[slot] = newPreviewState(generation + 1);
   }
 
   /**
    * 节点预览用到的输入现在是什么样：没变就不用重画。只看代码真的用到的，不随时间变的 shader 播放时也不会白画
    */
-  previewInputs(): string {
-    const u = this.preview?.uniforms;
+  previewInputs(slot: PreviewSlot): string {
+    const u = this.previews[slot].program?.uniforms;
     if (!u) return "";
     const { elapsed, frameIndex, paused } = this.clock;
     return [
@@ -654,27 +657,29 @@ export class Renderer {
    * 按大预览现在的尺寸、时间、鼠标、纹理画一批小图，发起读回，不等显卡。没编译好、画不了时返回 null。
    * 小图从上到下叠在一张浮点纹理里，一次读回：Direct3D 上一个缓冲里分几次读，后一次会等前一次读完
    */
-  drawPreviews(jobs: PreviewJob[]): PreviewTicket | null {
+  drawPreviews(slot: PreviewSlot, jobs: PreviewJob[]): PreviewTicket | null {
     const gl = this.gl;
-    if (!this.preview || !jobs.length || gl.isContextLost()) return null;
+    const preview = this.previews[slot];
+    const { program } = preview;
+    if (!program || !jobs.length || gl.isContextLost()) return null;
     const width = Math.max(...jobs.map((job) => job.width));
     const height = jobs.reduce((sum, job) => sum + job.height, 0);
-    if (!this.previewReserve(width, height)) return null;
+    if (!this.previewReserve(preview, width, height)) return null;
 
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.previewFramebuffer);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, preview.framebuffer);
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
-    gl.useProgram(this.preview.program);
-    this.bindInputs(this.preview.uniforms, this.canvas.width, this.canvas.height, this.lastDt);
+    gl.useProgram(program.program);
+    this.bindInputs(program.uniforms, this.canvas.width, this.canvas.height, this.lastDt);
     let y = 0;
     for (const job of jobs) {
       gl.viewport(0, y, job.width, job.height);
-      gl.uniform1i(this.preview.extra, job.index);
+      gl.uniform1i(program.extra, job.index);
       gl.drawArrays(gl.TRIANGLES, 0, 3);
       y += job.height;
     }
 
-    const buffer = this.previewBuffers.pop() ?? gl.createBuffer();
+    const buffer = preview.buffers.pop() ?? gl.createBuffer();
     gl.bindBuffer(gl.PIXEL_PACK_BUFFER, buffer);
     gl.bufferData(gl.PIXEL_PACK_BUFFER, width * height * 16, gl.STREAM_READ);
     gl.readPixels(0, 0, width, height, gl.RGBA, gl.FLOAT, 0);
@@ -682,29 +687,29 @@ export class Renderer {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
     gl.flush();
-    return this.previewTicket(jobs, width, height, buffer, fence);
+    return this.previewTicket(preview, jobs, width, height, buffer, fence);
   }
 
   /** 准备好至少这么大的浮点纹理 */
-  private previewReserve(width: number, height: number): boolean {
+  private previewReserve(preview: PreviewState, width: number, height: number): boolean {
     const gl = this.gl;
-    const [w, h] = this.previewSize;
-    if (this.previewFramebuffer && w >= width && h >= height) return true;
+    const [w, h] = preview.size;
+    if (preview.framebuffer && w >= width && h >= height) return true;
     if (!gl.getExtension("EXT_color_buffer_float")) return false;
-    gl.deleteTexture(this.previewTexture);
-    this.previewFramebuffer ??= gl.createFramebuffer();
-    this.previewTexture = gl.createTexture();
-    this.previewSize = [Math.max(w, width), Math.max(h, height)];
-    gl.bindTexture(gl.TEXTURE_2D, this.previewTexture);
-    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA32F, ...this.previewSize);
+    gl.deleteTexture(preview.texture);
+    preview.framebuffer ??= gl.createFramebuffer();
+    preview.texture = gl.createTexture();
+    preview.size = [Math.max(w, width), Math.max(h, height)];
+    gl.bindTexture(gl.TEXTURE_2D, preview.texture);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA32F, ...preview.size);
     gl.bindTexture(gl.TEXTURE_2D, null);
-    gl.bindFramebuffer(gl.FRAMEBUFFER, this.previewFramebuffer);
-    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.previewTexture, 0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, preview.framebuffer);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, preview.texture, 0);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     return true;
   }
 
-  private previewTicket(jobs: PreviewJob[], width: number, height: number, buffer: WebGLBuffer | null, fence: WebGLSync | null): PreviewTicket {
+  private previewTicket(preview: PreviewState, jobs: PreviewJob[], width: number, height: number, buffer: WebGLBuffer | null, fence: WebGLSync | null): PreviewTicket {
     const gl = this.gl;
     const epoch = this.contextEpoch;
     const alive = () => epoch === this.contextEpoch && !gl.isContextLost();
@@ -714,7 +719,7 @@ export class Renderer {
       if (open && alive()) {
         gl.deleteSync(fence);
         // 预览拆掉以后才读完的，缓冲不留着
-        if (this.previewFramebuffer) this.previewBuffers.push(buffer!);
+        if (Object.values(this.previews).includes(preview)) preview.buffers.push(buffer!);
         else gl.deleteBuffer(buffer);
       }
       open = false;
@@ -893,7 +898,8 @@ export class Renderer {
     if (this.probe) gl.deleteProgram(this.probe.program);
     if (this.knob) gl.deleteProgram(this.knob.program);
     if (this.nextKnob) gl.deleteProgram(this.nextKnob.program);
-    this.clearPreview();
+    this.clearPreview("graph");
+    this.clearPreview("peek");
     this.program = null;
     this.uniforms = null;
     this.probe = null;
