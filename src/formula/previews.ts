@@ -34,6 +34,8 @@ export interface PreviewRequest {
   width: number;
   height: number;
   value?: boolean;
+  /** 界面上还不是这个量的图：输入没变、以前画过，也要再画一次 */
+  redraw?: boolean;
 }
 
 /** 画好的一帧 */
@@ -150,6 +152,12 @@ export class Previews {
   paintOf(key: string): Paint | null {
     const state = this.fresh ? this.states.get(key) : undefined;
     return state && state.drawnAt > 0 ? state.tracker.paint : null;
+  }
+
+  /** 这个量画不画得出来：编好的代码里没有它（编不过被剔掉了）、整份都编不出来时是 false；还在编的时候先当画得出来 */
+  canDraw(key: string): boolean {
+    if (this.fresh) return this.program!.targets.has(key);
+    return !this.failed || this.failed.source !== this.wanted?.source;
   }
 
   dispose(): void {
@@ -284,7 +292,7 @@ export class Previews {
       if (!state) this.states.set(request.key, (state = { tracker: new RangeTracker(type), type, drawnAt: 0, inputs: "", inFlight: false }));
       if (state.inFlight || (state.drawnAt && now - state.drawnAt < REFRESH_MS)) continue;
       const signature = `${request.width}x${request.height} ${inputs}`;
-      if (state.inputs === signature && state.drawnAt > this.inputsChangedAt + RANGE_SETTLE_MS) continue;
+      if (!request.redraw && state.inputs === signature && state.drawnAt > this.inputsChangedAt + RANGE_SETTLE_MS) continue;
       due.push({ request, state, signature });
     }
     // 等得最久的先画，看得见的太多时就是轮流；第一个（正在探的）总是先画，大预览的配色靠它

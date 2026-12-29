@@ -150,7 +150,11 @@ export class FormulaView {
       getSource: () => this.target.getSource(),
       requests: () => this.previewRequests(),
       onFrame: (frame) => this.onPreview(frame),
-      onState: (fresh, problem) => this.panel.setPreviewState(fresh, problem),
+      onState: (fresh, problem) => {
+        this.panel.setPreviewState(fresh, problem);
+        // 编好了才知道正在探的量画不画得出来
+        if (this.probe) this.renderProbe();
+      },
       onClock: (time, width, height) => this.panel.setClock(time, width, height),
     });
     this.previews.setRunning(true);
@@ -377,7 +381,8 @@ export class FormulaView {
     this.badgeLabel.textContent = probe ? `探针：${probe.label}${probe.error ? " 编译失败，显示的是原画面" : probe.slow ? "，正在编译…" : probe.value !== null ? ` = ${probe.value}` : ""}` : "";
     this.badgeError.hidden = !probe?.error;
     this.badgeError.textContent = probe?.error ?? "";
-    this.panel.setProbe(probe?.key ?? null, !!probe?.error);
+    const problem = !probe || this.previews.canDraw(probe.key) ? null : probe.error ? `编译失败：${probe.error}` : "在这里画不出来，请看预览";
+    this.panel.setProbe(probe && { key: probe.key, label: probe.label, problem }, !!probe?.error);
   }
 
   /** 退出探针，回到原画面。没有在探针状态时返回 false，按键继续交给别的功能 */

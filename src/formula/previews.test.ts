@@ -142,6 +142,8 @@ describe("什么时候编译", () => {
     expect(renderer.codes[1]).toContain(", a);");
     expect(renderer.codes[1]).not.toContain(", b);");
     expect(states.at(-1)).toEqual([true, null]);
+    expect(previews.canDraw("a#1")).toBe(true);
+    expect(previews.canDraw("b#1")).toBe(false);
   });
 
   it("怎么都编不过：说明原因，不反复试", async () => {
@@ -150,6 +152,7 @@ describe("什么时候编译", () => {
     previews.setSource(parse(SOURCE));
     await run(3000);
     expect(states.at(-1)).toEqual([false, "节点预览编译失败：坏了"]);
+    expect(previews.canDraw("a#1")).toBe(false);
     expect(renderer.codes.length).toBeLessThanOrEqual(5);
   });
 
@@ -180,6 +183,20 @@ describe("画哪些、多久画一次", () => {
     await run(200);
     expect(renderer.drawn.length).toBeGreaterThan(settled);
     expect(frames[0].image).toMatchObject({ width: 40, height: 20 });
+  });
+
+  it("界面说图还不是这个量的：输入没变也再画，画到了就停", async () => {
+    const { renderer, previews, requests } = setup();
+    previews.setSource(parse(SOURCE));
+    await run(3000);
+    const settled = renderer.drawn.length;
+    requests[0].redraw = true;
+    await run(150);
+    expect(renderer.drawn.length).toBeGreaterThan(settled);
+    requests[0].redraw = false;
+    const again = renderer.drawn.length;
+    await run(1000);
+    expect(renderer.drawn).toHaveLength(again);
   });
 
   it("太多时轮流画：每一个都轮得到，正在探的（第一个）优先", async () => {

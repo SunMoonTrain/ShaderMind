@@ -1,7 +1,7 @@
 import { rowProbe, type AssignRow, type Graph, type GraphNode, type ProbeTarget, type Row } from "../formula/model";
 import type { PreviewFrame, PreviewRequest } from "../formula/previews";
 import { FORMULA_WINDOW, type FormulaDetail, type FormulaRect, type FormulaTab } from "../settings";
-import { FormulaGraph } from "./formula-graph";
+import { FormulaGraph, type ShownProbe } from "./formula-graph";
 import { icon } from "./icons";
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] {
@@ -58,7 +58,7 @@ export class FormulaPanel {
   private tab: FormulaTab;
   private assignCount = 0;
   private activeId: number | null = null;
-  private probeKey: string | null = null;
+  private probe: ShownProbe | null = null;
   private hintTimer = 0;
   private parseStatus = { text: "", detail: "", warn: false };
   private previewProblem: string | null = null;
@@ -314,7 +314,7 @@ export class FormulaPanel {
   private probeButton(target: ProbeTarget, hint = "在预览里画出这个量（再点一次或按 Esc 退出）"): HTMLElement {
     const button = el("button", "formula-probe", "探针");
     button.dataset.key = target.key;
-    button.classList.toggle("on", target.key === this.probeKey);
+    button.classList.toggle("on", target.key === this.probe?.key);
     if (target.blocked) {
       // 不用 disabled：禁用的按钮点了没有任何反应，也就看不到提示
       button.classList.add("blocked");
@@ -353,17 +353,17 @@ export class FormulaPanel {
   }
 
   /** 正在看哪一个版本：对应的按钮点亮 */
-  setProbe(key: string | null, failed = false): void {
-    this.probeKey = key;
+  setProbe(probe: ShownProbe | null, failed = false): void {
+    this.probe = probe;
     this.root.classList.toggle("probe-failed", failed);
     this.syncProbe();
   }
 
   private syncProbe(): void {
     this.root.querySelectorAll<HTMLElement>(".formula-probe").forEach((button) => {
-      button.classList.toggle("on", button.dataset.key === this.probeKey);
+      button.classList.toggle("on", button.dataset.key === this.probe?.key);
     });
-    this.graph.setProbe(this.probeKey);
+    this.graph.setProbe(this.probe);
   }
 
   destroy(): void {

@@ -88,8 +88,17 @@ interface Picture {
 
 const newPicture = (): Picture => ({ canvas: el("canvas"), drawn: false, text: "" });
 
-const PROBE_HINT = "在预览里画出这个量（再点一次或按 Esc 退出）。开着时点别的盒子，探针跟过去";
-const SUM_PROBE_HINT = "在预览里画出加到这一项为止的结果（再点一次或按 Esc 退出）";
+const PROBE_HINT = "在上面的大图和预览里画出这个量（再点一次或按 Esc 退出）。开着时点别的盒子，探针跟过去";
+const SUM_PROBE_HINT = "在上面的大图和预览里画出加到这一项为止的结果（再点一次或按 Esc 退出）";
+
+/** 正在看的探针 */
+export interface ShownProbe {
+  key: string;
+  /** 大图角标上的名字 */
+  label: string;
+  /** 大图画不出这个量的原因；画得出来是 null */
+  problem: string | null;
+}
 
 export interface FormulaGraphOptions {
   renderTex(target: HTMLElement, tex: string): void;
@@ -154,7 +163,7 @@ export class FormulaGraph {
   private selected: string | null = null;
   /** 鼠标指着的盒子：指着的时候只亮它的线，挪开了换回选中的 */
   private hovered: string | null = null;
-  private probeKey: string | null = null;
+  private probe: ShownProbe | null = null;
   private view = { x: 0, y: 0, scale: 1 };
   /** 用户自己拖过或缩放过：之后面板大小变了也不再自动摆放 */
   private touched = false;
@@ -167,7 +176,15 @@ export class FormulaGraph {
   private viewport = { width: 0, height: 0 };
   private detailSize = { width: 0, height: 0 };
   private readonly detailPicture = newPicture();
+  /** 大图现在画着的是哪个量；null：还没画，或者是小图垫着的 */
+  private detailShown: string | null = null;
+  /** 大图那一整条：探针开着时停在面板顶上，下面的公式滚到哪都看得见图 */
+  private readonly detailStage = el("div", "graph-detail-stage");
   private readonly detailFrame = el("div", "graph-detail-picture");
+  /** 大图画的是探针时，左上角写明是哪个量。跟着那一整条靠左，图很窄时不会把图盖住 */
+  private readonly detailBadge = el("div", "graph-detail-badge");
+  private readonly detailBadgeLabel = el("div");
+  private readonly detailBadgeRange = el("div");
   private readonly detailNumber = el("div", "graph-detail-number");
   private readonly detailRange = el("div", "graph-detail-range");
   /** 大图的宽高比：和大预览一样 */
@@ -207,7 +224,9 @@ export class FormulaGraph {
 
     this.canvas.append(this.surface, this.message);
     this.detail = el("div", "graph-detail");
+    this.detailBadge.append(this.detailBadgeLabel, this.detailBadgeRange);
     this.detailFrame.append(this.detailPicture.canvas, this.detailNumber);
+    this.detailStage.append(this.detailFrame, this.detailBadge);
     this.divider = el("div", "graph-divider");
     this.divider.title = "拖动调整内容面板的大小，双击恢复默认";
     this.root.append(this.canvas, this.detail, this.divider);
@@ -316,14 +335,62 @@ export class FormulaGraph {
     this.syncProbing();
   }
 
-  /** 正在看哪个探针：盒子上标出来 */
-  setProbe(key: string | null): void {
-    this.probeKey = key;
+  /** 正在看哪个探针：盒子上标出来，是选中的盒子里的就画在大图上 */
+  setProbe(probe: ShownProbe | null): void {
+    const started = probe !== null && probe.key !== this.probe?.key;
+    this.probe = probe;
     this.syncProbing();
+    this.syncDetailProbe();
+    if (started) this.uncoverProbe();
+  }
+
+  /** 大图画哪个量：正在探的是这个盒子里的就画它，不然画盒子最终的值 */
+  private get detailKey(): string | null {
+    const node = this.selected === null ? undefined : this.nodes.get(this.selected);
+    if (!node) return null;
+    const { probe } = this;
+    if (probe && !probe.problem && this.owns(node, probe.key)) return probe.key;
+    return previewOf(node)?.key ?? null;
+  }
+
+  private owns(node: GraphNode, key: string): boolean {
+    return key === OUTPUT_KEY ? node.kind === "output" : nodeProbes(node).some((probe) => probe.site && probe.key === key);
+  }
+
+  /** 大图的角标、下面的范围跟着探针走 */
+  private syncDetailProbe(): void {
+    const { probe, detailKey: key } = this;
+    const node = this.selected === null ? undefined : this.nodes.get(this.selected);
+    const probing = key !== null && key === probe?.key;
+    const failed = !!probe?.problem && !!node && this.owns(node, probe.key);
+    this.detailStage.classList.toggle("probing", probing);
+    this.detailBadge.hidden = !probing && !failed;
+    this.detailBadge.classList.toggle("failed", failed);
+    setText(this.detailBadgeLabel, probe ? `探针：${probe.label}${failed ? ` ${probe.problem}` : ""}` : "");
+    // 换成了中间的量：范围写在角标上，下面盒子自己的范围藏起来但占着地方，不然按钮会在鼠标底下挪走
+    const foreign = !!node && key !== (previewOf(node)?.key ?? null);
+    this.detailRange.classList.toggle("covered", foreign);
+    this.detailBadgeRange.hidden = !foreign || this.detailShown !== key;
+    // 新的图还没画好：旧图先留着，一直等不到才变淡
+    this.detailFrame.classList.toggle("waiting", this.detailShown !== null && this.detailShown !== key);
+    if (key === null && this.detailPicture.drawn) {
+      this.detailShown = null;
+      this.detailPicture.drawn = false;
+      this.placeDetail();
+    }
+  }
+
+  /** 大图停到面板顶上时，不能盖住刚点的按钮 */
+  private uncoverProbe(): void {
+    if (!this.detailStage.classList.contains("probing")) return;
+    const button = this.detail.querySelector(".formula-probe.on");
+    if (!button) return;
+    const covered = this.detailStage.getBoundingClientRect().bottom - button.getBoundingClientRect().top;
+    if (covered > 0) this.detail.scrollTop -= covered;
   }
 
   private syncProbing(): void {
-    const key = this.probeKey;
+    const key = this.probe?.key ?? null;
     const owner =
       key === null ? undefined : this.graph?.nodes.find((node) => (key === OUTPUT_KEY ? node.kind === "output" : nodeProbes(node).some((probe) => probe.key === key)));
     this.content.querySelectorAll<SVGGElement>("[data-id]").forEach((group) => {
@@ -547,14 +614,16 @@ export class FormulaGraph {
       this.settleCell();
     }
     const requests: PreviewRequest[] = [];
+    const big = this.detailSize.height >= 1 ? this.detailKey : null;
+    if (big !== null) {
+      const { width, height } = this.detailSize;
+      const pixels = Math.min(window.devicePixelRatio || 1, Math.sqrt(DETAIL_PIXELS / (width * height)));
+      requests.push({ key: big, width: width * pixels, height: height * pixels, redraw: this.detailShown !== big });
+    }
     for (const node of graph.nodes) {
       const preview = previewOf(node);
-      if (!preview) continue;
-      if (node.id === this.selected && this.detailSize.height >= 1) {
-        const pixels = Math.min(window.devicePixelRatio || 1, Math.sqrt(DETAIL_PIXELS / (this.detailSize.width * this.detailSize.height)));
-        requests.push({ key: preview.key, width: this.detailSize.width * pixels, height: this.detailSize.height * pixels });
-        continue;
-      }
+      // 大图画着的量，小图用同一帧
+      if (!preview || preview.key === big) continue;
       const place = layout.nodes.get(node.id)!;
       const [left, top] = [x + place.x * scale, y + place.y * scale];
       if (left > this.viewport.width || top > this.viewport.height || left + place.width * scale < 0 || top + place.height * scale < 0) continue;
@@ -565,6 +634,7 @@ export class FormulaGraph {
   }
 
   showPreview(frame: PreviewFrame): void {
+    const text = frame.type === "output" ? "" : !frame.stats.reached ? NOT_REACHED : (sameText(frame.stats, frame.paint) ?? "");
     for (const node of this.previewNodes.get(frame.key) ?? []) {
       if (node.layer < 0) {
         // 选中或者正在探的时候画了整张图，值从统计里拿；vec4 的第四个分量统计里没有，留着上一次的
@@ -573,19 +643,26 @@ export class FormulaGraph {
         else if (!frame.stats.reached) this.setValue(node.id, NOT_REACHED);
       }
       if (!frame.image) continue;
-      const text = frame.type === "output" ? "" : !frame.stats.reached ? NOT_REACHED : (sameText(frame.stats, frame.paint) ?? "");
       const picture = this.pictures.get(node.id);
       if (picture) {
         drawInto(picture, frame.image, text);
         const number = this.groupOf(node.id)?.querySelector<SVGTextElement>(".graph-number");
         if (number) this.placePicture(picture, number);
       }
-      if (node.id === this.selected) {
-        drawInto(this.detailPicture, frame.image, text);
-        this.detailRange.replaceChildren(...describe(frame.stats, frame.type).map((line) => el("div", "", line)));
-        this.placeDetail();
-      }
+      if (node.id === this.selected) this.writeRange(this.detailRange, frame);
     }
+    if (!frame.image || frame.key !== this.detailKey) return;
+    drawInto(this.detailPicture, frame.image, text);
+    this.writeRange(this.detailBadgeRange, frame);
+    if (this.detailShown !== frame.key) {
+      this.detailShown = frame.key;
+      this.syncDetailProbe();
+    }
+    this.placeDetail();
+  }
+
+  private writeRange(target: HTMLElement, frame: PreviewFrame): void {
+    target.replaceChildren(...describe(frame.stats, frame.type).map((line) => el("div", "", line)));
   }
 
   private groupOf(id: string): SVGGElement | null {
@@ -632,6 +709,7 @@ export class FormulaGraph {
   /** 换了选中的节点：大图先用小图垫着，不留着上一个节点的 */
   private resetDetail(node: GraphNode): void {
     const small = this.pictures.get(node.id);
+    this.detailShown = null;
     this.detailPicture.drawn = false;
     this.detailPicture.text = "";
     this.detailRange.replaceChildren();
@@ -791,6 +869,7 @@ export class FormulaGraph {
     if (changed) this.resetDetail(node);
     this.syncHighlight(node);
     this.renderDetail(node);
+    this.syncDetailProbe();
     if (reveal) this.reveal(id);
   }
 
@@ -857,7 +936,9 @@ export class FormulaGraph {
     head.append(el("span", "graph-detail-name", node.label));
     if (node.type) head.append(el("code", "graph-detail-type", node.type));
     head.append(el("span", "graph-detail-kind", KIND_NAMES[node.kind]));
-    const parts: HTMLElement[] = previewOf(node) ? [this.detailFrame, this.detailRange, head] : [head];
+    // 盒子自己没有图、里面有能探的量时也放着：点了探针才显示
+    const pictured = previewOf(node) || nodeProbes(node).some((probe) => probe.site);
+    const parts: HTMLElement[] = pictured ? [this.detailStage, this.detailRange, head] : [head];
 
     if (node.kind === "builtin") parts.push(this.builtinInfo(node));
     parts.push(...node.notes.map((note) => this.noteEl(note)));

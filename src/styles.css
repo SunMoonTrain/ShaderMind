@@ -1358,12 +1358,37 @@ button.explorer-row.active:hover { background: color-mix(in srgb, var(--accent) 
 .graph-picture .graph-flow { text-anchor: start; font-size: 11px; }
 /* 代码改了，图还是旧的：变淡，等新的。解析失败时整张图已经变淡了，不再叠一层 */
 .formula-panel:not(.stale) .previews-stale :is(.graph-picture, .graph-value, .graph-detail-picture, .graph-detail-range) { opacity: .35; }
-.graph-detail-picture { position: relative; margin: 0 auto var(--space-6); }
+/* 探针开着时大图停在面板顶上。左右撑满：图比面板窄时，两边不能露出滚上去的公式 */
+.graph-detail-stage { position: relative; margin: calc(-1 * var(--space-8)) calc(-1 * var(--space-10)) 0; padding: var(--space-8) var(--space-10) 0; }
+.graph-detail-stage.probing { position: sticky; z-index: 1; top: calc(-1 * var(--space-8)); background: var(--bg-card); }
+.graph-detail-picture { position: relative; margin: 0 auto; }
+.graph-detail-stage::after { content: ""; display: block; height: var(--space-6); }
+.graph-detail-picture[hidden] ~ .graph-detail-badge, .graph-detail-stage:has(> .graph-detail-picture[hidden])::after { display: none; }
+.graph-detail-picture canvas, .graph-detail-number { transition: opacity .1s; }
+.graph-detail-picture.waiting :is(canvas, .graph-detail-number) { opacity: .35; transition-delay: .3s; }
 .graph-detail-picture[hidden] { display: none; }
 .graph-detail-picture canvas { display: block; width: 100%; height: 100%; border-radius: var(--radius-sm); }
 .graph-detail-number { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-family: var(--font-mono); font-weight: 600; color: #f2f2f2; text-shadow: 0 0 4px rgb(0 0 0 / .8); white-space: nowrap; }
 .graph-detail-range { margin-bottom: var(--space-6); font-size: var(--fs-secondary); font-variant-numeric: tabular-nums; color: var(--text-secondary); }
 .graph-detail-range:empty { display: none; }
+.graph-detail-range.covered { visibility: hidden; }
+.graph-detail-badge {
+  position: absolute;
+  top: calc(var(--space-8) + var(--space-4));
+  left: calc(var(--space-10) + var(--space-4));
+  max-width: calc(100% - 2 * var(--space-10) - var(--space-8));
+  padding: var(--space-2) var(--space-6);
+  font-size: var(--fs-min);
+  font-variant-numeric: tabular-nums;
+  color: var(--overlay-fg);
+  background: var(--overlay-bg-strong);
+  border: 1px solid var(--accent);
+  border-radius: var(--radius-sm);
+  overflow-wrap: anywhere;
+  pointer-events: none;
+}
+.graph-detail-badge.failed { border-color: var(--error); }
+.graph-detail-badge[hidden], .graph-detail-badge > [hidden] { display: none; }
 .graph-detail { min-width: 0; min-height: 0; overflow: auto; padding: var(--space-8) var(--space-10) var(--space-12); font-size: var(--fs-secondary); container-type: inline-size; }
 /* 面板窄时比逐行页签小一点：折行时行尾的运算符要留在面板里，看不见 + 会读成相乘。面板宽时放大，这里的主角是公式。
    跟着宽度慢慢放大，不一下跳上去：不然拖宽一点反而多折一行 */
