@@ -111,7 +111,7 @@ export function showPeek(host: HTMLElement, word: PeekWord, renderer: Renderer):
     previews = new Previews(renderer, {
       single: target,
       getSource: () => word.source,
-      requests: () => [{ key: target.key, width: width * ratio, height: height * ratio }],
+      requests: () => [{ key: target.key, width: width * ratio, height: height * ratio, focus: true }],
       onFrame,
       onState: (fresh, problem) => {
         if (closed) return;

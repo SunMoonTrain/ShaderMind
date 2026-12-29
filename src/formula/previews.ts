@@ -1,19 +1,19 @@
 import type { PreviewSlot, PreviewTicket, Renderer } from "../renderer";
 import { OUTPUT_KEY, probeTargets, type ProbeTarget, type Skeleton } from "./model";
 import { colorize, measure, RangeTracker, type FrameStats, type Paint, type PreviewType } from "./paint";
+import { Pace } from "./pace";
 import { alphaIndex, buildPreviewSource, OUTPUT_INDEX, targetLines } from "./probe";
 
 /** 停手这么久才编译预览版：打字时不和大预览抢 */
 const SETTLE_MS = 500;
-/** 每个节点最快多久刷新一次 */
-const REFRESH_MS = 100;
+/** iTime 这类灰标签多久换一次数：再快看不清 */
+const CLOCK_MS = 100;
 /** 输入不变以后还接着画这么久：范围收窄要时间，停在半路颜色就不对 */
 const RANGE_SETTLE_MS = 1200;
-/** 小图一共最多占大预览多少像素量；大预览还流畅时，每帧至少这么多张，但放大看的时候一张很大，总量另有上限 */
-const PIXEL_SHARE = 0.08;
-const SMOOTH_FPS = 50;
+/** 小图一共最多占大预览多少像素量：没有余量时、余量最多时。大预览还流畅时，每帧至少这么多张，但放大看的时候一张很大，总量另有上限 */
+const PIXEL_SHARE = [0.08, 0.16];
 const SMOOTH_CELLS = 4;
-const SMOOTH_PIXELS = 52_000;
+const SMOOTH_PIXELS = [52_000, 104_000];
 /**
  * 灰标签整个画面都是同一个数，本来一个像素就够；但它可能写在 if 里，只有一部分像素走得到，
  * 所以撒这么多乘这么多个点，哪个走到了就用哪个
@@ -21,8 +21,10 @@ const SMOOTH_PIXELS = 52_000;
 const VALUE_GRID = 16;
 /** 一张小图至少按这么多像素算：再小也要画一次 */
 const MIN_COST = 400;
-/** 同时在路上的批数：读回要等两三帧，只放一批的话会空等 */
-const MAX_IN_FLIGHT = 3;
+/** 同时在路上的批数：读回要等两三帧，只放一批的话会空等。没有余量时、有余量时 */
+const MAX_IN_FLIGHT = [3, 4];
+/** 同一个量同时在路上的张数：有余量时放两张，等上一张回来再画的话一秒到不了 30 次 */
+const MAX_SAME = [1, 2];
 /** 每帧花在统计和上色上的时间（毫秒） */
 const PAINT_BUDGET_MS = 4;
 /** 剔掉编译不过的量以后重编，最多几轮 */
@@ -36,6 +38,8 @@ export interface PreviewRequest {
   value?: boolean;
   /** 界面上还不是这个量的图：输入没变、以前画过，也要再画一次 */
   redraw?: boolean;
+  /** 正盯着看的那一张：大预览掉帧时最后才降它 */
+  focus?: boolean;
 }
 
 /** 画好的一帧 */
@@ -58,7 +62,7 @@ export interface PreviewsOptions {
   onFrame(frame: PreviewFrame): void;
   /** fresh：图对应的是现在的代码；为 false 时旧图留着、变淡。problem：预览版编译失败的原因 */
   onState(fresh: boolean, problem: string | null): void;
-  /** 时间和画布大小，大约每 REFRESH_MS 一次：iTime、iResolution 的灰标签显示它们 */
+  /** 时间和画布大小，大约每 CLOCK_MS 一次：iTime、iResolution 的灰标签显示它们 */
   onClock?(time: number, width: number, height: number): void;
   /**
    * 只画这一个量（双击变量弹出的悬浮窗）：不等停手、不等大预览编好，马上编译，和公式视图各用各的程序。
@@ -73,7 +77,7 @@ interface State {
   drawnAt: number;
   /** 上次画的时候输入是什么样、画多大 */
   inputs: string;
-  inFlight: boolean;
+  inFlight: number;
 }
 
 interface Batch {
@@ -115,8 +119,7 @@ export class Previews {
   private inputs = "";
   private inputsChangedAt = 0;
   private tokens = 0;
-  private lastFrame = 0;
-  private frameMs = 1000 / 60;
+  private readonly pace = new Pace();
   private clockAt = 0;
   private reported = "";
 
@@ -148,6 +151,7 @@ export class Previews {
   setRunning(running: boolean): void {
     if (running === this.running) return;
     this.running = running;
+    this.pace.restart();
     if (running) this.raf = requestAnimationFrame(this.tick);
     else {
       cancelAnimationFrame(this.raf);
@@ -189,7 +193,7 @@ export class Previews {
   private dropBatches(): void {
     for (const batch of this.batches) {
       batch.ticket.dispose();
-      for (const item of batch.items) item.state.inFlight = false;
+      for (const item of batch.items.slice(batch.done)) item.state.inFlight--;
     }
     this.batches = [];
   }
@@ -204,8 +208,7 @@ export class Previews {
 
   private readonly tick = (now: number): void => {
     this.raf = requestAnimationFrame(this.tick);
-    if (this.lastFrame) this.frameMs += (Math.min(now - this.lastFrame, 250) - this.frameMs) * 0.1;
-    this.lastFrame = now;
+    this.pace.frame(now);
     if (this.renderer.isContextLost()) return;
     // 显卡上下文丢过：程序没了，重新编译
     if (this.program && !this.renderer.hasPreview(this.slot)) {
@@ -213,9 +216,11 @@ export class Previews {
       this.program = null;
       this.report();
     }
+    const started = performance.now();
     this.collect(now);
     this.compileIfSettled(now);
     this.draw(now);
+    this.pace.work(performance.now() - started);
   };
 
   // ------------------------------------------------------------ 编译
@@ -274,7 +279,7 @@ export class Previews {
 
   private draw(now: number): void {
     const { renderer, program } = this;
-    if (now - this.clockAt >= REFRESH_MS) {
+    if (now - this.clockAt >= CLOCK_MS) {
       this.clockAt = now;
       const { width, height } = renderer.size;
       this.options.onClock?.(renderer.getTime(), width, height);
@@ -290,16 +295,19 @@ export class Previews {
     const requests = this.options.requests().filter((request) => program.targets.has(request.key));
     const cell = requests.find((request) => !request.value);
     const cellPixels = cell ? cell.width * cell.height : 0;
-    const income = Math.max(width * height * PIXEL_SHARE, this.frameMs < 1000 / SMOOTH_FPS ? Math.min(SMOOTH_CELLS * cellPixels, SMOOTH_PIXELS) : 0);
+    const { smooth, spare } = this.pace;
+    const between = ([low, high]: number[]) => low + (high - low) * spare;
+    const income = Math.max(width * height * between(PIXEL_SHARE), smooth ? Math.min(SMOOTH_CELLS * (1 + spare) * cellPixels, between(SMOOTH_PIXELS)) : 0);
     this.tokens = Math.min(this.tokens + income, income);
-    if (this.tokens <= 0 || this.batches.length >= MAX_IN_FLIGHT) return;
+    const roomy = spare > 0 ? 1 : 0;
+    if (this.tokens <= 0 || this.batches.length >= MAX_IN_FLIGHT[roomy]) return;
 
     const due: { request: PreviewRequest; state: State; signature: string }[] = [];
     for (const request of requests) {
       const { type } = program.targets.get(request.key)!;
       let state = this.states.get(request.key);
-      if (!state) this.states.set(request.key, (state = { tracker: new RangeTracker(type), type, drawnAt: 0, inputs: "", inFlight: false }));
-      if (state.inFlight || (state.drawnAt && now - state.drawnAt < REFRESH_MS)) continue;
+      if (!state) this.states.set(request.key, (state = { tracker: new RangeTracker(type), type, drawnAt: 0, inputs: "", inFlight: 0 }));
+      if (state.inFlight >= MAX_SAME[roomy] || (state.drawnAt && !this.pace.due(now - state.drawnAt, !!request.focus))) continue;
       const signature = `${request.width}x${request.height} ${inputs}`;
       if (!request.redraw && state.inputs === signature && state.drawnAt > this.inputsChangedAt + RANGE_SETTLE_MS) continue;
       due.push({ request, state, signature });
@@ -321,12 +329,12 @@ export class Previews {
       this.tokens -= Math.max(w * h, MIN_COST);
       state.drawnAt = now;
       state.inputs = signature;
-      state.inFlight = true;
+      state.inFlight++;
     }
     if (!jobs.length) return;
     const ticket = renderer.drawPreviews(this.slot, jobs);
     if (ticket) this.batches.push({ ...batch, ticket });
-    else for (const { state } of batch.items) state.inFlight = false;
+    else for (const { state } of batch.items) state.inFlight--;
   }
 
   /** 读回来的数值：算范围、上色，交给界面。这一帧时间用完了就下一帧接着 */
@@ -341,7 +349,7 @@ export class Previews {
         const item = batch.items[batch.done];
         const values = cells[batch.jobs[batch.done]];
         batch.done++;
-        item.state.inFlight = false;
+        item.state.inFlight--;
         const { tracker, type } = item.state;
         const stats = measure(values, type);
         let value: number[] | null = null;
@@ -359,7 +367,7 @@ export class Previews {
         }
         this.options.onFrame({ key: item.key, type, stats, paint: tracker.paint, image, value });
       }
-      for (const { state } of batch.items) state.inFlight = false;
+      for (const { state } of batch.items.slice(batch.done)) state.inFlight--;
       this.batches.shift();
     }
   }

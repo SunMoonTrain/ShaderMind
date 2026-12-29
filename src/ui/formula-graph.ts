@@ -618,7 +618,7 @@ export class FormulaGraph {
     if (big !== null) {
       const { width, height } = this.detailSize;
       const pixels = Math.min(window.devicePixelRatio || 1, Math.sqrt(DETAIL_PIXELS / (width * height)));
-      requests.push({ key: big, width: width * pixels, height: height * pixels, redraw: this.detailShown !== big });
+      requests.push({ key: big, width: width * pixels, height: height * pixels, redraw: this.detailShown !== big, focus: true });
     }
     for (const node of graph.nodes) {
       const preview = previewOf(node);

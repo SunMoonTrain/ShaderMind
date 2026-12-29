@@ -187,7 +187,7 @@ describe("什么时候编译", () => {
 });
 
 describe("画哪些、多久画一次", () => {
-  it("一秒大约 10 次；输入不变以后，范围收完就不画了，再变再画", async () => {
+  it("帧数不高时一秒大约 10 次；输入不变以后，范围收完就不画了，再变再画", async () => {
     const { renderer, previews, frames } = setup();
     previews.setSource(parse(SOURCE));
     await run(3000);
@@ -244,7 +244,7 @@ describe("画哪些、多久画一次", () => {
     }
     const pixels = renderer.drawn.flat().reduce((sum, job) => sum + job.width * job.height, 0);
     expect(pixels / 100).toBeGreaterThan(30_000);
-    expect(pixels / 100).toBeLessThan(56_000);
+    expect(pixels / 100).toBeLessThan(110_000);
   });
 
   it("灰标签只要一个数，撒一小片点，不画图", async () => {

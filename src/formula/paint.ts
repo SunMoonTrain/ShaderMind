@@ -72,6 +72,12 @@ function quickSelect(values: Float32Array, count: number, k: number): number {
   return values[k];
 }
 
+/** Math.hypot 慢好几倍，只有平方以后溢出了才用它 */
+function lengthOf(x: number, y: number): number {
+  const length = Math.sqrt(x * x + y * y);
+  return length < Infinity ? length : Math.hypot(x, y);
+}
+
 let scratch = new Float32Array(0);
 
 /** values：RGBA 浮点像素，a 不为 0 表示走到了 */
@@ -96,7 +102,7 @@ export function measure(values: Float32Array, type: PreviewType): FrameStats {
       if (v > max[c]) max[c] = v;
     }
     if (type === "float") scratch[finite] = values[p];
-    else if (type === "vec2") longest = Math.max(longest, Math.hypot(values[p], values[p + 1]));
+    else if (type === "vec2") longest = Math.max(longest, lengthOf(values[p], values[p + 1]));
     finite++;
   }
   const quantile = (q: number) => (type === "float" && finite ? quickSelect(scratch, finite, Math.min(finite - 1, Math.floor(finite * q))) : 0);
@@ -202,7 +208,7 @@ export function colorize(values: Float32Array, width: number, height: number, ty
       } else if (mode === "positive") {
         [red, green, blue] = [unit(v / a), unit(w / b), 0];
       } else if (mode === "direction") {
-        const length = Math.hypot(v, w);
+        const length = lengthOf(v, w);
         const bright = a > 0 ? Math.min(length / a, 1) : 0;
         const hue = ((Math.atan2(w, v) / (2 * Math.PI) + 1) % 1) * 6;
         red = unit(Math.abs(hue - 3) - 1) * bright;
