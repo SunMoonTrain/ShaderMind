@@ -18,6 +18,7 @@ import {
   Folder,
   FolderOpen,
   Image,
+  Info,
   Keyboard,
   Languages,
   Lock,
@@ -84,6 +85,7 @@ const ICONS = {
   panelOpen: PanelLeftOpen,
   arrowUp: ArrowUp,
   refresh: RefreshCw,
+  about: Info,
   // 窗口按钮
   winMin: Minus,
   winMax: Square,

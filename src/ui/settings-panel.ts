@@ -26,12 +26,13 @@ import {
   UI_FONT_SIZE_RANGE,
   type EditorSettings,
 } from "../settings";
+import { openReleasePage, updateText, type UpdateChecker } from "../updates";
 import { icon } from "./icons";
 
 type Change = Partial<EditorSettings>;
 
 /** 设置面板左侧的页签：按功能分组，每页一屏左右 */
-export type SettingsTab = "appearance" | "editor" | "ai" | "features" | "shortcuts";
+export type SettingsTab = "appearance" | "editor" | "ai" | "features" | "shortcuts" | "about";
 
 export const SETTINGS_TABS: { id: SettingsTab; label: string; icon: string }[] = [
   { id: "appearance", label: "外观", icon: "appearance" },
@@ -39,6 +40,7 @@ export const SETTINGS_TABS: { id: SettingsTab; label: string; icon: string }[] =
   { id: "ai", label: "AI 助手", icon: "ai" },
   { id: "features", label: "功能", icon: "features" },
   { id: "shortcuts", label: "快捷键", icon: "keyboard" },
+  { id: "about", label: "关于", icon: "about" },
 ];
 
 const TOGGLES: { key: keyof EditorSettings; label: string; hint: string }[] = [
@@ -116,6 +118,7 @@ export class SettingsPanel {
     private readonly onChange: (change: Change) => void,
     /** 「让 Claude 连进来」现在的状态，写在开关旁边 */
     private readonly mcpStatus: () => string,
+    private readonly updates: UpdateChecker | null,
   ) {}
 
   get isOpen(): boolean {
@@ -164,6 +167,11 @@ export class SettingsPanel {
   refreshMcpStatus(): void {
     const line = this.root?.querySelector("#mcp-status");
     if (line) line.textContent = this.mcpStatus();
+  }
+
+  /** 查更新的状态变了：只换那一行，不重绘面板 */
+  refreshUpdates(): void {
+    this.root?.querySelector("#update-row")?.replaceWith(this.updateRow());
   }
 
   close(): void {
@@ -241,6 +249,8 @@ export class SettingsPanel {
         return [this.formulaSection(s), this.courseSection(s), this.mcpSection(s)];
       case "shortcuts":
         return [this.shortcutSection()];
+      case "about":
+        return [this.aboutSection(s)];
     }
   }
 
@@ -614,7 +624,7 @@ export class SettingsPanel {
     sec.append(
       this.row(
         "启用 AI 助手",
-        "在编辑区下方显示助手面板，用一句话让 Claude 改代码。关闭时不显示面板，也不会发出任何网络请求",
+        "在编辑区下方显示助手面板，用一句话让 Claude 改代码。关闭时不显示面板，也不会联系 Claude",
         this.toggle(s.aiEnabled, (v) => {
           if (v) void this.refreshKeyState();
           this.change({ aiEnabled: v });
@@ -853,6 +863,41 @@ export class SettingsPanel {
     row.append(path, pick);
     box.append(row);
     return box;
+  }
+
+  private aboutSection(s: EditorSettings): HTMLElement {
+    const sec = this.section("关于 ShaderMind");
+    sec.append(
+      this.row("版本", null, el("span", "settings-version", this.updates?.current ?? "网页预览，没有版本号")),
+      this.updateRow(),
+      this.row(
+        "自动检查更新",
+        "启动后和之后每天问一次 GitHub 有没有新版，有的话在底栏提示。只提示，不会自己下载安装",
+        this.toggle(s.autoCheckUpdates, (v) => this.change({ autoCheckUpdates: v })),
+      ),
+    );
+    return sec;
+  }
+
+  private updateRow(): HTMLElement {
+    const { updates } = this;
+    const state = updates?.state ?? { kind: "idle" as const };
+    const buttons = el("div", "update-buttons");
+    const check = el("button", "btn", "检查更新");
+    check.disabled = !updates || state.kind === "checking";
+    check.addEventListener("click", () => void updates?.check());
+    buttons.append(check);
+    if (state.kind === "available") {
+      const get = el("button", "btn primary", "去下载");
+      get.title = "在浏览器里打开这一版的发布页";
+      get.addEventListener("click", () => openReleasePage(state.version).catch((err) => console.warn("打开发布页失败", err)));
+      buttons.append(get);
+    }
+    const row = this.row("更新", updateText(state), buttons);
+    row.id = "update-row";
+    row.querySelector(".settings-hint")!.classList.toggle("warn", state.kind === "failed");
+    row.querySelector(".settings-hint")!.setAttribute("role", "status");
+    return row;
   }
 
   private shortcutSection(): HTMLElement {

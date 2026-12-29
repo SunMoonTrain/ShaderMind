@@ -77,6 +77,9 @@ export interface EditorSettings {
 
   /** 让 Claude 连进来：监听本机端口（见 src/mcp/）。关闭时不监听、不写端口文件，也不加载那部分代码 */
   mcpEnabled: boolean;
+
+  /** 启动后和之后每天问一次 GitHub 有没有新版；关掉后只有点「检查更新」才问 */
+  autoCheckUpdates: boolean;
 }
 
 export interface FontPreset {
@@ -144,6 +147,7 @@ export const DEFAULT_SETTINGS: EditorSettings = {
   courseDir: "",
   shaderLibraryDir: "",
   mcpEnabled: false,
+  autoCheckUpdates: true,
 };
 
 export const FONT_SIZE_RANGE = { min: 9, max: 32 };
@@ -322,6 +326,7 @@ export function sanitizeSettings(value: unknown): EditorSettings {
     formulaView: bool(r.formulaView, d.formulaView),
     courseMode: bool(r.courseMode, d.courseMode),
     mcpEnabled: bool(r.mcpEnabled, d.mcpEnabled),
+    autoCheckUpdates: bool(r.autoCheckUpdates, d.autoCheckUpdates),
     courseDir: typeof r.courseDir === "string" ? r.courseDir.trim() : d.courseDir,
     shaderLibraryDir: typeof r.shaderLibraryDir === "string" ? r.shaderLibraryDir.trim() : d.shaderLibraryDir,
   };

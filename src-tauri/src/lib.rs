@@ -16,6 +16,7 @@ mod file_open;
 mod thumbs;
 mod git;
 mod mcp;
+mod update;
 
 const CONFIG_FILE: &str = "config.json";
 /// 课程模式的进度，放在 config.json 旁边
@@ -591,7 +592,9 @@ pub fn run() {
             git::git_status,
             mcp::mcp_start,
             mcp::mcp_stop,
-            mcp::mcp_reply
+            mcp::mcp_reply,
+            update::latest_version,
+            update::open_release_page
         ])
         .build(tauri::generate_context!())
         .expect("启动 ShaderMind 失败")

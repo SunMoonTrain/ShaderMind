@@ -69,6 +69,8 @@ describe("公式视图开关", () => {
     expect(sanitizeSettings({}).mcpEnabled).toBe(false);
     expect(sanitizeSettings({ mcpEnabled: true }).mcpEnabled).toBe(true);
     expect(sanitizeSettings({ mcpEnabled: 1 }).mcpEnabled).toBe(false);
+    expect(sanitizeSettings({}).autoCheckUpdates).toBe(true);
+    expect(sanitizeSettings({ autoCheckUpdates: false }).autoCheckUpdates).toBe(false);
   });
 });
 

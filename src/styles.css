@@ -1629,6 +1629,7 @@ button.sb-item:hover { background: var(--bg-hover); color: var(--text-primary); 
 .sb-fill { flex: 1; }
 .sb-item[hidden] { display: none; }
 /* 左边只有语言版本；右边是鼠标坐标、行列号、缩进、字号。都用次文字色 */
+.sb-update { color: var(--accent); font-weight: 600; }
 .sb-lang { flex: none; cursor: default; }
 /* 鼠标在画面上时才有。数字用等宽、保留补位的空格，宽度不跳；窗口太窄时截它自己，不挤别的 */
 .sb-pointer { min-width: 0; overflow: hidden; font-family: var(--font-mono); white-space: pre; cursor: default; }
@@ -1812,6 +1813,8 @@ button.sb-item:hover { background: var(--bg-hover); color: var(--text-primary); 
 .settings-label { flex: 1; min-width: 0; }
 .settings-title { font-size: var(--fs-body); }
 .settings-hint { font-size: var(--fs-secondary); color: var(--text-secondary); }
+.settings-version { font-family: var(--font-mono); font-size: var(--fs-body); color: var(--text-primary); user-select: text; }
+.update-buttons { display: flex; gap: var(--space-8); }
 .settings-hint.warn { color: var(--warning); }
 
 .theme-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: var(--space-10); }

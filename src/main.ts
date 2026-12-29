@@ -9,6 +9,7 @@ import { gotoLine, openSearchPanel, selectSelectionMatches } from "@codemirror/s
 import { toggleComment } from "@codemirror/commands";
 import type { EditorState, StateEffect } from "@codemirror/state";
 import type { Command } from "@codemirror/view";
+import { getVersion } from "@tauri-apps/api/app";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { getCurrentWebviewWindow } from "@tauri-apps/api/webviewWindow";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -16,6 +17,7 @@ import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Assistant } from "./ai/assistant";
 import { ChannelPanel, IMAGE_EXTENSIONS } from "./channels";
 import { usedChannels } from "./channel-usage";
+import { UpdateChecker, updateText } from "./updates";
 import { GitStatusStore, gitHeadText, parentDir } from "./git";
 import {
   baseName,
@@ -122,6 +124,7 @@ const el = {
   sbSelection: $("sb-selection"),
   sbIndent: $<HTMLButtonElement>("sb-indent"),
   sbFont: $<HTMLButtonElement>("sb-font"),
+  sbUpdate: $<HTMLButtonElement>("sb-update"),
 };
 
 /** 把 data-icon 占位替换成 SVG 图标（插在元素最前面）。 */
@@ -411,7 +414,21 @@ async function main(): Promise<void> {
 
   // ------------------------------------------------------------ 设置
 
-  const settingsPanel = new SettingsPanel((change) => updateSettings(change, false), () => mcpStatus);
+  // 浏览器里预览时没有版本号，也不检查更新
+  const version = await getVersion().catch(() => null);
+  const updates = version === null ? null : new UpdateChecker(version, onUpdateState);
+  const settingsPanel = new SettingsPanel((change) => updateSettings(change, false), () => mcpStatus, updates);
+
+  /** 有新版时底栏多一个提示，点它去 设置 → 关于 */
+  function onUpdateState(): void {
+    const { state } = updates!;
+    // 再查一次的那几秒先留着
+    if (state.kind !== "checking") {
+      el.sbUpdate.hidden = state.kind !== "available";
+      el.sbUpdate.textContent = updateText(state);
+    }
+    settingsPanel.refreshUpdates();
+  }
 
   function updateSettings(change: Partial<EditorSettings>, syncPanel = true): void {
     const next = sanitizeSettings({ ...settings, ...change });
@@ -429,6 +446,7 @@ async function main(): Promise<void> {
     syncFormula();
     syncCourse();
     syncMcp();
+    updates?.setAuto(settings.autoCheckUpdates);
     renderSettingsStatus();
     if (syncPanel) settingsPanel.sync(settings);
     scheduleSave();
@@ -1802,6 +1820,7 @@ async function main(): Promise<void> {
     const sizes = [2, 4, 8];
     updateSettings({ tabSize: sizes[(sizes.indexOf(settings.tabSize) + 1) % sizes.length] });
   });
+  el.sbUpdate.addEventListener("click", () => settingsPanel.open(settings, "about"));
   el.sbFont.addEventListener("click", () => settingsPanel.open(settings, "appearance"));
 
   window.addEventListener("keydown", (event) => {
@@ -2243,6 +2262,7 @@ async function main(): Promise<void> {
   // 下面这些都不该挡住首帧，失败了也只记日志
   texturesRestored = channels.restore(config.channels);
   syncMcp();
+  updates?.setAuto(settings.autoCheckUpdates);
   try {
     registerDragDrop().catch((err) => console.warn("拖放事件注册失败", err));
   } catch (err) {

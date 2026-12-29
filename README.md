@@ -52,6 +52,8 @@
 - **课程模式**（开发中，默认关闭）：一套台阶式的 shader 课程，每节有讲解、填空和从零挑战，在本地和参考答案逐像素比来判定，见下文
 - **让 Claude 连进来**（MCP，默认关闭）：Claude 桌面版或 Claude Code 能看到开着的标签和报错、用你的显卡拍几帧画面、把它写的着色器放进新标签，见下文
 
+- **检查更新**：设置 → 关于 里能看到版本号、手动检查。默认启动后和之后每天问一次 GitHub，有新版时底栏提示，点进去能打开发布页；不会自己下载安装
+
 ## 快速开始
 
 需要 [Node.js](https://nodejs.org/) 18+、[Rust](https://rustup.rs/) 1.77+，以及
@@ -161,7 +163,7 @@ void mainImage(out vec4 fragColor, in vec2 fragCoord) {
 
 ### AI 助手
 
-在 设置 → AI 助手 里打开开关（默认关闭；关闭时不显示面板、不发任何网络请求，其余行为和没有这个功能时完全一样），
+在 设置 → AI 助手 里打开开关（默认关闭；关闭时不显示面板、不联系 Claude，其余行为和没有这个功能时完全一样），
 填入 Anthropic API 密钥后，编辑区下方出现助手面板：输入一句话，Enter 发送。
 
 - **密钥**在 Windows 上保存在凭据管理器（普通凭据 `anthropic-api-key.ShaderMind`），在 macOS 上保存在登录钥匙串
@@ -413,6 +415,7 @@ ShaderMind/
 │  ├─ knob.ts              拖参数用：把正在拖的数换成 uniform，改写用到它的 const
 │  ├─ live-knob.ts         拖参数时什么时候编那一份、什么时候只传数值、什么时候退回重新编译
 │  ├─ knob.test.ts、live-knob.test.ts  它们的单元测试
+│  ├─ updates.ts           检查更新：什么时候查、比版本号、状态的文字
 │  ├─ latest-job.ts        后台的活同一时间只做一份，做完接着做最新的（改代码、探针的后台编译用）
 │  ├─ latest-job.test.ts   它的单元测试
 │  ├─ thumbs.ts            文件缩略图：缓存的键（文件名哈希 + 内容哈希）、读缓存、排队在后台渲染、保存时换图（读写和渲染从外面给）
@@ -522,6 +525,7 @@ ShaderMind/
    └─ src/
       ├─ main.rs           入口
       ├─ git.rs            调本机 git（只读）：文件在 HEAD 里的内容、git status；不在仓库里、失败时返回空
+      ├─ update.rs         检查更新：问 GitHub 最新发布的版本号，打开发布页
       ├─ mcp.rs            让 Claude 连进来的端口：只听 127.0.0.1、核对口令、把请求转给前端、超时兜底、写和删端口文件
       ├─ thumbs.rs         文件缩略图的缓存：读、写文件夹里的 .shadermind/thumbs/*.png（只碰这个缓存文件夹）
       └─ lib.rs            命令：配置和课程进度的读写、图片读取、文本文件读写、列目录，存进 shader 库用的判断在不在 / 建文件夹 / 复制文件（不覆盖）；AI 助手的密钥存取与请求转发
