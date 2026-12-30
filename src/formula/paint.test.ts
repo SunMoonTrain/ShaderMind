@@ -1,5 +1,5 @@
 import { describe as group, expect, it } from "vitest";
-import { colorize, describe, formatNumber, formatValue, measure, RangeTracker, sameText, STRIPE_COLORS, type PreviewType } from "./paint";
+import { colorize, describe, formatNumber, formatValue, longestRange, measure, RangeTracker, sameText, STRIPE_COLORS, type PreviewType } from "./paint";
 
 /** null 表示没走到 */
 type Pixel = number[] | null;
@@ -154,5 +154,13 @@ group("文字", () => {
     expect(text("vec3", [[0, 1, 2]])).toEqual([]);
     expect(text("vec3", [[0, 1, 2], null, null])).toEqual(["走到 33%"]);
     expect(text("float", [null])).toEqual(["没走到"]);
+  });
+
+  it("留宽度用的那一行，不比真的范围短", () => {
+    const longest = (type: PreviewType, pixels: Pixel[]) => Math.max(...describe(measure(frame(pixels), type), type).map((line) => line.length));
+    for (const n of [1.23e-10, 8.76e-5, 0.00123, 0.123, 12.34, 1234.5, 98765.4, 1.23e10, 1.23e38]) {
+      expect(longest("float", [[-n], [-n / 3]])).toBeLessThanOrEqual(longestRange("float").length);
+      expect(longest("vec2", [[-n, -n], [-n / 3, -n / 3]])).toBeLessThanOrEqual(longestRange("vec2").length);
+    }
   });
 });

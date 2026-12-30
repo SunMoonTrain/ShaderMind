@@ -302,6 +302,12 @@ export function sameText(stats: FrameStats, paint: Paint): string | null {
   return paint.mode === "number" && stats.finite > 0 ? formatValue(stats.max) : null;
 }
 
+/** describe 的范围那几行最长能有多长：双击变量的悬浮窗按它留宽度，数值变了窗口不变宽、图不挪 */
+export function longestRange(type: PreviewType): string {
+  const range = `范围 ${longestValue(1)} 到 ${longestValue(1)}`;
+  return type === "float" ? range : type === "vec2" ? `x ${range}` : "";
+}
+
 /** 内容面板大图下面的说明：真正的最小值和最大值（不是配色用的分位数），有像素没走到时再写走到多少 */
 export function describe(stats: FrameStats, type: PreviewType): string[] {
   if (type === "output") return [];

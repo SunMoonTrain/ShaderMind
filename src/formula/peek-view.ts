@@ -1,8 +1,9 @@
 import type { PeekWord } from "../editor/peek";
 import type { Renderer } from "../renderer";
+import { icon } from "../ui/icons";
 import type { PeekOutcome } from "./peek";
 import type { PeekRequest } from "./peek-worker";
-import { describe, sameText } from "./paint";
+import { describe, longestRange, sameText, type PreviewType } from "./paint";
 import { fitInside, Previews, type PreviewFrame } from "./previews";
 
 /** 图最大多大（像素，跟着界面字号放大） */
@@ -44,16 +45,34 @@ function div(cls: string, text = ""): HTMLElement {
 
 /**
  * 双击变量弹出的悬浮窗里的内容：这个量的图、是哪一步的值、数值范围。图跟着时间动，画法和公式视图一样。
+ * 暂停按钮就是大预览的那个（togglePause）：时间是同一个，停一边两边都停。
  * 返回拆掉它的函数。
  */
-export function showPeek(host: HTMLElement, word: PeekWord, renderer: Renderer): () => void {
+export function showPeek(host: HTMLElement, word: PeekWord, renderer: Renderer, togglePause: () => void): () => void {
   const picture = div("sm-peek-picture");
   const canvas = document.createElement("canvas");
   const note = div("sm-peek-note");
   picture.append(canvas, note);
   const when = div("sm-peek-when");
   const range = div("sm-peek-range");
-  host.append(picture, when, range);
+  const pause = document.createElement("button");
+  pause.className = "icon-btn sm-peek-pause";
+  const showPaused = () => {
+    const paused = renderer.isPaused();
+    pause.innerHTML = icon(paused ? "play" : "pause", 14);
+    // 不写快捷键：双击完焦点在编辑器里，这时按空格是打字
+    pause.title = paused ? "继续时间" : "暂停时间";
+    pause.setAttribute("aria-pressed", String(paused));
+    pause.classList.toggle("active", paused);
+  };
+  showPaused();
+  pause.addEventListener("click", () => {
+    togglePause();
+    showPaused();
+  });
+  const head = div("sm-peek-head");
+  head.append(when, pause);
+  host.append(picture, head, range);
 
   // 先按大预览的比例把地方占好：图出来的时候窗口不跳
   const scale = parseFloat(getComputedStyle(host).getPropertyValue("--ui-scale")) || 1;
@@ -64,6 +83,13 @@ export function showPeek(host: HTMLElement, word: PeekWord, renderer: Renderer):
 
   let previews: Previews | null = null;
   let closed = false;
+  // 范围那几行占的高度只增不减：「走到 50%」时有时无，跟着伸缩的话窗口一直上下跳
+  let rows = 0;
+  const reserve = (count: number) => {
+    if (count <= rows) return;
+    rows = count;
+    range.style.minHeight = `${count * 1.5}em`;
+  };
   const timer = window.setTimeout(() => {
     note.textContent = "正在编译…";
     word.show();
@@ -75,6 +101,7 @@ export function showPeek(host: HTMLElement, word: PeekWord, renderer: Renderer):
     previews?.setRunning(false);
     picture.remove();
     range.remove();
+    pause.remove();
     when.className = "sm-peek-reason";
     when.textContent = reason;
   };
@@ -94,6 +121,7 @@ export function showPeek(host: HTMLElement, word: PeekWord, renderer: Renderer):
     // 没变就不写：每秒十次，写一次就要重新量一次悬浮窗
     if (range.dataset.text !== lines.join()) {
       range.dataset.text = lines.join();
+      reserve(lines.length);
       range.replaceChildren(...lines.map((line) => div("", line)));
     }
   };
@@ -105,8 +133,9 @@ export function showPeek(host: HTMLElement, word: PeekWord, renderer: Renderer):
     if (outcome.kind === "blocked") return refuse(outcome.reason);
     const { target, skeleton, info } = outcome;
     when.textContent = info.when;
-    // 范围那几行先占着地方，数出来的时候窗口不跳
-    range.dataset.lines = target.type === "vec2" ? "2" : target.type === "float" ? "1" : "0";
+    // 范围那几行先占着地方（高度和最长时的宽度），数出来、数值变长变短的时候窗口都不跳
+    reserve(target.type === "vec2" ? 2 : target.type === "float" ? 1 : 0);
+    range.dataset.longest = longestRange(target.type as PreviewType);
     const ratio = window.devicePixelRatio || 1;
     previews = new Previews(renderer, {
       single: target,

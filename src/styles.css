@@ -2099,11 +2099,13 @@ button.sb-item:hover { background: var(--bg-hover); color: var(--text-primary); 
 .sm-peek-picture canvas { display: block; width: 100%; height: 100%; }
 .sm-peek-note { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; white-space: nowrap; }
 .sm-peek-note.number { font-family: var(--font-mono); font-weight: 600; color: #f2f2f2; text-shadow: 0 0 4px rgb(0 0 0 / .8); }
-.sm-peek-when { min-height: 1.5em; line-height: 1.5; color: var(--text-primary); }
+.sm-peek-head { display: flex; align-items: center; gap: var(--space-8); min-height: var(--control-xs); }
+.sm-peek-when { flex: 1; min-height: 1.5em; line-height: 1.5; color: var(--text-primary); }
+.sm-peek-pause { flex: none; width: var(--control-xs); height: var(--control-xs); }
 .sm-peek-reason { max-width: calc(260px * var(--ui-scale)); line-height: 1.5; color: var(--warning); }
 .sm-peek-range { line-height: 1.5; font-variant-numeric: tabular-nums; }
-.sm-peek-range[data-lines="1"] { min-height: 1.5em; }
-.sm-peek-range[data-lines="2"] { min-height: 3em; }
+/* 看不见的一行，把宽度撑到最长时的样子：数值位数变了，窗口不变宽、图不挪 */
+.sm-peek-range::before { content: attr(data-longest); display: block; height: 0; overflow: hidden; visibility: hidden; white-space: nowrap; }
 .sm-peek .sm-info { margin-top: var(--space-6); padding: var(--space-6) var(--space-8) var(--space-8); border-top: 1px solid var(--border); }
 .sm-sig { font-size: var(--fs-body); line-height: 1.55; color: var(--text-primary); white-space: pre-wrap; }
 .sm-tok-fn { color: var(--syn-function); }

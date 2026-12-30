@@ -81,7 +81,7 @@ export function variablePeek(provider: PeekProvider): Extension {
       dom.className = "sm-peek pending";
       // 显示以后大小又变了：CodeMirror 自己要过 50 毫秒才重新摆，那之前会盖住双击的那一行
       const resized = new MutationObserver(() => repositionTooltips(view));
-      resized.observe(dom, { subtree: true, childList: true, characterData: true, attributeFilter: ["class", "data-lines"] });
+      resized.observe(dom, { subtree: true, childList: true, characterData: true, attributeFilter: ["class", "data-longest"] });
       // 点悬浮窗不动光标，也不让编辑器失去焦点
       dom.addEventListener("mousedown", (event) => {
         event.preventDefault();

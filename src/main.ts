@@ -368,7 +368,7 @@ async function main(): Promise<void> {
       showCursor(info);
       formula?.cursorMoved();
     },
-    peek: peekWith(renderer),
+    peek: peekWith(renderer, togglePause),
   });
 
   tabs = restoredTabs.map((t) => ({ id: nextTabId++, path: t.path, dirty: t.dirty, state: editor.createState(t.source, t.cursor), claude: t.claude }));
