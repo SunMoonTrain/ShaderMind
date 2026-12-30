@@ -38,6 +38,7 @@ import { definitionNavigation } from "./definition";
 import { signatureHelp } from "./signature-help";
 import { vscodeKeymap } from "./keymap";
 import { findTheme } from "./themes";
+import { keepCaretInText } from "./caret-fix";
 import { changeMarkers, setGitBase } from "./change-markers";
 
 // ------------------------------------------------------------------ 出错行底色
@@ -539,6 +540,7 @@ export function createEditor(options: EditorOptions): EditorHandle {
         keymap.of(vscodeKeymap()),
         baseTheme,
         chinesePhrases,
+        keepCaretInText,
         listener,
         extra,
       ],
