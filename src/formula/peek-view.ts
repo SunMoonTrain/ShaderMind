@@ -3,17 +3,14 @@ import type { Renderer } from "../renderer";
 import { icon } from "../ui/icons";
 import type { PeekOutcome } from "./peek";
 import type { PeekRequest } from "./peek-worker";
-import { colorScale, describe, formatNumber, isSame, longestRange, sameText, zeroPosition, type PreviewType } from "./paint";
+import { longestRange, sameText, type PreviewType } from "./paint";
 import { fitInside, Previews, type PreviewFrame } from "./previews";
+import { createScale, linesBelow } from "./value-scale";
 
 /** 图最大多大（像素，跟着界面字号放大） */
 const MAX_SIZE = { width: 240, height: 180 };
 /** 图这么久还没出来，就先显示悬浮窗、写上「正在编译」（毫秒）；比这快的等图出来一起显示 */
 const COMPILING_DELAY = 300;
-/** 色带横着多少个像素，拉伸到窗口那么宽 */
-const SCALE_STEPS = 256;
-/** 色带下面的 0 和两头的数至少隔这么远（像素） */
-const LABEL_GAP = 6;
 
 let worker: Worker | null = null;
 let lastId = 0;
@@ -47,50 +44,8 @@ function div(cls: string, text = ""): HTMLElement {
   return e;
 }
 
-/** float 图下面的色带：两头写最小值、最大值，跨过 0 时标出 0 在哪。没有范围可画时只写一句话，地方照样占着，窗口不跳 */
-function createScale() {
-  const root = div("sm-peek-scale");
-  const bar = div("sm-peek-bar");
-  const canvas = document.createElement("canvas");
-  canvas.width = SCALE_STEPS;
-  canvas.height = 1;
-  const tick = div("sm-peek-tick");
-  bar.append(canvas, tick);
-  const labels = div("sm-peek-labels");
-  const [low, zero, high] = [div(""), div("sm-peek-zero", "0"), div("")];
-  labels.append(low, zero, high);
-  root.append(bar, labels);
-  const write = (e: HTMLElement, text: string) => {
-    // 没变就不写：写一次就要重新量一次悬浮窗
-    if (e.textContent !== text) e.textContent = text;
-  };
-
-  return {
-    root,
-    /** text：没有范围可画时写的那句话 */
-    update({ stats, paint }: PreviewFrame, text: string | null) {
-      bar.style.visibility = text === null ? "" : "hidden";
-      const at = text === null ? zeroPosition(stats, paint) : null;
-      tick.style.display = zero.style.display = at === null ? "none" : "";
-      write(low, text ?? formatNumber(stats.min[0]));
-      write(high, text === null ? formatNumber(stats.max[0]) : "");
-      if (text !== null) return;
-      canvas.getContext("2d")!.putImageData(new ImageData(colorScale(stats.min[0], stats.max[0], paint, SCALE_STEPS), SCALE_STEPS, 1), 0, 0);
-      if (at === null) return;
-      tick.style.left = `${at * 100}%`;
-      // 刻度线的位置是准的；数字 0 挨着两头时往里让，不和最小值、最大值叠在一起
-      const half = zero.offsetWidth / 2;
-      const width = labels.clientWidth;
-      const from = low.offsetWidth + LABEL_GAP + half;
-      const to = width - high.offsetWidth - LABEL_GAP - half;
-      zero.style.left = `${Math.max(from, Math.min(to, at * width))}px`;
-    },
-  };
-}
-
 /**
- * 双击变量弹出的悬浮窗里的内容：这个量的图、是哪一步的值、数值范围。图跟着时间动，画法和公式视图一样，
- * 只有 float 有正有负时不同：零黑、负蓝、正橙。
+ * 双击变量弹出的悬浮窗里的内容：这个量的图、是哪一步的值、数值范围。图跟着时间动，画法和公式视图一样。
  * 暂停按钮就是大预览的那个（togglePause）：时间是同一个，停一边两边都停。
  * 返回拆掉它的函数。
  */
@@ -165,12 +120,8 @@ export function showPeek(host: HTMLElement, word: PeekWord, renderer: Renderer, 
     note.textContent = same ?? "";
     note.style.fontSize = same ? `${Math.min(28, (width - 12) / (same.length * 0.62))}px` : "";
     note.classList.toggle("number", same !== null);
-    const lines = describe(frame.stats, frame.type);
-    // float 的第一行是范围，由色带写；没有范围时（同一个数、没走到、全是 NaN）那句话也写在色带的位置
-    if (frame.type === "float") {
-      const text = lines.shift() ?? "";
-      scale.update(frame, frame.stats.finite && !isSame(frame.stats) ? null : text);
-    }
+    scale.update(frame);
+    const lines = linesBelow(frame);
     // 没变就不写：每秒十次，写一次就要重新量一次悬浮窗
     if (range.dataset.text !== lines.join()) {
       range.dataset.text = lines.join();

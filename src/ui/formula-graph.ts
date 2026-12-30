@@ -2,9 +2,10 @@ import { APP_SYMBOLS } from "../editor/glsl-data";
 import { themeValue } from "../editor/themes";
 import { BOX_HEIGHT, layoutGraph, LABEL_HEIGHT, type GraphLayout, type Size } from "../formula/layout";
 import { nodeProbes, OUTPUT_KEY, previewOf, rowProbe, type Graph, type GraphNode, type GraphNodeKind, type GraphRow, type ProbeTarget } from "../formula/model";
-import { describe, formatValue, longestValue, sameText } from "../formula/paint";
+import { formatValue, longestValue, sameText } from "../formula/paint";
 import { fitInside, type PreviewFrame, type PreviewRequest } from "../formula/previews";
 import { cellSize, fitTitle, pictureSize, titleFont } from "../formula/sizing";
+import { createScale, linesBelow } from "../formula/value-scale";
 import type { FormulaDetail } from "../settings";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -186,6 +187,9 @@ export class FormulaGraph {
   private readonly detailBadgeLabel = el("div");
   private readonly detailBadgeRange = el("div");
   private readonly detailNumber = el("div", "graph-detail-number");
+  /** 大图下面的色带：画的总是大图正在画的那个量 */
+  private readonly detailScale = createScale();
+  /** 走到多少、vec2 的范围 */
   private readonly detailRange = el("div", "graph-detail-range");
   /** 大图的宽高比：和大预览一样 */
   private aspect = 1;
@@ -226,7 +230,7 @@ export class FormulaGraph {
     this.detail = el("div", "graph-detail");
     this.detailBadge.append(this.detailBadgeLabel, this.detailBadgeRange);
     this.detailFrame.append(this.detailPicture.canvas, this.detailNumber);
-    this.detailStage.append(this.detailFrame, this.detailBadge);
+    this.detailStage.append(this.detailFrame, this.detailScale.root, this.detailBadge);
     this.divider = el("div", "graph-divider");
     this.divider.title = "拖动调整内容面板的大小，双击恢复默认";
     this.root.append(this.canvas, this.detail, this.divider);
@@ -659,10 +663,11 @@ export class FormulaGraph {
       this.syncDetailProbe();
     }
     this.placeDetail();
+    this.detailScale.update(frame);
   }
 
   private writeRange(target: HTMLElement, frame: PreviewFrame): void {
-    target.replaceChildren(...describe(frame.stats, frame.type).map((line) => el("div", "", line)));
+    target.replaceChildren(...linesBelow(frame).map((line) => el("div", "", line)));
   }
 
   private groupOf(id: string): SVGGElement | null {
@@ -702,6 +707,8 @@ export class FormulaGraph {
     this.detailFrame.hidden = !drawn || this.detailSize.height < 1;
     this.detailFrame.style.width = `${width}px`;
     this.detailFrame.style.height = `${height}px`;
+    // 和图一样宽；图太窄时留够写两头的数的地方
+    this.detailScale.root.style.width = `max(${width}px, min(100%, 15em))`;
     this.detailNumber.textContent = text;
     this.detailNumber.style.fontSize = `${Math.min(40, height * 0.6, (width - 12) / (Math.max(text.length, 1) * 0.62))}px`;
   }
@@ -713,6 +720,7 @@ export class FormulaGraph {
     this.detailPicture.drawn = false;
     this.detailPicture.text = "";
     this.detailRange.replaceChildren();
+    this.detailScale.clear();
     if (small?.drawn) {
       const { canvas } = this.detailPicture;
       canvas.width = small.canvas.width;
@@ -938,6 +946,8 @@ export class FormulaGraph {
     head.append(el("span", "graph-detail-kind", KIND_NAMES[node.kind]));
     // 盒子自己没有图、里面有能探的量时也放着：点了探针才显示
     const pictured = previewOf(node) || nodeProbes(node).some((probe) => probe.site);
+    // 有 float 能看才留色带的地方。按整个盒子定，不按正在看的那个量：不然换探针时按钮会在鼠标底下挪走
+    this.detailScale.root.hidden = previewOf(node)?.type !== "float" && !nodeProbes(node).some((probe) => probe.site && probe.type === "float");
     const parts: HTMLElement[] = pictured ? [this.detailStage, this.detailRange, head] : [head];
 
     if (node.kind === "builtin") parts.push(this.builtinInfo(node));

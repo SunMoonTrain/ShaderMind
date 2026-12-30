@@ -13,12 +13,9 @@ export const STRIPE_COLORS: [number, number] = [0.36, 0.25];
 export const NUMBER_COLOR: [number, number, number] = [0.15, 0.157, 0.176];
 /** NaN、无穷大 */
 export const BAD_COLOR: [number, number, number] = [1, 0, 1];
-/** float 有正有负：零白，负蓝、正红 */
-export const NEGATIVE_COLOR: [number, number, number] = [0.13, 0.33, 0.92];
-export const POSITIVE_COLOR: [number, number, number] = [0.92, 0.13, 0.11];
-/** 双击变量的悬浮窗里，float 有正有负：零黑，负蓝、正橙 */
-export const DARK_NEGATIVE_COLOR: [number, number, number] = [0.15, 0.5, 1];
-export const DARK_POSITIVE_COLOR: [number, number, number] = [1, 0.55, 0.1];
+/** float 有正有负：零黑，负蓝、正橙 */
+export const NEGATIVE_COLOR: [number, number, number] = [0.15, 0.5, 1];
+export const POSITIVE_COLOR: [number, number, number] = [1, 0.55, 0.1];
 
 /** 尺度用的分位数，免得被个别极端值带偏 */
 const LOW_QUANTILE = 0.02;
@@ -181,22 +178,9 @@ const stripe = (x: number, y: number) => STRIPE_COLORS[(x + y) % (2 * STRIPE) < 
 
 const unit = (v: number) => (v > 0 ? Math.min(v, 1) : 0);
 
-/**
- * 把一帧数值画成 8 位图。values 第一行是画面最下面一行，pixels 第一行是最上面一行。
- * darkZero：float 有正有负时零是黑的、负蓝正橙（悬浮窗），不是零白、负蓝正红加黑色零线
- */
-export function colorize(
-  values: Float32Array,
-  width: number,
-  height: number,
-  type: PreviewType,
-  paint: Paint,
-  pixels: Uint8ClampedArray,
-  darkZero = false,
-): void {
+/** 把一帧数值画成 8 位图。values 第一行是画面最下面一行，pixels 第一行是最上面一行 */
+export function colorize(values: Float32Array, width: number, height: number, type: PreviewType, paint: Paint, pixels: Uint8ClampedArray): void {
   const { mode, a, b } = paint;
-  const crosses = (p: number, neighbor: number) =>
-    values[neighbor + 3] !== 0 && Number.isFinite(values[neighbor]) && values[p] < 0 !== values[neighbor] < 0;
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
       const p = (y * width + x) * 4;
@@ -228,16 +212,10 @@ export function colorize(
         red = unit(Math.abs(hue - 3) - 1) * bright;
         green = unit(Math.abs(((hue + 4) % 6) - 3) - 1) * bright;
         blue = unit(Math.abs(((hue + 2) % 6) - 3) - 1) * bright;
-      } else if (darkZero) {
-        const color = v < 0 ? DARK_NEGATIVE_COLOR : DARK_POSITIVE_COLOR;
-        const t = a > 0 ? Math.min(Math.abs(v) / a, 1) : 0;
-        [red, green, blue] = [color[0] * t, color[1] * t, color[2] * t];
-      } else if ((x + 1 < width && crosses(p, p + 4)) || (y + 1 < height && crosses(p, p + width * 4))) {
-        red = green = blue = 0; // 零线
       } else {
         const color = v < 0 ? NEGATIVE_COLOR : POSITIVE_COLOR;
         const t = a > 0 ? Math.min(Math.abs(v) / a, 1) : 0;
-        [red, green, blue] = [1 + (color[0] - 1) * t, 1 + (color[1] - 1) * t, 1 + (color[2] - 1) * t];
+        [red, green, blue] = [color[0] * t, color[1] * t, color[2] * t];
       }
       pixels[out] = red * 255;
       pixels[out + 1] = green * 255;
@@ -252,7 +230,7 @@ export function colorScale(min: number, max: number, paint: Paint, width: number
   const values = new Float32Array(width * 4);
   for (let x = 0; x < width; x++) values.set([min + (max - min) * (x / (width - 1)), 0, 0, 1], x * 4);
   const pixels = new Uint8ClampedArray(width * 4);
-  colorize(values, width, 1, "float", paint, pixels, true);
+  colorize(values, width, 1, "float", paint, pixels);
   return pixels;
 }
 
@@ -276,20 +254,17 @@ const rgb = (color: number[]) => `vec3(${color.map(glsl).join(", ")})`;
  * 大预览的探针：和 colorize 同一套画法。value 是记下的值（a 为 0 表示没走到），uniform 是 paintUniform，结果写进 out。
  * 局部变量都带 prefix，免得撞上用户代码里的宏。
  *
- * 零线用导数画：|v| / 梯度长度 就是这个像素离零线几个像素。梯度几乎是 0 的地方不画：整片都是 0 的区域不是零线；
- * 挨着没走到的像素时梯度没有意义，也不画。vec2 长度为 0 时 atan(0, 0) 没有定义，先单独画成黑色。
+ * vec2 长度为 0 时 atan(0, 0) 没有定义，先单独画成黑色。
  */
 export function paintSource(type: PreviewType, prefix: string, value: string, uniform: string, out: string): string {
   const [v, m, a, b, c] = ["v", "m", "a", "b", "c"].map((name) => `${prefix}_${name}`);
   const parts = type === "float" ? "x" : type === "vec2" ? "xy" : "xyz";
   const bad = [...parts].map((part) => `(floatBitsToUint(${v}.${part}) & 0x7f800000u) == 0x7f800000u`).join(" || ");
-  const slope = `${prefix}_g`;
   const byMode = [`if (${m} < 0.5) ${c} = ${rgb(NUMBER_COLOR)};`];
   if (type === "float") {
     byMode.push(
       `else if (${m} < 1.5) ${c} = vec3(${b} > ${a} ? clamp((${v}.x - ${a}) / (${b} - ${a}), 0.0, 1.0) : 0.5);`,
-      `else { ${c} = mix(vec3(1.0), ${v}.x < 0.0 ? ${rgb(NEGATIVE_COLOR)} : ${rgb(POSITIVE_COLOR)}, ${a} > 0.0 ? min(abs(${v}.x) / ${a}, 1.0) : 0.0);`,
-      `if (${slope}.z == 0.0 && length(${slope}.xy) > ${a} * 1e-6) ${c} *= smoothstep(0.75, 1.5, abs(${v}.x) / length(${slope}.xy)); }`,
+      `else ${c} = (${v}.x < 0.0 ? ${rgb(NEGATIVE_COLOR)} : ${rgb(POSITIVE_COLOR)}) * (${a} > 0.0 ? min(abs(${v}.x) / ${a}, 1.0) : 0.0);`,
     );
   } else if (type === "vec2") {
     byMode.push(
@@ -303,7 +278,6 @@ export function paintSource(type: PreviewType, prefix: string, value: string, un
   return [
     `vec4 ${v} = ${value};`,
     `float ${m} = ${uniform}.x; float ${a} = ${uniform}.y; float ${b} = ${uniform}.z;`,
-    `vec3 ${slope} = vec3(dFdx(${v}.x), dFdy(${v}.x), fwidth(${v}.a));`,
     `vec3 ${c};`,
     `if (${v}.a == 0.0) ${c} = vec3(mod(floor(gl_FragCoord.x) + floor(gl_FragCoord.y), ${glsl(2 * STRIPE)}) < ${glsl(STRIPE)} ? ${STRIPE_COLORS.map(glsl).join(" : ")});`,
     `else if (${bad}) ${c} = ${rgb(BAD_COLOR)};`,

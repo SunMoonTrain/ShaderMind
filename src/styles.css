@@ -1357,7 +1357,16 @@ button.explorer-row.active:hover { background: color-mix(in srgb, var(--accent) 
 .graph-picture .graph-number, .graph-picture .graph-flow { font-weight: 600; fill: #f2f2f2; stroke: rgb(0 0 0 / .65); stroke-width: 3px; paint-order: stroke; }
 .graph-picture .graph-flow { text-anchor: start; font-size: 11px; }
 /* 代码改了，图还是旧的：变淡，等新的。解析失败时整张图已经变淡了，不再叠一层 */
-.formula-panel:not(.stale) .previews-stale :is(.graph-picture, .graph-value, .graph-detail-picture, .graph-detail-range) { opacity: .35; }
+.formula-panel:not(.stale) .previews-stale :is(.graph-picture, .graph-value, .graph-detail-picture, .graph-detail-range, .value-scale) { opacity: .35; }
+/* float 图下面的色带，悬浮窗和内容面板共用，见 formula/value-scale.ts */
+.value-scale-bar { position: relative; height: 6px; outline: 1px solid var(--border); }
+/* 绝对定位：不然画布自己的 256 像素会把悬浮窗撑宽 */
+.value-scale-bar canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+/* 0 的刻度：色带在这里总是黑的，线总是白的；伸出去指着数字的那一点跟着主题 */
+.value-scale-tick { position: absolute; top: 0; bottom: 0; width: 1px; margin-left: -0.5px; background: #fff; }
+.value-scale-tick::after { content: ""; position: absolute; top: 100%; left: 0; width: 1px; height: 3px; background: var(--text-primary); }
+.value-scale-labels { position: relative; display: flex; justify-content: space-between; min-height: 1.5em; margin-top: 3px; line-height: 1.5; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.value-scale-zero { position: absolute; top: 0; transform: translateX(-50%); }
 /* 探针开着时大图停在面板顶上。左右撑满：图比面板窄时，两边不能露出滚上去的公式 */
 .graph-detail-stage { position: relative; margin: calc(-1 * var(--space-8)) calc(-1 * var(--space-10)) 0; padding: var(--space-8) var(--space-10) 0; }
 .graph-detail-stage.probing { position: sticky; z-index: 1; top: calc(-1 * var(--space-8)); background: var(--bg-card); }
@@ -1366,7 +1375,9 @@ button.explorer-row.active:hover { background: color-mix(in srgb, var(--accent) 
 .graph-detail-picture[hidden] ~ .graph-detail-badge, .graph-detail-stage:has(> .graph-detail-picture[hidden])::after { display: none; }
 .graph-detail-picture canvas, .graph-detail-number { transition: opacity .1s; }
 .graph-detail-picture.waiting :is(canvas, .graph-detail-number) { opacity: .35; transition-delay: .3s; }
-.graph-detail-picture[hidden] { display: none; }
+.graph-detail-picture[hidden], .graph-detail-picture[hidden] ~ .value-scale, .value-scale[hidden] { display: none; }
+.graph-detail-stage .value-scale { margin: var(--space-6) auto 0; color: var(--text-secondary); transition: opacity .1s; }
+.graph-detail-picture.waiting ~ .value-scale { opacity: .35; transition-delay: .3s; }
 .graph-detail-picture canvas { display: block; width: 100%; height: 100%; border-radius: var(--radius-sm); }
 .graph-detail-number { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; font-family: var(--font-mono); font-weight: 600; color: #f2f2f2; text-shadow: 0 0 4px rgb(0 0 0 / .8); white-space: nowrap; }
 .graph-detail-range { margin-bottom: var(--space-6); font-size: var(--fs-secondary); font-variant-numeric: tabular-nums; color: var(--text-secondary); }
@@ -2103,15 +2114,7 @@ button.sb-item:hover { background: var(--bg-hover); color: var(--text-primary); 
 .sm-peek-when { flex: 1; min-height: 1.5em; line-height: 1.5; color: var(--text-primary); }
 .sm-peek-pause { flex: none; width: var(--control-xs); height: var(--control-xs); }
 .sm-peek-reason { max-width: calc(260px * var(--ui-scale)); line-height: 1.5; color: var(--warning); }
-.sm-peek-scale { margin-bottom: var(--space-6); }
-.sm-peek-bar { position: relative; height: 6px; outline: 1px solid var(--border); }
-/* 绝对定位：不然画布自己的 256 像素会把窗口撑宽 */
-.sm-peek-bar canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
-/* 0 的刻度：色带在这里总是黑的，线总是白的；伸出去指着数字的那一点跟着主题 */
-.sm-peek-tick { position: absolute; top: 0; bottom: 0; width: 1px; margin-left: -0.5px; background: #fff; }
-.sm-peek-tick::after { content: ""; position: absolute; top: 100%; left: 0; width: 1px; height: 3px; background: var(--text-primary); }
-.sm-peek-labels { position: relative; display: flex; justify-content: space-between; min-height: 1.5em; margin-top: 3px; line-height: 1.5; font-variant-numeric: tabular-nums; white-space: nowrap; }
-.sm-peek-zero { position: absolute; top: 0; transform: translateX(-50%); }
+.sm-peek .value-scale { margin-bottom: var(--space-6); }
 .sm-peek-range { line-height: 1.5; font-variant-numeric: tabular-nums; }
 /* 看不见的一行，把宽度撑到最长时的样子：数值位数变了，窗口不变宽、图不挪 */
 .sm-peek-range::before { content: attr(data-longest); display: block; height: 0; overflow: hidden; visibility: hidden; white-space: nowrap; }

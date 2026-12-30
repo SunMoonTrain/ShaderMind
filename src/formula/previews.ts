@@ -66,7 +66,6 @@ export interface PreviewsOptions {
   onClock?(time: number, width: number, height: number): void;
   /**
    * 只画这一个量（双击变量弹出的悬浮窗）：不等停手、不等大预览编好，马上编译，和公式视图各用各的程序。
-   * float 有正有负时用悬浮窗自己的配色（colorize 的 darkZero）。
    * 不给就画代码里所有的量
    */
   single?: ProbeTarget;
@@ -364,7 +363,7 @@ export class Previews {
         } else {
           if (type !== "output") tracker.update(stats, now / 1000);
           image = new ImageData(item.width, item.height);
-          colorize(values, item.width, item.height, type, tracker.paint, image.data, !!this.options.single);
+          colorize(values, item.width, item.height, type, tracker.paint, image.data);
         }
         this.options.onFrame({ key: item.key, type, stats, paint: tracker.paint, image, value });
       }
