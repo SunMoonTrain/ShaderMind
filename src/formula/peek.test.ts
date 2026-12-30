@@ -78,12 +78,54 @@ describe("全局的", () => {
   });
 });
 
+describe("循环里的", () => {
+  const loop = (body: string, head = "for (int i = 0; i < 8; i++)") => main(`float a = 0.0;\n${head} {\n${body}\n}`);
+  it("被赋值的看算完的，用到的看这条语句之前的，不写是第几次赋值", () => {
+    expect(around(loop("‸a += 1.0;"))).toContain("a += 1.0; _fvR(0, a);");
+    expect(around(loop("a = ‸a + 1.0;"))).toContain("_fvR(0, a);a = a + 1.0;");
+    expect(info(loop("‸a += 1.0;"))).toEqual({ type: "float", declared: 3, when: "第 5 行算完的值" });
+    expect(info(loop("a = ‸a + 1.0;"))).toEqual({ type: "float", declared: 3, when: "第 5 行用到的值" });
+  });
+  it("循环里声明的、循环外声明的、传进来的坐标、会变的全局变量", () => {
+    expect(around(loop("float ‸b = a;"))).toContain("float b = a; _fvR(0, b);");
+    expect(around(loop("a += ‸fragCoord.x;"))).toContain("_fvR(0, fragCoord);a += fragCoord.x;");
+    expect(around(main("for (int i = 0; i < 3; i++) { ‸g += 1.0; }", "float g = 0.0;"))).toContain("g += 1.0; _fvR(0, g);");
+    // 和常量同名的是循环里声明的那个
+    expect(around(main("for (int i = 0; i < 3; i++) { float R = 1.0; ‸R += 1.0; }", "const float R = 1.0;"))).toContain("R += 1.0; _fvR(0, R);");
+  });
+  it("循环里的 if：读的提到 if 前面，不会提到循环外面", () => {
+    expect(around(loop("if (a > 0.0) a = ‸a + 2.0;"))).toContain("_fvR(0, a);if (a > 0.0) a = a + 2.0;");
+    expect(around(loop("if (a > 0.0) ‸a = 2.0;"))).toContain("if (a > 0.0) { a = 2.0; _fvR(0, a); }");
+    expect(around(main("float a = 0.0;\nif (a < 1.0) for (int i = 0; i < 3; i++) { a = ‸a + 1.0; }"))).toContain("{ _fvR(0, a);a = a + 1.0; }");
+  });
+  it("循环头里声明的变量，在循环体里能看", () => {
+    expect(around(main("for (float t = 0.0; t < 9.0; t += 1.0) { float a = ‸t; }"))).toContain("_fvR(0, t);float a = t;");
+    expect(around(loop("a = ‸a + 1.0;", "while (a < 5.0)"))).toContain("_fvR(0, a);a = a + 1.0;");
+  });
+  it("循环头：先看类型，再看是不是常量，都不是才说位于循环头", () => {
+    const C = "const float R = 0.5;\nconst int N = 3;";
+    const HEAD = "位于循环头，请双击循环体内的变量";
+    expect(reason(main("for (float ‸t = 0.0; t < 9.0; t += 1.0) {}"))).toBe(HEAD);
+    expect(reason(main("for (float t = 0.0; t < 9.0; ‸t += 1.0) {}"))).toBe(HEAD);
+    expect(reason(loop("a += 1.0;", "while (‸a < 5.0)"))).toBe(HEAD);
+    expect(reason(main("for (int ‸i = 0; i < 9; i++) {}"))).toMatch(/int 类型没有图/);
+    expect(reason(main("for (int i = 0; i < ‸N; i++) {}", C))).toMatch(/int 类型没有图/);
+    expect(info(main("for (float t = 0.0; t < ‸R; t += 1.0) {}", C))?.when).toBe("常量，到处都是这个值");
+    expect(info(main("for (float R = ‸R; R < 1.0; R += 1.0) {}", C))?.when).toBe("常量，到处都是这个值");
+    expect(reason(main("for (float R = 0.0; ‸R < 1.0; R += 1.0) {}", C))).toBe(HEAD);
+  });
+  it("没有图的类型先说类型", () => {
+    expect(reason(loop("a += float(‸i);"))).toMatch(/int 类型没有图/);
+    expect(reason(loop("int ‸n;"))).toMatch(/int 类型没有图/);
+    expect(reason(loop("float ‸n;"))).toMatch(/还没有赋值/);
+  });
+});
+
 describe("看不了的写明原因", () => {
   it.each([
     ["函数里", main("", "float f(float p) { float ‸d = p; return d; }"), /mainImage/],
     ["函数的参数", main("", "float f(float p) { return ‸p; }"), /mainImage/],
-    ["循环里", main("float a = 0.0;\nfor (int i = 0; i < 3; i++) { ‸a += 1.0; }"), /循环/],
-    ["循环里声明的和常量同名", main("for (int i = 0; i < 3; i++) { float R = 1.0; ‸R += 1.0; }", "const float R = 1.0;"), /循环/],
+    ["case 后面的常量", main("const int K = 1;\nswitch (1) { case ‸K: break; }"), /int 类型没有图/],
     ["没有图的类型", main("int ‸n = 3;"), /int 类型没有图/],
     ["数组", main("float ‸n[2] = float[2](1.0, 2.0);"), /float\[\] 类型没有图/],
     ["只声明", main("vec3 ‸col;\ncol = vec3(1.0);"), /还没有赋值/],

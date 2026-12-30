@@ -148,3 +148,54 @@ describe("节点预览：一份代码装下所有的量", () => {
     expect(preview([target])).toContain("in vec2 fragCoord) { _fvR(0, fragCoord);\n");
   });
 });
+
+describe("循环外的变量：生成的代码逐字锁定", () => {
+  const source = wrap("float a = fragCoord.x;\nif (a > 1.0) a = 2.0;\nfragColor = vec4(a);");
+  const { skeleton, target } = setup(source);
+  const targets = [target("a⁽¹⁾"), target("a⁽²⁾")];
+  it("节点预览", () => {
+    expect(buildPreviewSource(source, skeleton, targets, "opaque")).toEqual({
+      uniform: "_fvI",
+      code: [
+        "uniform int _fvI; vec4 _fvV = vec4(0.0); void _fvR(int _fvi, float _fvv) { if (_fvi == _fvI) _fvV = vec4(_fvv, 0.0, 0.0, 1.0); } void _fvR(int _fvi, vec2 _fvv) { if (_fvi == _fvI) _fvV = vec4(_fvv, 0.0, 1.0); } void _fvR(int _fvi, vec3 _fvv) { if (_fvi == _fvI) _fvV = vec4(_fvv, 1.0); } void _fvR(int _fvi, vec4 _fvv) { if (_fvi == _fvI) _fvV = vec4(_fvv.rgb, 1.0); if (-2 - _fvi == _fvI) _fvV = vec4(_fvv.a, 0.0, 0.0, 1.0); } void mainImage(out vec4 fragColor, in vec2 fragCoord) {",
+        "float a = fragCoord.x; _fvR(0, a);",
+        "if (a > 1.0) { a = 2.0; _fvR(1, a); }",
+        "fragColor = vec4(a);",
+        "}",
+        "",
+        "void main() {",
+        "  vec4 color = vec4(0.0, 0.0, 0.0, 1.0);",
+        "  mainImage(color, (floor(vUV * iResolution.xy) + 0.5));",
+        "  if (_fvI != -1) { fragColor = _fvV; return; }",
+        "  fragColor = vec4(color.rgb, 1.0);",
+        "}",
+        "",
+      ].join("\n"),
+    });
+  });
+  it("大预览的探针", () => {
+    expect(buildProbeSource(source, skeleton, targets[1])).toEqual({
+      uniform: "_fvP",
+      code: [
+        "uniform vec3 _fvP; vec4 _fvV = vec4(0.0); void _fvR(int _fvi, float _fvv) { _fvV = vec4(_fvv, 0.0, 0.0, 1.0); } void _fvR(int _fvi, vec2 _fvv) { _fvV = vec4(_fvv, 0.0, 1.0); } void _fvR(int _fvi, vec3 _fvv) { _fvV = vec4(_fvv, 1.0); } void _fvR(int _fvi, vec4 _fvv) { _fvV = vec4(_fvv.rgb, 1.0); } void mainImage(out vec4 fragColor, in vec2 fragCoord) {",
+        "float a = fragCoord.x;",
+        "if (a > 1.0) { a = 2.0; _fvR(0, a); }",
+        "fragColor = vec4(a);",
+        "}",
+        "",
+        "void main() {",
+        "  vec4 color = vec4(0.0, 0.0, 0.0, 1.0);",
+        "  mainImage(color, gl_FragCoord.xy);",
+        "  vec4 _fvp_v = _fvV;",
+        "  float _fvp_m = _fvP.x; float _fvp_a = _fvP.y; float _fvp_b = _fvP.z;",
+        "  vec3 _fvp_c;",
+        "  if (_fvp_v.a == 0.0) _fvp_c = vec3(mod(floor(gl_FragCoord.x) + floor(gl_FragCoord.y), 12.0) < 6.0 ? 0.36 : 0.25);",
+        "  else if ((floatBitsToUint(_fvp_v.x) & 0x7f800000u) == 0x7f800000u) _fvp_c = vec3(1.0, 0.0, 1.0);",
+        "  else { if (_fvp_m < 0.5) _fvp_c = vec3(0.15, 0.157, 0.176); else if (_fvp_m < 1.5) _fvp_c = vec3(_fvp_b > _fvp_a ? clamp((_fvp_v.x - _fvp_a) / (_fvp_b - _fvp_a), 0.0, 1.0) : 0.5); else _fvp_c = (_fvp_v.x < 0.0 ? vec3(0.15, 0.5, 1.0) : vec3(1.0, 0.55, 0.1)) * (_fvp_a > 0.0 ? min(abs(_fvp_v.x) / _fvp_a, 1.0) : 0.0); }",
+        "  fragColor = vec4(_fvp_c, 1.0);",
+        "}",
+        "",
+      ].join("\n"),
+    });
+  });
+});
