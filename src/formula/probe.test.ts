@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { buildFormula } from "./graph";
 import liquidGlass from "./liquid-glass.fixture.glsl?raw";
 import { findProbe, probeTargets, rowLabel, rowProbe, type AssignRow, type ProbeTarget } from "./model";
-import { buildPreviewSource, buildProbeSource, targetLines } from "./probe";
+import { buildPreviewSource, buildProbeSource, takePasses, targetLines } from "./probe";
 
 function setup(source: string) {
   const outcome = buildFormula(source);
@@ -147,6 +147,12 @@ describe("节点预览：一份代码装下所有的量", () => {
     const target = findProbe(skeleton, "fragCoord#in")!;
     expect(preview([target])).toContain("in vec2 fragCoord) { _fvR(0, fragCoord);\n");
   });
+});
+
+it("takePasses：总圈数取绝对值最大的，a 还原成 1 和 0", () => {
+  const values = new Float32Array([5, 0, 0, 3, 6, 0, 0, -7, 7, 0, 0, 0]);
+  expect(takePasses(values)).toBe(7);
+  expect([...values]).toEqual([5, 0, 0, 1, 6, 0, 0, 0, 7, 0, 0, 0]);
 });
 
 describe("循环外的变量：生成的代码逐字锁定", () => {

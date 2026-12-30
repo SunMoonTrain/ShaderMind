@@ -14,6 +14,8 @@ export interface ProbeSource {
   code: string;
   /** 要另外赋值的 uniform：节点预览是「画第几个」（int），大预览的探针是配色（vec3，见 paintUniform） */
   uniform: string;
+  /** 目标在循环里时才有：看第几圈的值（int），0 是末次 */
+  pass?: string;
 }
 
 /** 用户代码里已经有这个前缀时换一个，免得莫名其妙编译不过 */
@@ -25,15 +27,22 @@ function freePrefix(source: string): string {
 
 const sitesOf = (target: ProbeTarget): ProbeSite[] => (target.site ? [...target.also, target.site] : []);
 
+/** 循环里的目标加的名字：选第几圈的 uniform、数到第几圈 */
+const passNames = (prefix: string) => ({ pass: `${prefix}K`, count: `${prefix}N` });
+
 /** 在 targets 的每个插入点插上记录，第 i 个目标的编号是 i */
 function record(targets: ProbeTarget[], prefix: string): { at: number; text: string }[] {
   // 位置 → 要包的语句（null 表示不用包）→ 插的话
   const places = new Map<number, Map<number | null, string>>();
+  const { pass, count } = passNames(prefix);
+  const counters: { at: number; text: string }[] = [];
   targets.forEach((target, i) => {
+    if (target.loop) counters.push({ at: target.loop.from, text: ` ${count}++;` });
+    const chosen = target.loop ? `if (${pass} == 0 || ${count} == ${pass}) ` : "";
     for (const { at, wrapFrom } of sitesOf(target)) {
       let place = places.get(at);
       if (!place) places.set(at, (place = new Map()));
-      place.set(wrapFrom, `${place.get(wrapFrom) ?? ""} ${prefix}R(${i}, ${target.name});`);
+      place.set(wrapFrom, `${place.get(wrapFrom) ?? ""} ${chosen}${prefix}R(${i}, ${target.name});`);
     }
   });
   const edits: { at: number; text: string }[] = [];
@@ -44,16 +53,18 @@ function record(targets: ProbeTarget[], prefix: string): { at: number; text: str
     edits.push({ at, text: wrapped.map(([wrapFrom, text]) => (wrapFrom === null ? text : `${text} }`)).join("") });
     for (const [wrapFrom] of wrapped) if (wrapFrom !== null) openings.push({ at: wrapFrom, text: "{ " });
   }
-  // 排序是稳定的：同一个位置先收上一句的花括号，再开下一句的
-  return [...edits, ...openings];
+  // 排序是稳定的：同一个位置先计数再记录，不然第一句的值会算到上一圈；先收上一句的花括号，再开下一句的
+  return [...counters, ...edits, ...openings];
 }
 
 function assemble(source: string, skeleton: Skeleton, targets: ProbeTarget[], prefix: string, uniform: string, onlyIndex: string | null): string {
   const [value, index] = [`${prefix}V`, `${prefix}i`];
   const store = (type: string, rgb: string) =>
     `void ${prefix}R(int ${index}, ${type} ${prefix}v) { ${onlyIndex ? `if (${index} == ${onlyIndex}) ` : ""}${value} = vec4(${rgb}, 1.0);`;
+  const { pass, count } = passNames(prefix);
   const declarations = [
     `uniform ${uniform};`,
+    ...(targets.some((target) => target.loop) ? [`uniform int ${pass}; int ${count} = 0;`] : []),
     `vec4 ${value} = vec4(0.0);`,
     `${store("float", `${prefix}v, 0.0, 0.0`)} }`,
     `${store("vec2", `${prefix}v, 0.0`)} }`,
@@ -85,25 +96,40 @@ function entry(code: string, source: string, prefix: string, coord: string): { c
 
 /**
  * 节点预览：一份代码装下所有目标，uniform 说画第几个，输出记下的数值（a 为 0 表示没走到）；OUTPUT_INDEX 画原画面。
+ * 目标在循环里时，a 里还带着循环转了几圈：记到了是正的，没走到是负的，读回后用 takePasses 取出来。
  * 小图只有一百多像素宽，坐标按大预览算：iResolution 传大预览的尺寸，这里把小图的位置换算成大预览里的像素坐标。
  */
 export function buildPreviewSource(source: string, skeleton: Skeleton, targets: ProbeTarget[], alpha: AlphaMode): ProbeSource {
   const prefix = freePrefix(source);
   const uniform = `${prefix}I`;
+  const { pass, count } = passNames(prefix);
+  const looped = targets.some((target) => target.loop);
+  const value = looped ? `vec4(${prefix}V.rgb, ${prefix}V.a > 0.0 ? float(${count}) : -float(${count}))` : `${prefix}V`;
   const coord = "(floor(vUV * iResolution.xy) + 0.5)";
   const probed = assemble(source, skeleton, targets, prefix, `int ${uniform}`, uniform);
   const { code, run } = entry(probed.replace(/\bgl_FragCoord\b/g, `vec4(${coord}, gl_FragCoord.zw)`), source, prefix, coord);
   return {
     uniform,
+    ...(looped ? { pass } : {}),
     code: `${code}
 void main() {
   vec4 color = vec4(0.0, 0.0, 0.0, 1.0);
   ${run}
-  if (${uniform} != ${OUTPUT_INDEX}) { fragColor = ${prefix}V; return; }
+  if (${uniform} != ${OUTPUT_INDEX}) { fragColor = ${value}; return; }
   ${showColor(alpha, coord)}
 }
 `,
   };
+}
+
+/** 取出一帧里循环最多转了几圈，再把 a 还原成 1（记到了）和 0（没走到）。一帧只能取一次 */
+export function takePasses(values: Float32Array): number {
+  let passes = 0;
+  for (let i = 3; i < values.length; i += 4) {
+    passes = Math.max(passes, Math.abs(values[i]));
+    values[i] = values[i] > 0 ? 1 : 0;
+  }
+  return passes;
 }
 
 /** 大预览的探针：只看一个量，直接画成图。target.site 为空时不能调用 */

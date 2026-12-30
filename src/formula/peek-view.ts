@@ -4,6 +4,7 @@ import { icon } from "../ui/icons";
 import type { PeekOutcome } from "./peek";
 import type { PeekRequest } from "./peek-worker";
 import { longestRange, sameText, type PreviewType } from "./paint";
+import { createPassSlider } from "./pass-slider";
 import { fitInside, Previews, type PreviewFrame } from "./previews";
 import { createScale, linesBelow } from "./value-scale";
 
@@ -57,6 +58,7 @@ export function showPeek(host: HTMLElement, word: PeekWord, renderer: Renderer, 
   const when = div("sm-peek-when");
   const range = div("sm-peek-range");
   const scale = createScale();
+  const slider = createPassSlider();
   const pause = document.createElement("button");
   pause.className = "icon-btn sm-peek-pause";
   const showPaused = () => {
@@ -103,6 +105,7 @@ export function showPeek(host: HTMLElement, word: PeekWord, renderer: Renderer, 
     previews?.setRunning(false);
     picture.remove();
     scale.root.remove();
+    slider.root.remove();
     range.remove();
     pause.remove();
     when.className = "sm-peek-reason";
@@ -121,6 +124,7 @@ export function showPeek(host: HTMLElement, word: PeekWord, renderer: Renderer, 
     note.style.fontSize = same ? `${Math.min(28, (width - 12) / (same.length * 0.62))}px` : "";
     note.classList.toggle("number", same !== null);
     scale.update(frame);
+    if (frame.passes !== null) slider.setTotal(frame.passes);
     const lines = linesBelow(frame);
     // 没变就不写：每秒十次，写一次就要重新量一次悬浮窗
     if (range.dataset.text !== lines.join()) {
@@ -139,11 +143,14 @@ export function showPeek(host: HTMLElement, word: PeekWord, renderer: Renderer, 
     when.textContent = info.when;
     // 色带、范围那几行先占着地方（高度和最长时的宽度），数出来、数值变长变短的时候窗口都不跳
     if (target.type === "float") picture.after(scale.root);
-    reserve(target.type === "vec2" ? 2 : 0);
+    if (target.loop) head.before(slider.root);
+    // 循环里换一圈，常常只有一部分像素走到：「走到 50%」那一行也先占着
+    reserve((target.type === "vec2" ? 2 : 0) + (target.loop ? 1 : 0));
     range.dataset.longest = longestRange(target.type as PreviewType);
     const ratio = window.devicePixelRatio || 1;
     previews = new Previews(renderer, {
       single: target,
+      pass: () => slider.pass,
       getSource: () => word.source,
       requests: () => [{ key: target.key, width: width * ratio, height: height * ratio, focus: true }],
       onFrame,

@@ -2115,6 +2115,18 @@ button.sb-item:hover { background: var(--bg-hover); color: var(--text-primary); 
 .sm-peek-pause { flex: none; width: var(--control-xs); height: var(--control-xs); }
 .sm-peek-reason { max-width: calc(260px * var(--ui-scale)); line-height: 1.5; color: var(--warning); }
 .sm-peek .value-scale { margin-bottom: var(--space-6); }
+/* 循环里的变量选看第几圈（formula/pass-slider.ts）。右边的字宽度固定，圈数变长、换成「末次」时滑条不变短 */
+.pass-slider { position: relative; display: flex; align-items: center; gap: var(--space-4); height: var(--control-xs); margin-bottom: var(--space-6); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.pass-slider-step { flex: none; width: var(--control-xs); height: var(--control-xs); }
+.pass-slider-step[aria-disabled="true"] { opacity: .35; }
+.pass-slider-track { --thumb: calc(10px * var(--ui-scale)); position: relative; flex: 1 0 calc(80px * var(--ui-scale)); height: 100%; cursor: pointer; touch-action: none; }
+.pass-slider-track::before, .pass-slider-fill { content: ""; position: absolute; left: 0; top: 50%; height: 4px; margin-top: -2px; border-radius: 2px; }
+.pass-slider-track::before { right: 0; background: var(--border-strong); }
+.pass-slider-fill { background: var(--accent); }
+.pass-slider-thumb { position: absolute; top: 50%; width: var(--thumb); height: var(--thumb); margin-top: calc(var(--thumb) / -2); border-radius: 50%; background: var(--accent); }
+.pass-slider-label { flex: none; width: 12ch; margin-left: var(--space-4); color: var(--text-primary); }
+.pass-slider:not(.ready) > :not(.pass-slider-only) { visibility: hidden; }
+.pass-slider-only { position: absolute; left: 0; color: var(--text-primary); }
 .sm-peek-range { line-height: 1.5; font-variant-numeric: tabular-nums; }
 /* 看不见的一行，把宽度撑到最长时的样子：数值位数变了，窗口不变宽、图不挪 */
 .sm-peek-range::before { content: attr(data-longest); display: block; height: 0; overflow: hidden; visibility: hidden; white-space: nowrap; }

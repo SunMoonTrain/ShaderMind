@@ -54,6 +54,12 @@ export type Row = AssignRow | BlockRow;
 /** 依赖图内容面板里的一行：可以带源码注释，显示在它上面 */
 export type GraphRow = Row & { notes?: string[] };
 
+/** 目标所在的最内层循环：计数插在循环体开头 */
+export interface LoopBody {
+  /** 循环体的花括号后面 */
+  from: number;
+}
+
 /** 一个能探针的量：逐行页签的一行，或者依赖图里没有对应行的（if 汇合之后、循环之后、函数写的变量） */
 export interface ProbeTarget {
   /** 用名字 + 版本认，代码改动后位置和编号都可能变。和逐行页签同一个版本时一样 */
@@ -73,6 +79,8 @@ export interface ProbeTarget {
   also: ProbeSite[];
   /** 按钮置灰时的提示 */
   blocked: string | null;
+  /** 在循环体里：能选看第几圈的值。只有双击变量时才有，一份代码里只能有这一个目标 */
+  loop?: LoopBody;
 }
 
 /** 输出不是变量，是整个画面：预览和探针用这个编号认它 */

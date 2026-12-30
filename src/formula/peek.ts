@@ -1,5 +1,5 @@
 import { definesMain } from "../glsl";
-import { versionLabel, type AssignRow, type ProbeSite, type ProbeTarget, type Skeleton } from "./model";
+import { versionLabel, type AssignRow, type LoopBody, type ProbeSite, type ProbeTarget, type Skeleton } from "./model";
 import { assignedBase, assignmentParts, builtinVariables, isProbeType, parseShader, SkeletonBuilder, type ParsedShader } from "./skeleton";
 import type { Node } from "./tex";
 
@@ -61,8 +61,8 @@ class Finder {
   private readonly globals = new Map<string, Variable>();
   private readonly builtins = builtinVariables();
   private scopes: Map<string, Variable>[] = [];
-  /** 正在找的地方在循环体里 */
-  private inLoop = false;
+  /** 正在找的地方在哪个循环体里，最内层的那个 */
+  private loopBody: LoopBody | null = null;
   private readonly skeleton: Skeleton;
 
   constructor(
@@ -152,7 +152,7 @@ class Finder {
 
   private value(variable: Variable, site: ProbeSite, when: string): PeekOutcome {
     if (!isProbeType(variable.type)) return this.noPicture(variable);
-    const target: ProbeTarget = { key: "peek", label: this.name, name: this.name, type: variable.type, site, also: [], blocked: null };
+    const target: ProbeTarget = { key: "peek", label: this.name, name: this.name, type: variable.type, site, also: [], blocked: null, ...(this.loopBody && !variable.fixed ? { loop: this.loopBody } : {}) };
     return { kind: "value", info: this.info(variable, when), target, skeleton: { ...this.skeleton, rows: [] } };
   }
 
@@ -239,7 +239,7 @@ class Finder {
     // while (bool b = …)：初值里的同名变量是外面那个
     if (condition?.type === "condition_expression" && !contains(condition.initializer, this.pos)) this.declare(scope, { ...condition, declarations: [condition] });
     if (contains(body, this.pos)) {
-      this.inLoop = true;
+      this.loopBody = { from: start(body.lb) + 1 };
       return this.statement(body, { hoist: null });
     }
     const variable = this.resolve();
@@ -272,7 +272,7 @@ class Finder {
     const mine = own.get(this.name);
     const variable = mine ?? this.resolve();
     if (!variable) return { kind: "none" };
-    if (this.inLoop && !isProbeType(variable.type)) return this.noPicture(variable);
+    if (this.loopBody && !isProbeType(variable.type)) return this.noPicture(variable);
 
     const declarator = path.find((p) => p.type === "declaration" && p.identifier === node);
     if (declarator && !declarator.initializer) return this.blocked(variable, NO_VALUE);
@@ -281,7 +281,7 @@ class Finder {
       if (!statement.semi || statement.type === "return_statement") return this.blocked(variable, NO_SITE);
       const site = { at: start(statement.semi) + 1, wrapFrom: context.hoist ? start(statement) : null };
       // 循环里的一条语句执行很多次，不写是第几次赋值
-      const written = !this.inLoop && (!mine || !!declarator);
+      const written = !this.loopBody && (!mine || !!declarator);
       return this.value(variable, site, `${written ? this.version(site) : ""}第 ${line} 行算完的值`);
     }
     if (variable.fixed) return this.global(null);

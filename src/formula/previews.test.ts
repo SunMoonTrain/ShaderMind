@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PreviewJob, PreviewSlot, Renderer } from "../renderer";
 import { buildFormula } from "./graph";
 import { OUTPUT_KEY, probeTargets, type ProbeTarget, type Skeleton } from "./model";
+import { findPeek } from "./peek";
 import { fitInside, Previews, withoutBroken, type PreviewFrame, type PreviewRequest } from "./previews";
 
 const wrap = (body: string) => `void mainImage(out vec4 fragColor, in vec2 fragCoord) {\n${body}\n}\n`;
@@ -42,9 +43,15 @@ class StubRenderer {
     this.ready = false;
     this.cleared++;
   }
-  drawPreviews(_slot: PreviewSlot, jobs: PreviewJob[]) {
+  readonly passes: number[] = [];
+  /** 读回来的 a */
+  alpha = 1;
+  /** 给了就画成从 0 到它的渐变 */
+  top: number | null = null;
+  drawPreviews(_slot: PreviewSlot, jobs: PreviewJob[], pass = 0) {
     this.drawn.push(jobs);
-    const cells = jobs.map((job) => new Float32Array(job.width * job.height * 4).fill(1));
+    this.passes.push(pass);
+    const cells = jobs.map((job) => new Float32Array(job.width * job.height * 4).fill(1).map((v, i) => (i % 4 === 3 ? this.alpha : this.top === null ? v : (this.top * i) / (job.width * job.height * 4))));
     return { read: () => cells, dispose: () => {} };
   }
 }
@@ -63,7 +70,7 @@ async function run(ms: number, frame = 25): Promise<void> {
   }
 }
 
-function setup(requests: PreviewRequest[] = [{ key: "a#1", width: 40, height: 40 }], single?: ProbeTarget) {
+function setup(requests: PreviewRequest[] = [{ key: "a#1", width: 40, height: 40 }], single?: ProbeTarget, pass?: () => number) {
   const renderer = new StubRenderer();
   const frames: PreviewFrame[] = [];
   const states: [boolean, string | null][] = [];
@@ -77,6 +84,7 @@ function setup(requests: PreviewRequest[] = [{ key: "a#1", width: 40, height: 40
     onState: (fresh, problem) => states.push([fresh, problem]),
     onClock: () => {},
     single,
+    pass,
   });
   const setSource = previews.setSource.bind(previews);
   previews.setSource = (next) => {
@@ -281,6 +289,72 @@ describe("画哪些、多久画一次", () => {
     await run(700);
     expect(other.codes).toHaveLength(1);
     expect(other.drawn.length).toBeGreaterThan(0);
+  });
+});
+
+describe("循环里的变量选看第几圈", () => {
+  const LOOP = wrap("float a = 0.0;\nfor (int i = 0; i < 8; i++) { a += 1.0; }\nfragColor = vec4(a);");
+  const at = LOOP.indexOf("a += 1.0");
+  const start = (pass: () => number) => {
+    const out = findPeek(LOOP, "a", at);
+    if (out.kind !== "value") throw new Error("找不到");
+    const all = setup([{ key: out.target.key, width: 40, height: 40 }], out.target, pass);
+    all.previews.setSource({ source: LOOP, skeleton: out.skeleton });
+    return all;
+  };
+
+  it("取出总圈数；没走到的是负数，还原成 0", async () => {
+    const { renderer, frames } = start(() => 0);
+    renderer.alpha = 8;
+    await run(200);
+    expect(frames[0]).toMatchObject({ passes: 8, stats: { reached: frames[0].stats.pixels } });
+    renderer.alpha = -5;
+    renderer.inputs = "2";
+    await run(200);
+    expect(frames.at(-1)).toMatchObject({ passes: 5, stats: { reached: 0 } });
+  });
+
+  it("换一圈不重新编译；输入不变也重画，一直画到范围收完", async () => {
+    let pass = 0;
+    const { renderer } = start(() => pass);
+    await run(3000);
+    const settled = renderer.drawn.length;
+    await run(1000);
+    expect(renderer.drawn).toHaveLength(settled);
+    pass = 3;
+    const changed = now;
+    await run(1000);
+    const middle = renderer.drawn.length;
+    expect(renderer.passes.at(-1)).toBe(3);
+    await run(300);
+    expect(renderer.drawn.length).toBeGreaterThan(middle);
+    await run(1000);
+    const done = renderer.drawn.length;
+    await run(1000);
+    expect(renderer.drawn).toHaveLength(done);
+    expect(now - changed).toBeGreaterThan(3000);
+    expect(renderer.codes).toHaveLength(1);
+  });
+
+  it("换到数值小一千倍的一圈：输入不变也画到配色收完才停", async () => {
+    let pass = 0;
+    const { renderer, frames } = start(() => pass);
+    renderer.top = 1000;
+    await run(3000);
+    pass = 1;
+    renderer.top = 1;
+    await run(8000);
+    expect(frames.at(-1)!.paint.b).toBeLessThan(1.05);
+    const done = renderer.drawn.length;
+    await run(1000);
+    expect(renderer.drawn).toHaveLength(done);
+  });
+
+  it("不在循环里的量没有圈数", async () => {
+    const { previews, frames } = setup();
+    previews.setSource(parse(SOURCE));
+    await run(700);
+    expect(frames[0].passes).toBeNull();
   });
 });
 

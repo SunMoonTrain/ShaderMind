@@ -74,6 +74,8 @@ export type PreviewSlot = "graph" | "peek";
 
 interface PreviewState {
   program: LinkedProgram | null;
+  /** 选看循环第几圈的 uniform；代码里没有时是 null */
+  pass: WebGLUniformLocation | null;
   generation: number;
   texture: WebGLTexture | null;
   framebuffer: WebGLFramebuffer | null;
@@ -82,7 +84,7 @@ interface PreviewState {
   buffers: WebGLBuffer[];
 }
 
-const newPreviewState = (generation = 0): PreviewState => ({ program: null, generation, texture: null, framebuffer: null, size: [0, 0], buffers: [] });
+const newPreviewState = (generation = 0): PreviewState => ({ program: null, pass: null, generation, texture: null, framebuffer: null, size: [0, 0], buffers: [] });
 
 /** 节点预览要画的一张小图：画第几个量，多大 */
 export interface PreviewJob {
@@ -609,9 +611,9 @@ export class Renderer {
 
   /**
    * 在后台编译节点预览用的代码（见 formula/probe.ts 的 buildPreviewSource），编好就换上。返回诊断，空的是成功；
-   * 编完之前又发起一次、clearPreview 过或者显卡上下文丢了，返回 null。
+   * 编完之前又发起一次、clearPreview 过或者显卡上下文丢了，返回 null。passUniform：选看循环第几圈的 uniform
    */
-  async compilePreview(slot: PreviewSlot, source: string, indexUniform: string): Promise<ShaderDiagnostic[] | null> {
+  async compilePreview(slot: PreviewSlot, source: string, indexUniform: string, passUniform?: string): Promise<ShaderDiagnostic[] | null> {
     const generation = ++this.previews[slot].generation;
     const pending = this.startLink(source, "opaque");
     if (!pending || !(await this.whenLinked(pending, () => generation === this.previews[slot].generation))) return null;
@@ -620,6 +622,7 @@ export class Renderer {
     const preview = this.previews[slot];
     if (preview.program) this.gl.deleteProgram(preview.program.program);
     preview.program = linked;
+    preview.pass = passUniform ? this.gl.getUniformLocation(linked.program, passUniform) : null;
     return [];
   }
 
@@ -655,9 +658,10 @@ export class Renderer {
 
   /**
    * 按大预览现在的尺寸、时间、鼠标、纹理画一批小图，发起读回，不等显卡。没编译好、画不了时返回 null。
-   * 小图从上到下叠在一张浮点纹理里，一次读回：Direct3D 上一个缓冲里分几次读，后一次会等前一次读完
+   * 小图从上到下叠在一张浮点纹理里，一次读回：Direct3D 上一个缓冲里分几次读，后一次会等前一次读完。
+   * pass：看循环第几圈，0 是末次
    */
-  drawPreviews(slot: PreviewSlot, jobs: PreviewJob[]): PreviewTicket | null {
+  drawPreviews(slot: PreviewSlot, jobs: PreviewJob[], pass = 0): PreviewTicket | null {
     const gl = this.gl;
     const preview = this.previews[slot];
     const { program } = preview;
@@ -671,6 +675,7 @@ export class Renderer {
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.useProgram(program.program);
     this.bindInputs(program.uniforms, this.canvas.width, this.canvas.height, this.lastDt);
+    if (preview.pass) gl.uniform1i(preview.pass, pass);
     let y = 0;
     for (const job of jobs) {
       gl.viewport(0, y, job.width, job.height);

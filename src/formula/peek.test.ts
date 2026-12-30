@@ -78,8 +78,42 @@ describe("全局的", () => {
   });
 });
 
+const aroundOutside = around;
+
 describe("循环里的", () => {
   const loop = (body: string, head = "for (int i = 0; i < 8; i++)") => main(`float a = 0.0;\n${head} {\n${body}\n}`);
+  const CHOSEN = "if (_fvK == 0 || _fvN == _fvK) ";
+  /** 每处记录都带着选圈的条件；去掉它，剩下的和循环外的一样比 */
+  const around = (marked: string) => {
+    const line = aroundOutside(marked);
+    expect(line).toContain(`${CHOSEN}_fvR(0,`);
+    return line.replace(CHOSEN, "");
+  };
+  const codeOf = (marked: string) => {
+    const { out, source } = peek(marked);
+    if (out.kind !== "value") throw new Error(JSON.stringify(out));
+    return buildPreviewSource(source, out.skeleton, [out.target], "opaque");
+  };
+  it("在循环体开头计数，同一个位置先计数再记录；a 带着圈数回来", () => {
+    const { code, pass } = codeOf(main("float a = 0.0;\nfor (int i = 0; i < 8; i++) {a = ‸a + 1.0;}"));
+    expect(pass).toBe("_fvK");
+    expect(code).toContain("uniform int _fvK; int _fvN = 0;");
+    expect(code).toContain(`{ _fvN++; ${CHOSEN}_fvR(0, a);a = a + 1.0;}`);
+    expect(code).toContain("fragColor = vec4(_fvV.rgb, _fvV.a > 0.0 ? float(_fvN) : -float(_fvN));");
+  });
+  it("嵌套：计数放在最内层，只有目标所在的那一层", () => {
+    const { code } = codeOf(main("float a = 0.0;\nfor (int j = 0; j < 2; j++) {\nfor (int i = 0; i < 8; i++) {\n‸a += 1.0;\n}\n}"));
+    expect(code).toContain("j++) {\nfor (int i = 0; i < 8; i++) { _fvN++;\n");
+    expect(code.match(/_fvN\+\+/g)).toHaveLength(1);
+    expect(codeOf(main("float a = 0.0;\nfor (int j = 0; j < 2; j++) {\nfor (int i = 0; i < 8; i++) { a += 1.0; }\n‸a *= 2.0;\n}")).code).toContain("j++) { _fvN++;\nfor (int i = 0; i < 8; i++) { a += 1.0; }\n");
+  });
+  it("循环里用到的常量、内建输入和循环外一样，不选圈", () => {
+    for (const source of [loop("a += ‸iTime;"), main("float a = 0.0;\nfor (int i = 0; i < 3; i++) { a += ‸R; }", "const float R = 1.0;")]) {
+      const { code, pass } = codeOf(source);
+      expect(pass).toBeUndefined();
+      expect(code).not.toMatch(/_fv[NK]/);
+    }
+  });
   it("被赋值的看算完的，用到的看这条语句之前的，不写是第几次赋值", () => {
     expect(around(loop("‸a += 1.0;"))).toContain("a += 1.0; _fvR(0, a);");
     expect(around(loop("a = ‸a + 1.0;"))).toContain("_fvR(0, a);a = a + 1.0;");
@@ -96,7 +130,7 @@ describe("循环里的", () => {
   it("循环里的 if：读的提到 if 前面，不会提到循环外面", () => {
     expect(around(loop("if (a > 0.0) a = ‸a + 2.0;"))).toContain("_fvR(0, a);if (a > 0.0) a = a + 2.0;");
     expect(around(loop("if (a > 0.0) ‸a = 2.0;"))).toContain("if (a > 0.0) { a = 2.0; _fvR(0, a); }");
-    expect(around(main("float a = 0.0;\nif (a < 1.0) for (int i = 0; i < 3; i++) { a = ‸a + 1.0; }"))).toContain("{ _fvR(0, a);a = a + 1.0; }");
+    expect(around(main("float a = 0.0;\nif (a < 1.0) for (int i = 0; i < 3; i++) { a = ‸a + 1.0; }"))).toContain("i++) { _fvN++; _fvR(0, a);a = a + 1.0; }");
   });
   it("循环头里声明的变量，在循环体里能看", () => {
     expect(around(main("for (float t = 0.0; t < 9.0; t += 1.0) { float a = ‸t; }"))).toContain("_fvR(0, t);float a = t;");

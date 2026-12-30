@@ -367,6 +367,19 @@ describe("节点预览", () => {
     expect(gl.misuse).toEqual([]);
   });
 
+  it("选看循环第几圈：代码里有那个 uniform 才传", async () => {
+    const { gl, renderer } = setup();
+    const sent = vi.spyOn(gl, "uniform1i");
+    const passes = () => (sent.mock.calls as unknown as [{ name: string } | null, number][]).filter(([at]) => at?.name === "_fvK").map(([, value]) => value);
+    await renderer.compilePreview("peek", P, "_fvI");
+    renderer.drawPreviews("peek", jobs, 3);
+    expect(passes()).toEqual([]);
+    await renderer.compilePreview("peek", P, "_fvI", "_fvK");
+    renderer.drawPreviews("peek", jobs, 3);
+    renderer.drawPreviews("peek", jobs);
+    expect(passes()).toEqual([3, 0]);
+  });
+
   it("编不过返回诊断，之前编好的接着用", async () => {
     const { renderer } = setup();
     await renderer.compilePreview("graph", P, "_fvI");

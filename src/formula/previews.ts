@@ -2,7 +2,7 @@ import type { PreviewSlot, PreviewTicket, Renderer } from "../renderer";
 import { OUTPUT_KEY, probeTargets, type ProbeTarget, type Skeleton } from "./model";
 import { colorize, measure, RangeTracker, type FrameStats, type Paint, type PreviewType } from "./paint";
 import { Pace } from "./pace";
-import { alphaIndex, buildPreviewSource, OUTPUT_INDEX, targetLines } from "./probe";
+import { alphaIndex, buildPreviewSource, OUTPUT_INDEX, takePasses, targetLines } from "./probe";
 
 /** 停手这么久才编译预览版：打字时不和大预览抢 */
 const SETTLE_MS = 500;
@@ -10,6 +10,8 @@ const SETTLE_MS = 500;
 const CLOCK_MS = 100;
 /** 输入不变以后还接着画这么久：范围收窄要时间，停在半路颜色就不对 */
 const RANGE_SETTLE_MS = 1200;
+/** 一次更新里配色范围动得不到范围的这么多，就算收完了 */
+const RANGE_STILL = 1e-3;
 /** 小图一共最多占大预览多少像素量：没有余量时、余量最多时。大预览还流畅时，每帧至少这么多张，但放大看的时候一张很大，总量另有上限 */
 const PIXEL_SHARE = [0.08, 0.16];
 const SMOOTH_CELLS = 4;
@@ -52,6 +54,8 @@ export interface PreviewFrame {
   image: ImageData | null;
   /** value 的：这个量现在的值（分量数和类型一样）；没走到是 null */
   value: number[] | null;
+  /** 这一帧里循环最多转了几圈；不是循环里的量是 null */
+  passes: number | null;
 }
 
 export interface PreviewsOptions {
@@ -69,6 +73,8 @@ export interface PreviewsOptions {
    * 不给就画代码里所有的量
    */
   single?: ProbeTarget;
+  /** single 在循环里时，看第几圈的值；0 是末次 */
+  pass?(): number;
 }
 
 interface State {
@@ -78,6 +84,8 @@ interface State {
   /** 上次画的时候输入是什么样、画多大 */
   inputs: string;
   inFlight: number;
+  /** 循环里的量：配色还在收。换一圈范围可能差上千倍，RANGE_SETTLE_MS 不够 */
+  settling: boolean;
 }
 
 interface Batch {
@@ -112,7 +120,7 @@ export class Previews {
   /** 编不出来的代码：不反复试 */
   private failed: { source: string; problem: string } | null = null;
   /** 正在用的程序：每个量的编号和类型 */
-  private program: { source: string; targets: Map<string, { index: number; type: PreviewType }> } | null = null;
+  private program: { source: string; looped: boolean; targets: Map<string, { index: number; type: PreviewType }> } | null = null;
 
   private readonly states = new Map<string, State>();
   private batches: Batch[] = [];
@@ -250,9 +258,11 @@ export class Previews {
 
     const { single } = this.options;
     let targets = single ? [single] : probeTargets(skeleton);
+    let looped = false;
     for (let round = 1; ; round++) {
       const code = buildPreviewSource(source, skeleton, targets, renderer.compiled?.alpha ?? "opaque");
-      const diagnostics = await renderer.compilePreview(this.slot, code.code, code.uniform);
+      const diagnostics = await renderer.compilePreview(this.slot, code.code, code.uniform, code.pass);
+      looped = code.pass !== undefined;
       if (this.compiling !== job) return;
       // 显卡上下文丢了：恢复后重来
       if (!diagnostics) return void (this.compiling = null);
@@ -267,6 +277,7 @@ export class Previews {
     this.inputs = "";
     this.program = {
       source,
+      looped,
       targets: new Map([
         [OUTPUT_KEY, { index: OUTPUT_INDEX, type: "output" as const }],
         ...targets.map((target, index) => [target.key, { index, type: target.type as PreviewType }] as const),
@@ -285,7 +296,9 @@ export class Previews {
       this.options.onClock?.(renderer.getTime(), width, height);
     }
     if (!program || !this.fresh) return;
-    const inputs = renderer.previewInputs(this.slot);
+    const pass = program.looped ? (this.options.pass?.() ?? 0) : 0;
+    // 换一圈也算输入变了：暂停时也接着画，直到范围收完
+    const inputs = renderer.previewInputs(this.slot) + (program.looped ? ` ${pass}` : "");
     if (inputs !== this.inputs) {
       this.inputs = inputs;
       this.inputsChangedAt = now;
@@ -306,10 +319,10 @@ export class Previews {
     for (const request of requests) {
       const { type } = program.targets.get(request.key)!;
       let state = this.states.get(request.key);
-      if (!state) this.states.set(request.key, (state = { tracker: new RangeTracker(type), type, drawnAt: 0, inputs: "", inFlight: 0 }));
+      if (!state) this.states.set(request.key, (state = { tracker: new RangeTracker(type), type, drawnAt: 0, inputs: "", inFlight: 0, settling: false }));
       if (state.inFlight >= MAX_SAME[roomy] || (state.drawnAt && !this.pace.due(now - state.drawnAt, !!request.focus))) continue;
       const signature = `${request.width}x${request.height} ${inputs}`;
-      if (!request.redraw && state.inputs === signature && state.drawnAt > this.inputsChangedAt + RANGE_SETTLE_MS) continue;
+      if (!request.redraw && state.inputs === signature && !state.settling && state.drawnAt > this.inputsChangedAt + RANGE_SETTLE_MS) continue;
       due.push({ request, state, signature });
     }
     // 等得最久的先画，看得见的太多时就是轮流；第一个（正在探的）总是先画，大预览的配色靠它
@@ -332,7 +345,7 @@ export class Previews {
       state.inFlight++;
     }
     if (!jobs.length) return;
-    const ticket = renderer.drawPreviews(this.slot, jobs);
+    const ticket = renderer.drawPreviews(this.slot, jobs, pass);
     if (ticket) this.batches.push({ ...batch, ticket });
     else for (const { state } of batch.items) state.inFlight--;
   }
@@ -351,6 +364,7 @@ export class Previews {
         batch.done++;
         item.state.inFlight--;
         const { tracker, type } = item.state;
+        const passes = this.program?.looped ? takePasses(values) : null;
         const stats = measure(values, type);
         let value: number[] | null = null;
         let image: ImageData | null = null;
@@ -361,16 +375,24 @@ export class Previews {
             if (type === "vec4") value.push(cells[batch.jobs[batch.done - 1] + 1][at]);
           }
         } else {
+          const before = tracker.paint;
           if (type !== "output") tracker.update(stats, now / 1000);
+          item.state.settling = passes !== null && moved(before, tracker.paint);
           image = new ImageData(item.width, item.height);
           colorize(values, item.width, item.height, type, tracker.paint, image.data);
         }
-        this.options.onFrame({ key: item.key, type, stats, paint: tracker.paint, image, value });
+        this.options.onFrame({ key: item.key, type, stats, paint: tracker.paint, image, value, passes });
       }
       for (const { state } of batch.items.slice(batch.done)) state.inFlight--;
       this.batches.shift();
     }
   }
+}
+
+/** 配色的范围还在明显地动 */
+function moved(from: Paint, to: Paint): boolean {
+  const span = to.mode === "gray" ? to.b - to.a : Math.max(to.a, to.b);
+  return Math.abs(to.a - from.a) + Math.abs(to.b - from.b) > span * RANGE_STILL;
 }
 
 /** 第一个走到了的像素从哪开始；没有是 -1 */
