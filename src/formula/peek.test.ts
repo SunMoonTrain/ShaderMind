@@ -107,6 +107,21 @@ describe("循环里的", () => {
     expect(code.match(/_fvN\+\+/g)).toHaveLength(1);
     expect(codeOf(main("float a = 0.0;\nfor (int j = 0; j < 2; j++) {\nfor (int i = 0; i < 8; i++) { a += 1.0; }\n‸a *= 2.0;\n}")).code).toContain("j++) { _fvN++;\nfor (int i = 0; i < 8; i++) { a += 1.0; }\n");
   });
+  it("省略花括号：补一对，计数在最前面，记录在里面", () => {
+    const at = (line: string) => main(`float a = 0.0;\n${line}`);
+    const HEAD = "for (int i = 0; i < 3; i++) ";
+    expect(around(at(`${HEAD}‸a += 1.0;`))).toBe(`${HEAD}{ _fvN++; a += 1.0; _fvR(0, a); }`);
+    expect(around(at(`${HEAD}a = ‸a + 1.0;`))).toBe(`${HEAD}{ _fvN++; _fvR(0, a);a = a + 1.0; }`);
+    expect(around(at(`${HEAD}if (i == 0) ‸a += 1.0;`))).toBe(`${HEAD}{ _fvN++; if (i == 0) { a += 1.0; _fvR(0, a); } }`);
+    expect(around(at(`${HEAD}if (i == 0) a = ‸a + 1.0; else a = 2.0;`))).toBe(`${HEAD}{ _fvN++; _fvR(0, a);if (i == 0) a = a + 1.0; else a = 2.0; }`);
+    expect(around(at(`for (int j = 0; j < 2; j++) ${HEAD}{ ‸a += 1.0; }`))).toBe(`for (int j = 0; j < 2; j++) ${HEAD}{ _fvN++; a += 1.0; _fvR(0, a); }`);
+    expect(around(at(`while (a < 5.0) ‸a += 1.0;`))).toBe("while (a < 5.0) { _fvN++; a += 1.0; _fvR(0, a); }");
+    expect(around(at(`do ‸a += 1.0; while (a < 5.0);`))).toBe("do { _fvN++; a += 1.0; _fvR(0, a); } while (a < 5.0);");
+  });
+  it("do…while：循环体里能看，条件算循环头", () => {
+    expect(around(main("float a = 0.0;\ndo { ‸a += 1.0; } while (a < 5.0);"))).toBe("do { _fvN++; a += 1.0; _fvR(0, a); } while (a < 5.0);");
+    expect(reason(main("float a = 0.0;\ndo { a += 1.0; } while (‸a < 5.0);"))).toBe("位于循环头，请双击循环体内的变量");
+  });
   it("循环里用到的常量、内建输入和循环外一样，不选圈", () => {
     for (const source of [loop("a += ‸iTime;"), main("float a = 0.0;\nfor (int i = 0; i < 3; i++) { a += ‸R; }", "const float R = 1.0;")]) {
       const { code, pass } = codeOf(source);

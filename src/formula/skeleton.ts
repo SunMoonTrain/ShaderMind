@@ -359,7 +359,7 @@ export class SkeletonBuilder implements TexEnv {
 
   /** 写在 #if 里的不用挡：那一段没编译时，插进去的那句跟着一起没了，结果就是「没走到」 */
   private blockedReason(context: Context, site: ProbeSite | null): string | null {
-    if (context.inLoop) return "循环里的变量下一版支持";
+    if (context.inLoop) return "循环内的变量，请双击代码查看";
     if (!site) return "这条赋值写在条件表达式里，探针不支持";
     if (!this.outParamOk) return "mainImage 的第一个参数不是 vec4，探针不知道写到哪里";
     return null;

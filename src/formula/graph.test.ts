@@ -341,7 +341,7 @@ describe("探针", () => {
     expect(liquidGlass.slice(loop.flowProbes[0]!.site!.at).trimStart().startsWith("// 轻微磨砂")).toBe(true);
     const rows = nodeProbes(loop).filter((probe) => probe.key !== "refr#flow1");
     expect(rows.length).toBeGreaterThan(0);
-    for (const row of rows) expect(row.blocked).toBe("循环里的变量下一版支持");
+    for (const row of rows) expect(row.blocked).toBe("循环内的变量，请双击代码查看");
   });
 
   it("if 汇合之后：插在 if 的花括号后面，key 带撇", () => {

@@ -146,8 +146,8 @@ describe("液态玻璃的骨架", () => {
     const disp = byLabel.get("disp")!;
     expect(disp.probeable).toBe(true);
     expect(disp.site).toBeNull();
-    expect(disp.blocked).toContain("下一版支持");
-    expect(byLabel.get("refr")!.blocked).toContain("下一版支持");
+    expect(disp.blocked).toContain("请双击代码查看");
+    expect(byLabel.get("refr")!.blocked).toContain("请双击代码查看");
     expect(byLabel.get("d")!.site).not.toBeNull();
     expect(byLabel.get("d")!.blocked).toBeNull();
   });

@@ -94,9 +94,16 @@ export function showPeek(host: HTMLElement, word: PeekWord, renderer: Renderer, 
     rows = count;
     range.style.minHeight = `${count * 1.5}em`;
   };
-  const timer = window.setTimeout(() => {
+  // 解析完才知道有没有色带、滑条：还没解析完就先不显示，不然加上那几行时窗口会跳
+  let parsed = false;
+  let late = false;
+  const compiling = () => {
     note.textContent = "正在编译…";
     word.show();
+  };
+  const timer = window.setTimeout(() => {
+    if (parsed) compiling();
+    else late = true;
   }, COMPILING_DELAY);
 
   const refuse = (reason: string) => {
@@ -147,6 +154,8 @@ export function showPeek(host: HTMLElement, word: PeekWord, renderer: Renderer, 
     // 循环里换一圈，常常只有一部分像素走到：「走到 50%」那一行也先占着
     reserve((target.type === "vec2" ? 2 : 0) + (target.loop ? 1 : 0));
     range.dataset.longest = longestRange(target.type as PreviewType);
+    parsed = true;
+    if (late) compiling();
     const ratio = window.devicePixelRatio || 1;
     previews = new Previews(renderer, {
       single: target,

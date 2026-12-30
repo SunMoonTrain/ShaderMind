@@ -36,8 +36,13 @@ function record(targets: ProbeTarget[], prefix: string): { at: number; text: str
   const places = new Map<number, Map<number | null, string>>();
   const { pass, count } = passNames(prefix);
   const counters: { at: number; text: string }[] = [];
+  const closings: { at: number; text: string }[] = [];
   targets.forEach((target, i) => {
-    if (target.loop) counters.push({ at: target.loop.from, text: ` ${count}++;` });
+    if (target.loop) {
+      const { from, to } = target.loop;
+      counters.push({ at: from, text: to === null ? ` ${count}++;` : `{ ${count}++; ` });
+      if (to !== null) closings.push({ at: to, text: " }" });
+    }
     const chosen = target.loop ? `if (${pass} == 0 || ${count} == ${pass}) ` : "";
     for (const { at, wrapFrom } of sitesOf(target)) {
       let place = places.get(at);
@@ -53,8 +58,9 @@ function record(targets: ProbeTarget[], prefix: string): { at: number; text: str
     edits.push({ at, text: wrapped.map(([wrapFrom, text]) => (wrapFrom === null ? text : `${text} }`)).join("") });
     for (const [wrapFrom] of wrapped) if (wrapFrom !== null) openings.push({ at: wrapFrom, text: "{ " });
   }
-  // 排序是稳定的：同一个位置先计数再记录，不然第一句的值会算到上一圈；先收上一句的花括号，再开下一句的
-  return [...counters, ...edits, ...openings];
+  // 排序是稳定的：同一个位置先计数再记录，不然第一句的值会算到上一圈；先收上一句的花括号，再开下一句的；
+  // 循环体补的花括号在记录后面收
+  return [...counters, ...edits, ...closings, ...openings];
 }
 
 function assemble(source: string, skeleton: Skeleton, targets: ProbeTarget[], prefix: string, uniform: string, onlyIndex: string | null): string {

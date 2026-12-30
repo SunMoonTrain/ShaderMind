@@ -56,8 +56,10 @@ export type GraphRow = Row & { notes?: string[] };
 
 /** 目标所在的最内层循环：计数插在循环体开头 */
 export interface LoopBody {
-  /** 循环体的花括号后面 */
+  /** 循环体的花括号后面；省略花括号时是循环体开头 */
   from: number;
+  /** 省略花括号时是循环体结束的位置，要补一对花括号；否则是 null */
+  to: number | null;
 }
 
 /** 一个能探针的量：逐行页签的一行，或者依赖图里没有对应行的（if 汇合之后、循环之后、函数写的变量） */

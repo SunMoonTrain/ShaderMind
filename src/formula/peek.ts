@@ -1,6 +1,6 @@
 import { definesMain } from "../glsl";
 import { versionLabel, type AssignRow, type LoopBody, type ProbeSite, type ProbeTarget, type Skeleton } from "./model";
-import { assignedBase, assignmentParts, builtinVariables, isProbeType, parseShader, SkeletonBuilder, type ParsedShader } from "./skeleton";
+import { assignedBase, assignmentParts, builtinVariables, isProbeType, parseShader, SkeletonBuilder, statementEnd, type ParsedShader } from "./skeleton";
 import type { Node } from "./tex";
 
 /**
@@ -38,7 +38,6 @@ interface Context {
 }
 
 const IN_FUNCTION = "只能看 mainImage 里的变量：函数可能被调用好几次，不知道该看哪一次";
-const IN_LOOP = "循环里的变量暂时看不了";
 const IN_LOOP_HEAD = "位于循环头，请双击循环体内的变量";
 const NO_VALUE = "这里只是声明，还没有赋值";
 const NO_SITE = "写在条件或 return 里的赋值看不了";
@@ -219,13 +218,8 @@ class Finder {
       }
       case "for_statement":
       case "while_statement":
-      case "do_statement": {
-        if (node.type !== "do_statement" && node.body.type === "compound_statement") return this.loop(node);
-        const local = this.localOf(node);
-        if (local) return this.blocked(local, IN_LOOP);
-        const outer = this.resolve();
-        return outer?.fixed ? this.global(null) : this.blocked(outer, IN_LOOP);
-      }
+      case "do_statement":
+        return this.loop(node);
       default:
         return this.leaf(node, node, context);
     }
@@ -239,7 +233,7 @@ class Finder {
     // while (bool b = …)：初值里的同名变量是外面那个
     if (condition?.type === "condition_expression" && !contains(condition.initializer, this.pos)) this.declare(scope, { ...condition, declarations: [condition] });
     if (contains(body, this.pos)) {
-      this.loopBody = { from: start(body.lb) + 1 };
+      this.loopBody = body.type === "compound_statement" ? { from: start(body.lb) + 1, to: null } : { from: start(body), to: statementEnd(body) };
       return this.statement(body, { hoist: null });
     }
     const variable = this.resolve();
