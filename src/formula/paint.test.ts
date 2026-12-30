@@ -1,5 +1,5 @@
 import { describe as group, expect, it } from "vitest";
-import { colorize, describe, formatNumber, formatValue, longestRange, measure, RangeTracker, sameText, STRIPE_COLORS, type PreviewType } from "./paint";
+import { colorize, colorScale, describe, formatNumber, formatValue, longestRange, measure, RangeTracker, sameText, STRIPE_COLORS, zeroPosition, type PreviewType } from "./paint";
 
 /** null 表示没走到 */
 type Pixel = number[] | null;
@@ -94,6 +94,40 @@ group("画法", () => {
   it("第一行是画面最下面一行", () => {
     const { at } = paintOnce("float", floats(0, 1), 1);
     expect([at(0)[0], at(1)[0]]).toEqual([255, 0]);
+  });
+});
+
+group("悬浮窗的配色和色带", () => {
+  const dark = (...numbers: number[]) => {
+    const { paint, stats } = paintOnce("float", floats(...numbers));
+    const pixels = new Uint8ClampedArray(numbers.length * 4);
+    colorize(floats(...numbers), numbers.length, 1, "float", paint, pixels, true);
+    const pick = (from: Uint8ClampedArray, i: number) => [...from.slice(i * 4, i * 4 + 3)];
+    return { paint, stats, at: (i: number) => pick(pixels, i), scale: (i: number, width: number) => pick(colorScale(stats.min[0], stats.max[0], paint, width), i) };
+  };
+
+  it("跨过 0：零黑、正橙、负蓝，两边同一个比例尺，没有零线", () => {
+    const { at } = dark(-1, 0, 1, 4);
+    expect(at(1)).toEqual([0, 0, 0]);
+    expect(at(3)).toEqual([255, 140, 26]);
+    // 1 和 −1 都只有四分之一亮，−1 不会因为是最小的就拉满
+    expect(at(2)).toEqual([64, 35, 6]);
+    expect(at(0)).toEqual([10, 32, 64]);
+  });
+
+  it("不跨 0：和原来的灰度一样", () => {
+    for (const numbers of [[2, 3, 4], [-4, -3, -2], [0, 1, 2]]) {
+      const { at, stats, paint } = dark(...numbers);
+      const old = paintOnce("float", floats(...numbers));
+      numbers.forEach((_, i) => expect(at(i)).toEqual(old.at(i)));
+      expect(zeroPosition(stats, paint)).toBeNull();
+    }
+  });
+
+  it("色带的颜色和图里同一个数的颜色一样，0 的位置按比例", () => {
+    const { at, scale, stats, paint } = dark(-1, 0, 1, 4);
+    [0, 1, 2, 5].forEach((step, i) => expect(scale(step, 6)).toEqual(at(i)));
+    expect(zeroPosition(stats, paint)).toBeCloseTo(0.2);
   });
 });
 

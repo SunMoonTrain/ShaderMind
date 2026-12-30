@@ -16,6 +16,9 @@ export const BAD_COLOR: [number, number, number] = [1, 0, 1];
 /** float 有正有负：零白，负蓝、正红 */
 export const NEGATIVE_COLOR: [number, number, number] = [0.13, 0.33, 0.92];
 export const POSITIVE_COLOR: [number, number, number] = [0.92, 0.13, 0.11];
+/** 双击变量的悬浮窗里，float 有正有负：零黑，负蓝、正橙 */
+export const DARK_NEGATIVE_COLOR: [number, number, number] = [0.15, 0.5, 1];
+export const DARK_POSITIVE_COLOR: [number, number, number] = [1, 0.55, 0.1];
 
 /** 尺度用的分位数，免得被个别极端值带偏 */
 const LOW_QUANTILE = 0.02;
@@ -178,8 +181,19 @@ const stripe = (x: number, y: number) => STRIPE_COLORS[(x + y) % (2 * STRIPE) < 
 
 const unit = (v: number) => (v > 0 ? Math.min(v, 1) : 0);
 
-/** 把一帧数值画成 8 位图。values 第一行是画面最下面一行，pixels 第一行是最上面一行 */
-export function colorize(values: Float32Array, width: number, height: number, type: PreviewType, paint: Paint, pixels: Uint8ClampedArray): void {
+/**
+ * 把一帧数值画成 8 位图。values 第一行是画面最下面一行，pixels 第一行是最上面一行。
+ * darkZero：float 有正有负时零是黑的、负蓝正橙（悬浮窗），不是零白、负蓝正红加黑色零线
+ */
+export function colorize(
+  values: Float32Array,
+  width: number,
+  height: number,
+  type: PreviewType,
+  paint: Paint,
+  pixels: Uint8ClampedArray,
+  darkZero = false,
+): void {
   const { mode, a, b } = paint;
   const crosses = (p: number, neighbor: number) =>
     values[neighbor + 3] !== 0 && Number.isFinite(values[neighbor]) && values[p] < 0 !== values[neighbor] < 0;
@@ -214,6 +228,10 @@ export function colorize(values: Float32Array, width: number, height: number, ty
         red = unit(Math.abs(hue - 3) - 1) * bright;
         green = unit(Math.abs(((hue + 4) % 6) - 3) - 1) * bright;
         blue = unit(Math.abs(((hue + 2) % 6) - 3) - 1) * bright;
+      } else if (darkZero) {
+        const color = v < 0 ? DARK_NEGATIVE_COLOR : DARK_POSITIVE_COLOR;
+        const t = a > 0 ? Math.min(Math.abs(v) / a, 1) : 0;
+        [red, green, blue] = [color[0] * t, color[1] * t, color[2] * t];
       } else if ((x + 1 < width && crosses(p, p + 4)) || (y + 1 < height && crosses(p, p + width * 4))) {
         red = green = blue = 0; // 零线
       } else {
@@ -227,6 +245,21 @@ export function colorize(values: Float32Array, width: number, height: number, ty
       pixels[out + 3] = 255;
     }
   }
+}
+
+/** 悬浮窗图下面的色带：从 min 到 max 均匀排开，每个数是图里的什么颜色。一行 width 个像素 */
+export function colorScale(min: number, max: number, paint: Paint, width: number): Uint8ClampedArray<ArrayBuffer> {
+  const values = new Float32Array(width * 4);
+  for (let x = 0; x < width; x++) values.set([min + (max - min) * (x / (width - 1)), 0, 0, 1], x * 4);
+  const pixels = new Uint8ClampedArray(width * 4);
+  colorize(values, width, 1, "float", paint, pixels, true);
+  return pixels;
+}
+
+/** 0 在色带的什么位置（0 到 1）；这一帧没有跨过 0 时是 null */
+export function zeroPosition(stats: FrameStats, paint: Paint): number | null {
+  const [min, max] = [stats.min[0], stats.max[0]];
+  return paint.mode === "diverging" && min < 0 && max > 0 ? -min / (max - min) : null;
 }
 
 // ---------------------------------------------------------------- 大预览（着色器）
