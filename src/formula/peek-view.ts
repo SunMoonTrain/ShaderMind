@@ -87,7 +87,7 @@ export function showPeek(host: HTMLElement, word: PeekWord, renderer: Renderer, 
 
   let previews: Previews | null = null;
   let closed = false;
-  // 范围那几行占的高度只增不减：「走到 50%」时有时无，跟着伸缩的话窗口一直上下跳
+  // 范围那几行占的高度只增不减：「执行到该语句的像素：50%」时有时无，跟着伸缩的话窗口一直上下跳
   let rows = 0;
   const reserve = (count: number) => {
     if (count <= rows) return;
@@ -151,7 +151,7 @@ export function showPeek(host: HTMLElement, word: PeekWord, renderer: Renderer, 
     // 色带、范围那几行先占着地方（高度和最长时的宽度），数出来、数值变长变短的时候窗口都不跳
     if (target.type === "float") picture.after(scale.root);
     if (target.loop) head.before(slider.root);
-    // 循环里换一圈，常常只有一部分像素走到：「走到 50%」那一行也先占着
+    // 循环里换一圈，常常只有一部分像素走到：「执行到该语句的像素：50%」那一行也先占着
     reserve((target.type === "vec2" ? 2 : 0) + (target.loop ? 1 : 0));
     range.dataset.longest = longestRange(target.type as PreviewType);
     parsed = true;

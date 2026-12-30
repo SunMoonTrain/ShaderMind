@@ -161,22 +161,23 @@ group("文字", () => {
     expect(formatValue([-0.6, 0.8])).toBe("(−0.6, 0.8)");
   });
 
-  it("内容面板：真正的最小值最大值，走到多少", () => {
+  it("内容面板：真正的最小值最大值，执行到的像素占多少", () => {
     const text = (type: PreviewType, pixels: Pixel[]) => describe(measure(frame(pixels), type), type);
     expect(text("float", [[-0.3], [1.64]])).toEqual(["范围 −0.3 到 1.64"]);
     expect(text("float", [[32], [32]])).toEqual(["整个画面都是 32"]);
-    expect(text("float", [[32], null])).toEqual(["走到的地方都是 32", "走到 50%"]);
+    expect(text("float", [[32], null])).toEqual(["走到的地方都是 32", "执行到该语句的像素：50%"]);
     expect(text("vec2", [[0, 1], [2, 3]])).toEqual(["x 范围 0 到 2", "y 范围 1 到 3"]);
     expect(text("vec3", [[0, 1, 2]])).toEqual([]);
-    expect(text("vec3", [[0, 1, 2], null, null])).toEqual(["走到 33%"]);
+    expect(text("vec3", [[0, 1, 2], null, null])).toEqual(["执行到该语句的像素：33%"]);
+    expect(text("vec3", [[0, 1, 2], ...Array<Pixel>(200).fill(null)])).toEqual(["执行到该语句的像素：不足 1%"]);
     expect(text("float", [null])).toEqual(["没走到"]);
   });
 
   it("留宽度用的那一行，不比真的范围短", () => {
     const longest = (type: PreviewType, pixels: Pixel[]) => Math.max(...describe(measure(frame(pixels), type), type).map((line) => line.length));
     for (const n of [1.23e-10, 8.76e-5, 0.00123, 0.123, 12.34, 1234.5, 98765.4, 1.23e10, 1.23e38]) {
-      expect(longest("float", [[-n], [-n / 3]])).toBeLessThanOrEqual(longestRange("float").length);
-      expect(longest("vec2", [[-n, -n], [-n / 3, -n / 3]])).toBeLessThanOrEqual(longestRange("vec2").length);
+      expect(longest("float", [[-n], [-n / 3]])).toBeLessThanOrEqual(longestRange("float").split("\n")[0].length);
+      expect(longest("vec2", [[-n, -n], [-n / 3, -n / 3]])).toBeLessThanOrEqual(longestRange("vec2").split("\n")[0].length);
     }
   });
 });

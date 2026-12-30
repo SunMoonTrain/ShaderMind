@@ -309,13 +309,15 @@ export function sameText(stats: FrameStats, paint: Paint): string | null {
   return paint.mode === "number" && stats.finite > 0 ? formatValue(stats.max) : null;
 }
 
-/** describe 的范围那几行最长能有多长：双击变量的悬浮窗按它留宽度，数值变了窗口不变宽、图不挪 */
+const coverage = (share: string) => `执行到该语句的像素：${share}`;
+
+/** describe 的几行最长能有多长，一行一条：双击变量的悬浮窗按它留宽度，数值变了窗口不变宽、图不挪 */
 export function longestRange(type: PreviewType): string {
   const range = `范围 ${longestValue(1)} 到 ${longestValue(1)}`;
-  return type === "float" ? range : type === "vec2" ? `x ${range}` : "";
+  return [...(type === "float" ? [range] : type === "vec2" ? [`x ${range}`] : []), coverage("不足 1%")].join("\n");
 }
 
-/** 内容面板大图下面的说明：真正的最小值和最大值（不是配色用的分位数），有像素没走到时再写走到多少 */
+/** 内容面板大图下面的说明：真正的最小值和最大值（不是配色用的分位数），有像素没走到时再写执行到的占多少 */
 export function describe(stats: FrameStats, type: PreviewType): string[] {
   if (type === "output") return [];
   if (!stats.reached) return ["没走到"];
@@ -329,7 +331,7 @@ export function describe(stats: FrameStats, type: PreviewType): string[] {
   }
   if (stats.reached < stats.pixels) {
     const percent = (stats.reached / stats.pixels) * 100;
-    lines.push(percent < 1 ? "走到不足 1%" : `走到 ${Math.min(Math.round(percent), 99)}%`);
+    lines.push(coverage(percent < 1 ? "不足 1%" : `${Math.min(Math.round(percent), 99)}%`));
   }
   return lines;
 }

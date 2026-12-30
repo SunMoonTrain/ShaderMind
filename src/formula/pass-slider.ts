@@ -48,7 +48,7 @@ export function createPassSlider() {
     const step = stepOf(pass, total);
     root.classList.toggle("ready", total > 1);
     write(only, total === 1 ? "仅 1 圈" : "");
-    write(label, pass === 0 ? "末次" : `${pass} / ${total}`);
+    write(label, `${pass || "末次"} / ${total}`);
     const share = total ? step / total : 1;
     thumb.style.left = `calc((100% - var(--thumb)) * ${share})`;
     fill.style.width = `calc((100% - var(--thumb)) * ${share} + var(--thumb) / 2)`;
