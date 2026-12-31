@@ -1,4 +1,5 @@
 import {
+  snippet,
   snippetCompletion,
   type Completion,
   type CompletionContext,
@@ -6,7 +7,7 @@ import {
 } from "@codemirror/autocomplete";
 import { syntaxTree } from "@codemirror/language";
 import type { EditorState } from "@codemirror/state";
-import { hoverTooltip } from "@codemirror/view";
+import { hoverTooltip, type Command } from "@codemirror/view";
 import {
   BOOLEANS,
   BUILTIN_FUNCTIONS,
@@ -202,6 +203,23 @@ const appOptions = (state: EditorState): Completion[] =>
     boost: 3,
     info: infoFor("内置 uniform", doc),
   }));
+
+/**
+ * Tab：补全列表没弹出来时（入口名是粘贴的，或者打得快、列表还没出来），单独一行的 mainImage、mainSurface 也展开成模板。
+ * 别的代码片段不管：for、if 后面按 Tab 可能就是要缩进
+ */
+export const expandEntry: Command = (view) => {
+  const { state } = view;
+  const { ranges, main } = state.selection;
+  if (ranges.length !== 1 || !main.empty || isInCommentOrString(state, main.head)) return false;
+  const line = state.doc.lineAt(main.head);
+  const name = line.text.trim();
+  if (main.head !== line.from + line.text.trimEnd().length) return false;
+  if (name !== "mainImage" && !(name === "mainSurface" && state.facet(modelsSupported))) return false;
+  const entry = SNIPPETS.find((s) => s.label === name)!;
+  snippet(entry.template)(view, null, main.head - name.length, main.head);
+  return true;
+};
 
 const SWIZZLES = [
   "x", "y", "z", "w", "xy", "xz", "yz", "yx", "zy", "xyz", "xxx",

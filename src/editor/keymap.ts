@@ -20,6 +20,7 @@ import {
 import { EditorSelection, countColumn } from "@codemirror/state";
 import { type Command, type EditorView, type KeyBinding } from "@codemirror/view";
 
+import { expandEntry } from "./completion";
 import { goToDefinition, navigateBack, navigateForward } from "./definition";
 import { formatDocument } from "./format";
 import { closeParameterHints, showParameterHints } from "./signature-help";
@@ -68,6 +69,7 @@ export function vscodeKeymap(): readonly KeyBinding[] {
   return [
     // 补全：Tab / Enter 都能接受
     { key: "Tab", run: acceptCompletion },
+    { key: "Tab", run: expandEntry },
     ...completionKeymap,
 
     // 参数提示：Esc 先让补全列表关（上面那组），没有补全列表时才收参数提示
