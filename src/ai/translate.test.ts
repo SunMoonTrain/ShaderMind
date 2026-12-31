@@ -68,6 +68,23 @@ function job(extra: Partial<TranslateJob> = {}): TranslateJob {
 beforeEach(() => createMessage.mockReset());
 
 describe("translateToUnity", () => {
+  const MODEL = "void mainSurface(out vec4 c, in vec3 p, in vec3 n, in vec2 uv) { c = vec4(1.0); }";
+
+  it("模型着色器选了全屏：写明只能贴物体，不调用模型", async () => {
+    const { view, calls } = recorder();
+    await translateToUnity(job({ source: MODEL, target: "fullscreen" }), view);
+    expect(calls).toEqual([{ kind: "fail", args: [expect.stringContaining("贴物体")] }]);
+    expect(createMessage).not.toHaveBeenCalled();
+  });
+
+  it("模型着色器贴物体：按模型着色器的模板检查，平面的结果不算过", async () => {
+    createMessage.mockResolvedValue(reply(GOOD));
+    const { view, result } = recorder();
+    await translateToUnity(job({ source: MODEL }), view);
+    expect(result()!.problems).toContain("没有 mainSurface");
+    expect(result()!.howTo).toContain("3D 物体");
+  });
+
   it("自由模式：请求和以前一样（主模型、翻译的系统提示词带缓存断点、只给 write_unity_shader），结果带文件头、用法和纹理槽的提醒", async () => {
     createMessage.mockResolvedValueOnce(reply(GOOD));
     const { view, result } = recorder();

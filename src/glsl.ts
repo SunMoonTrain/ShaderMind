@@ -168,7 +168,7 @@ export function shaderMode(userSource: string, supported = true): ShaderMode {
 export type Entry = "mainImage" | "mainSurface";
 export const entryOf = (userSource: string): Entry => (shaderMode(userSource).model ? "mainSurface" : "mainImage");
 
-/** 翻译、课程模式的双击变量和公式视图还看不了这份代码：出现了 mainSurface，没有别的入口 */
+/** 课程模式的双击变量和公式视图看不了这份代码：出现了 mainSurface，没有别的入口 */
 export function modelOnly(userSource: string): boolean {
   const { surface, rival } = shaderMode(userSource);
   return surface && !rival;

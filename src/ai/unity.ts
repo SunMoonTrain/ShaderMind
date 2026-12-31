@@ -12,7 +12,8 @@
  * 课程模式的课页也用这套翻译，多传一个 CourseTranslation（精灵、屏幕、透明度、存数据的图这几条约定）；
  * 自由模式不传，发给模型的消息、本地检查和显示的说明都和以前一样。
  */
-import { FRAGMENT_HEADER } from "../glsl";
+import { FRAGMENT_HEADER, SURFACE_HEADER, shaderMode } from "../glsl";
+import { DEFAULT_VIEW } from "../model/orbit";
 import type { FilterMode, WrapMode } from "../renderer";
 import { schemaFailed, type Message, type MessageParam, type MessageParams, type Tool } from "./api";
 import { stripComments } from "./diff";
@@ -183,9 +184,142 @@ ${OUTPUT_COLOR}
     }
 }`;
 
+/** 模型着色器（mainSurface）贴物体的模板。三个 Pass 共用一段代码：先画背面再画正面；2D Renderer 不认 UniversalForward，正面多写一个 */
+export const SURFACE_TEMPLATE = `Shader "（消息里给的 Shader 路径）"
+{
+    Properties
+    {
+        // 代码用到才写：
+        // [ToggleUI] _UseSceneLight ("Use Scene Light", Float) = 1
+        // _LightDir ("Light Dir (Object Space)", Vector) = (${DEFAULT_VIEW.light.map((v) => v.toFixed(3)).join(", ")}, 0)
+        // _iChannel0 ("iChannel0", 2D) = "black" {}
+        // _Date ("iDate", Vector) = (2000, 0, 1, 0)
+    }
+    SubShader
+    {
+        Tags { "Queue" = "Transparent" "RenderType" = "Transparent" "RenderPipeline" = "UniversalPipeline" }
+        Blend SrcAlpha OneMinusSrcAlpha, Zero One
+        ZWrite On
+
+        HLSLINCLUDE
+        #include "Packages/com.unity.render-pipelines.universal/ShaderLibrary/Core.hlsl"
+        #include "Packages/com.unity.render-pipelines.core/ShaderLibrary/Color.hlsl"
+
+        struct Attributes
+        {
+            float4 positionOS : POSITION;
+            float3 normalOS : NORMAL;
+            float2 uv : TEXCOORD0;
+        };
+
+        struct Varyings
+        {
+            float4 positionHCS : SV_POSITION;
+            float2 uv : TEXCOORD0;
+            float3 positionOS : TEXCOORD1;
+            float3 normalOS : TEXCOORD2;
+        };
+
+        // 代码用到才写：TEXTURE2D(_iChannel0); SAMPLER(sampler_iChannel0);
+
+        // 代码用到才写，一个都没用到时这一段整个不要：
+        // CBUFFER_START(UnityPerMaterial)
+        //     float _UseSceneLight; float4 _LightDir; float4 _iChannel0_TexelSize; float4 _Date;
+        // CBUFFER_END
+
+        // 代码用到才写：static float3 sCameraPos; static float3 sLightDir; static bool sFrontFacing; static float2 sFragCoord; static float2 sUV;
+
+        // 翻译后的用户代码放在这里：static const、函数、mainVertex（有才写）、mainSurface
+
+        // 顶点和片段着色器都先调用它：相机和光换算到模型空间
+        void SetInputs(float2 uv)
+        {
+            // 代码用到才写：
+            // sCameraPos = TransformWorldToObject(GetCameraPositionWS());
+            // sLightDir = _UseSceneLight > 0.5 ? TransformWorldToObjectDir(_MainLightPosition.xyz) : normalize(_LightDir.xyz);
+            // sUV = uv;
+        }
+
+        Varyings vert(Attributes IN)
+        {
+            Varyings OUT;
+            float3 pos = IN.positionOS.xyz;
+            float3 normal = normalize(IN.normalOS);
+            SetInputs(IN.uv);
+            // 代码里有 mainVertex 才写：mainVertex(pos, normal, IN.uv);
+            OUT.positionHCS = TransformObjectToHClip(pos);
+            OUT.uv = IN.uv;
+            OUT.positionOS = pos;
+            OUT.normalOS = normal;
+            return OUT;
+        }
+
+        float4 Shade(Varyings IN, bool frontFacing)
+        {
+            SetInputs(IN.uv);
+            // 代码用到才写：
+            // sFrontFacing = frontFacing;
+            // sFragCoord = GetNormalizedScreenSpaceUV(IN.positionHCS) * _ScaledScreenParams.xy;
+            float4 color = float4(0.0, 0.0, 0.0, 1.0);
+            mainSurface(color, IN.positionOS, normalize(IN.normalOS), IN.uv);
+            // ShaderMind 的画布是 8 位的，超出 0..1 的部分被截断；输出的值直接就是屏幕上的颜色，线性色彩空间的工程要转一下才和预览一样
+            color = saturate(color);
+            #if !defined(UNITY_COLORSPACE_GAMMA)
+            color.rgb = SRGBToLinear(color.rgb);
+            #endif
+            return color;
+        }
+
+        float4 fragBack(Varyings IN) : SV_Target { return Shade(IN, false); }
+        float4 fragFront(Varyings IN) : SV_Target { return Shade(IN, true); }
+        ENDHLSL
+
+        // 先画背面，再画正面：半透明和 discard 的地方看得到内壁
+        Pass
+        {
+            Name "Back"
+            Tags { "LightMode" = "SRPDefaultUnlit" }
+            Cull Front
+
+            HLSLPROGRAM
+            #pragma target 3.5
+            #pragma vertex vert
+            #pragma fragment fragBack
+            ENDHLSL
+        }
+
+        Pass
+        {
+            Name "Front"
+            Tags { "LightMode" = "UniversalForward" }
+            Cull Back
+
+            HLSLPROGRAM
+            #pragma target 3.5
+            #pragma vertex vert
+            #pragma fragment fragFront
+            ENDHLSL
+        }
+
+        // 2D Renderer 用的正面
+        Pass
+        {
+            Name "Front2D"
+            Tags { "LightMode" = "Universal2D" }
+            Cull Back
+
+            HLSLPROGRAM
+            #pragma target 3.5
+            #pragma vertex vert
+            #pragma fragment fragFront
+            ENDHLSL
+        }
+    }
+}`;
+
 const header = FRAGMENT_HEADER.trimEnd();
 
-/** 翻译用的系统提示词：两种目标的模板都在里面，换目标不影响缓存 */
+/** 翻译用的系统提示词：三个模板都在里面，换目标不影响缓存 */
 export const TRANSLATE_SYSTEM_PROMPT = `你是 ShaderMind 里的着色器翻译助手：把 ShaderMind 的 GLSL 片段着色器翻译成 Unity URP 里能直接用的 .shader 文件（HLSL），画面要和 ShaderMind 的预览一致。目标工程是 Unity 2021.3 + URP 12（2D Renderer），只能用 URP 12 里有的东西。
 
 ## 要翻译的代码是什么样的（取自程序源码）
@@ -197,13 +331,14 @@ ${header}
 \`\`\`
 
 - 入口是 \`void mainImage(out vec4 fragColor, in vec2 fragCoord)\`：fragCoord 是像素坐标，左下角为原点，像素中心落在 .5 上。输出的 alpha 被程序固定成 1.0。也可能直接写 \`void main()\` 并写全局的 \`fragColor\`，这时改写成 mainImage 的形式，\`gl_FragCoord.xy\` 换成 fragCoord。
+- 消息里写明是「模型着色器」时，入口是 \`void mainSurface(out vec4 fragColor, in vec3 pos, in vec3 normal, in vec2 uv)\`，画的是 3D 模型的表面，见下面「模型着色器」。
 - 内置 uniform 的含义：
 ${UNIFORM_MEANINGS.map(([name, meaning]) => `  - \`${name}\`：${meaning}`).join("\n")}
 - 纹理上传时已经上下翻转过，v = 0 是图片的下边，和 Unity 一样，纹理坐标不用再翻转。
 
-## 两种目标的模板
+## 模板
 
-按消息里的目标选一个模板，保留模板的结构和模板里的注释，把翻译后的用户代码放到标明的位置。标着「代码用到才写」的东西，代码没用到就不要写，这几行注释也不要留下。
+按消息里的目标选一个模板（模型着色器用第三个），保留模板的结构和模板里的注释，把翻译后的用户代码放到标明的位置。标着「代码用到才写」的东西，代码没用到就不要写，这几行注释也不要留下。
 
 ### 贴物体（材质贴在模型上，模型的 uv 对应 ShaderMind 的整个画布）
 
@@ -216,6 +351,26 @@ ${OBJECT_TEMPLATE}
 \`\`\`hlsl
 ${FULLSCREEN_TEMPLATE}
 \`\`\`
+
+### 模型着色器（目标是贴物体，消息里写明才用）
+
+\`\`\`hlsl
+${SURFACE_TEMPLATE}
+\`\`\`
+
+- 头部末尾另有这几行，代码里可以直接用：
+
+\`\`\`glsl
+${SURFACE_HEADER.trimEnd()}
+\`\`\`
+
+- 坐标系和 Unity 的模型空间一样（左手系，正面朝 −z），pos、normal、uv 不用换算。三个 Pass 都要保留。
+- 可能还有 \`void mainVertex(inout vec3 pos, inout vec3 normal, in vec2 uv)\`，在顶点着色器里变形，结果传给 mainSurface。它和它调用的函数里不能隐式求导：采样写 SAMPLE_TEXTURE2D_LOD(..., 0)。
+- 这几个名字按下面换，其余照「内置名字的对应」：
+  - \`iCameraPos\` → \`sCameraPos\`，\`iLightDir\` → \`sLightDir\`，\`gl_FrontFacing\` → \`sFrontFacing\`，\`gl_FragCoord.xy\` → \`sFragCoord\`，都是模板里的 static 变量，用到哪个写哪个，并在模板标明的位置赋值
+  - \`iResolution\` → \`float3(_ScaledScreenParams.xy, 1.0)\`，不要 \`_Resolution\`
+  - \`vUV\` → \`sUV\`，\`iMouse\` → \`float4(0.0, 0.0, 0.0, 0.0)\`（恒为 0，不要 \`_Mouse\`）
+- 输出的 alpha 是不透明度，照算出的值输出，不固定成 1。
 
 ## 内置名字的对应
 
@@ -323,7 +478,10 @@ export function withFileHeader(shader: string, shaderPath: string | null, target
 }
 
 /** 面板上的用法说明；课页的按这一节的精灵、屏幕、透明度和存数据的图写 */
-export function unityHowTo(target: UnityTarget, course?: CourseTranslation): string {
+export function unityHowTo(target: UnityTarget, course?: CourseTranslation, model = false): string {
+  if (model) {
+    return "用法：新建材质选这个着色器，贴到 3D 物体上。大小按 Unity 自带的 Sphere、Cube、Quad 写：半径 0.5、边长 1，别的模型要改代码里和位置有关的数。Use Scene Light 打开时光的方向取场景的主光；场景没有主光或用 2D Renderer 时关掉它，用 Light Dir。没用到光的代码没有这两项。";
+  }
   if (!course) {
     return target === "fullscreen"
       ? "用法：新建材质选这个着色器，填到工程里用 cmd.Blit 画全屏的 Renderer Feature 的 Material 上（URP 12 没有内置的全屏 Pass）。这个特效不读屏幕颜色，会盖住整个画面。"
@@ -361,6 +519,15 @@ export function unityCourseNotes(target: UnityTarget, course?: CourseTranslation
   return target === "fullscreen"
     ? ["这一节保留透明度，但翻成全屏时 alpha 和别的节一样固定成 1：透明的地方不会透出底下的画面，显示的是算出的颜色，会盖住整个画面"]
     : ["线性色彩空间的工程里，Unity 按线性值混合半透明，课页的棋盘格上是按 sRGB 的值混的：半透明的地方看起来会不一样（亮的光晕更亮更宽，暗的阴影更淡）"];
+}
+
+/** 模型着色器在 Unity 里要注意的事 */
+export function unityModelNotes(source: string): string[] {
+  const code = stripComments(source);
+  return [
+    "线性色彩空间的工程里，Unity 按线性值混合半透明，ShaderMind 按 sRGB 的值混：半透明的地方看起来会不一样，不透明的地方一样",
+    ...(/\bmainVertex\s*\(/.test(code) ? ["顶点变形要模型的顶点够密：Unity 自带的 Cube、Quad 没有多少顶点，自带的 Sphere 也比 ShaderMind 的稀；变形超出原来的大小时，物体在画面边上可能提前消失，要把 Mesh 的 Bounds 改大"] : []),
+  ];
 }
 
 /** 代码用到的纹理槽在 Unity 里要注意的事：Wrap、Filter 由贴图的导入设置决定；课页上代替屏幕的 iChannel0 看传进来的那张贴图 */
@@ -410,10 +577,11 @@ function courseExceptions(course: CourseTranslation | undefined, target: UnityTa
 export function buildTranslateMessage(ctx: TranslateContext): MessageParam {
   const { width, height } = ctx.canvas;
   const exceptions = courseExceptions(ctx.course, ctx.target);
+  const { model } = shaderMode(ctx.source);
   const text = [
-    `目标：${UNITY_TARGET_LABELS[ctx.target]}`,
+    `目标：${UNITY_TARGET_LABELS[ctx.target]}${model ? "，模型着色器（入口是 mainSurface，用模型着色器的模板）" : ""}`,
     `Shader 路径：${unityShaderPath(ctx.shaderPath, ctx.target, ctx.course)}`,
-    ...(ctx.target === "object"
+    ...(ctx.target === "object" && !model
       ? [
           ctx.course
             ? `这道挑战的判定尺寸是 ${width}×${height} 像素，作为 _Resolution 的默认值。`
@@ -445,13 +613,13 @@ const GLSL_LEFTOVERS: [RegExp, string][] = [
   [/\b(?:texture|textureLod|texelFetch|textureSize)\s*\(/, "还有 GLSL 的纹理函数（要换成 SAMPLE_TEXTURE2D 这些）"],
   [/\bsampler2D\b/, "还有 sampler2D（要换成 TEXTURE2D）"],
   [/\bi(?:TimeDelta|Time|FrameRate|Frame|ChannelTime|ChannelResolution|Channel[0-3]|Mouse|Date|SampleRate|Resolution)\b/, "还有没换掉的内置名字（iTime、iResolution 这些）"],
-  [/\b(?:gl_FragCoord|gl_FragColor|vUV)\b/, "还有 gl_FragCoord、vUV 这些 GLSL 里的名字"],
+  [/\b(?:gl_FragCoord|gl_FragColor|gl_FrontFacing|vUV)\b/, "还有 gl_FragCoord、vUV 这些 GLSL 里的名字"],
   [/#\s*version\b|\bprecision\s+\w+p\b/, "还有 #version 或 precision"],
   [/\bfloat[234]\s*\(\s*[-+]?\d*\.?\d+(?:[eE][-+]?\d+)?[fF]?\s*\)/, "还有 float3(1.0) 这样只给一个标量的构造，HLSL 不接受"],
 ];
 
-/** 模板里必须有的东西 */
-const REQUIRED: Record<UnityTarget | "both", [RegExp, string][]> = {
+/** 模板里必须有的东西。both 是三个模板都要有的，surface 是模型着色器的 */
+const REQUIRED: Record<UnityTarget | "both" | "surface", [RegExp, string][]> = {
   both: [
     [/\bShader\s+"/, "缺少 Shader 声明"],
     [/\bSubShader\b/, "缺少 SubShader"],
@@ -463,10 +631,22 @@ const REQUIRED: Record<UnityTarget | "both", [RegExp, string][]> = {
     [/#pragma\s+vertex\s+\w+/, "缺少 #pragma vertex"],
     [/#pragma\s+fragment\s+\w+/, "缺少 #pragma fragment"],
     [/\bTransformObjectToHClip\s*\(/, "顶点着色器要用 TransformObjectToHClip"],
-    [/\bmainImage\s*\(/, "没有 mainImage"],
   ],
-  object: [[/\b_Resolution\b/, "贴物体要用 _Resolution 决定比例"]],
+  object: [
+    [/\bmainImage\s*\(/, "没有 mainImage"],
+    [/\b_Resolution\b/, "贴物体要用 _Resolution 决定比例"],
+  ],
+  surface: [
+    [/\bmainSurface\s*\(/, "没有 mainSurface"],
+    [/\bBlend\s+SrcAlpha\s+OneMinusSrcAlpha\b/, "模型着色器要写 Blend SrcAlpha OneMinusSrcAlpha"],
+    [/\bCull\s+Front\b/, "缺少画背面的 Pass（Cull Front）"],
+    [/\bCull\s+Back\b/, "缺少画正面的 Pass（Cull Back）"],
+    [/"LightMode"\s*=\s*"SRPDefaultUnlit"/, '画背面的 Pass 要写 "LightMode" = "SRPDefaultUnlit"'],
+    [/"LightMode"\s*=\s*"UniversalForward"/, '画正面的 Pass 要写 "LightMode" = "UniversalForward"'],
+    [/"LightMode"\s*=\s*"Universal2D"/, '缺少 2D Renderer 用的 Pass（"LightMode" = "Universal2D"）'],
+  ],
   fullscreen: [
+    [/\bmainImage\s*\(/, "没有 mainImage"],
     [/\b_ScaledScreenParams\b/, "全屏的分辨率要用 _ScaledScreenParams"],
     [/\bZTest\s+Always\b/, "全屏要写 ZTest Always"],
   ],
@@ -550,11 +730,26 @@ function courseProblems(code: string, withStrings: string, rules: ReturnType<typ
   return problems;
 }
 
-/** 本地检查翻译结果，返回发现的问题；这只是文本检查，通过了也不代表能编译。课页多查课程例外的几条 */
-export function checkUnityShader(shader: string, target: UnityTarget, course?: CourseTranslation): string[] {
+/** 模型着色器的检查：相机、光、正反面换成了模板里的变量，用到的都赋过值；有 mainVertex 的在顶点着色器里调用了 */
+function modelProblems(code: string, source: string): string[] {
+  const problems: string[] = [];
+  if (/\bi(?:CameraPos|LightDir)\b/.test(code)) problems.push("还有 iCameraPos 或 iLightDir（要换成 sCameraPos、sLightDir）");
+  for (const name of ["sCameraPos", "sLightDir", "sFrontFacing", "sFragCoord", "sUV"]) {
+    if (new RegExp(`\\b${name}\\b`).test(code) && !new RegExp(`\\b${name}\\s*=(?!=)`).test(code)) problems.push(`${name} 没有赋值`);
+  }
+  if (/\bmainVertex\s*\(/.test(stripComments(source)) && !/\bmainVertex\s*\(/.test(functionBody(code, "vert") ?? "")) problems.push("vert 里没有调用 mainVertex");
+  if (/\b_(?:Resolution|Mouse)\b/.test(code)) problems.push("模型着色器不用 _Resolution、_Mouse");
+  return problems;
+}
+
+/**
+ * 本地检查翻译结果，返回发现的问题；这只是文本检查，通过了也不代表能编译。课页多查课程例外的几条。
+ * source：模型着色器的原代码，按模型着色器的模板查；别的不传
+ */
+export function checkUnityShader(shader: string, target: UnityTarget, course?: CourseTranslation, source?: string): string[] {
   const withStrings = stripComments(shader);
   const code = codeOnly(shader);
-  const problems = [...REQUIRED.both, ...REQUIRED[target]].flatMap(([re, problem]) => (re.test(withStrings) ? [] : [problem]));
+  const problems = [...REQUIRED.both, ...REQUIRED[source === undefined ? target : "surface"]].flatMap(([re, problem]) => (re.test(withStrings) ? [] : [problem]));
   for (const [, path] of withStrings.matchAll(/#\s*include\s+"([^"\n]+)"/g)) {
     if (!ALLOWED_INCLUDES.has(path)) problems.push(`include 了 ${path}（URP 12 里不一定有，模板只用 Core.hlsl 和 Color.hlsl）`);
   }
@@ -566,6 +761,7 @@ export function checkUnityShader(shader: string, target: UnityTarget, course?: C
   const globals = nonStaticGlobals(code);
   if (globals.length) problems.push(`文件级的 ${globals.join("、")} 没写 static（不带 static 是 uniform，初值不生效）`);
   problems.push(...courseProblems(code, withStrings, courseRules(course, target)));
+  if (source !== undefined) problems.push(...modelProblems(code, source));
   return problems;
 }
 
@@ -583,8 +779,8 @@ export type TranslationOutcome =
   | { kind: "retry"; reason: string; reply: MessageParam; draft?: Translation; discard?: boolean }
   | { kind: "fail"; reason: string };
 
-/** 解读模型的一次回复；course 是课页翻译时的约定，本地检查用 */
-export function interpretTranslation(message: Message, target: UnityTarget, course?: CourseTranslation): TranslationOutcome {
+/** 解读模型的一次回复；course 是课页翻译时的约定，source 是模型着色器的原代码，本地检查用 */
+export function interpretTranslation(message: Message, target: UnityTarget, course?: CourseTranslation, source?: string): TranslationOutcome {
   if (message.stop_reason === "refusal") {
     const category = message.stop_details?.category;
     return { kind: "fail", reason: `模型拒绝了这个请求${category ? `（类别：${category}）` : ""}` };
@@ -624,7 +820,7 @@ export function interpretTranslation(message: Message, target: UnityTarget, cour
     shader,
     summary: (typeof input.summary === "string" && input.summary.trim()) || "翻译完成",
     notes: Array.isArray(input.notes) ? input.notes.filter((note): note is string => typeof note === "string" && !!note.trim()) : [],
-    problems: checkUnityShader(shader, target, course),
+    problems: checkUnityShader(shader, target, course, source),
   };
   if (!translation.problems.length) return { kind: "done", translation };
   return {

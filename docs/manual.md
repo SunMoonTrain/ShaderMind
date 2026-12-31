@@ -134,6 +134,20 @@ void mainSurface(out vec4 fragColor, in vec3 pos, in vec3 normal, in vec2 uv) {
 
   模型、视角、光所有文件共用，重启后保留。暂停时间不影响这些操作
 - **半透明**：先画背面，再画正面，半透明和 `discard` 的地方能看到内壁。圆环半透明时，自身前后遮挡的次序可能不对
+- **顶点变形**：另写 `mainVertex()`，在每个顶点上改位置和法线，结果传给 `mainSurface()`。不写就是原来的形状
+
+  ```glsl
+  void mainVertex(inout vec3 pos, inout vec3 normal, in vec2 uv) {
+      pos += normal * 0.05 * sin(pos.y * 20.0 + iTime * 3.0);
+  }
+  ```
+
+  - 常量、辅助函数和 `iTime`、`iChannel0..3`、`iCameraPos` 等两边共用；全局变量各有一份，不能用来传值
+  - 改了形状，法线要自己重算，不然光照还是原来的形状
+  - 其中 `dFdx`、`dFdy`、`fwidth`、`gl_FragCoord` 恒为 0，`discard` 不起作用，`texture` 采最清楚的一层
+  - 只有它编译不过时，报错前面写着「mainVertex：」
+  - 方块的六个面是分开的，沿法线推开时棱上会裂开
+  - 双击变量、公式视图看的是 `mainSurface`，看不了 `mainVertex` 里的变量
 - **两种入口都写了**：按 `mainImage`（或 `main`）画平面，预览下方提示「同时定义了 mainImage，未使用 mainSurface」
 - **双击变量、公式视图、探针**：图都是当前视角下的模型，旋转、缩放、移光、换模型时跟着更新，暂停时间也一样
   - 小图只画离相机最近的表面，说明文字写「可见表面」，内壁的数值看不到。「执行到该语句的像素」按模型盖住的像素算；一个像素也看不见时写「模型无可见像素」
@@ -141,7 +155,8 @@ void mainSurface(out vec4 fragColor, in vec3 pos, in vec3 normal, in vec2 uv) {
   - 在预览上转模型、移光、换模型时，双击变量的悬浮窗不关，点别处才关
   - 依赖图里三个参数、`vUV`、`gl_FragCoord` 各是一个盒子；`iCameraPos`、`iLightDir` 是灰标签，写着当前的值；`gl_FrontFacing` 是灰标签，用到它的变量有图
   - 在平面和模型的标签之间切换时退出探针；两份模型着色器之间切换时，探针跟着同名的变量
-- **暂不支持**：翻译成 Unity；课程模式不支持 `mainSurface`
+- **翻译成 Unity**：目标选「贴物体」，翻译出来的着色器贴在 3D 物体上，先画背面再画正面，Universal Renderer 和 2D Renderer 都能用。大小按 Unity 自带的球、方块、Quad 写；光取场景的主光，也可以在材质上关掉「Use Scene Light」自己填方向。不能翻译成「全屏」
+- **课程模式**不支持 `mainSurface`
 
 ### 画布比例
 
@@ -232,6 +247,7 @@ void mainSurface(out vec4 fragColor, in vec3 pos, in vec3 normal, in vec2 uv) {
   可以复制或保存，不改编辑器里的代码，也不记进对话历史。提示词里写明了 GLSL 和 HLSL 的差异（`mod` 和 `fmod`、矩阵乘法顺序、
   全局变量要写 `static`、`iTime` → `_Time.y` 等），要求保留注释和参数名；输出截断到 0..1，线性色彩空间的工程转成线性后再写出，
   和预览一致。模板按 URP 12（Unity 2021.3 + 2D Renderer）写：贴物体不写深度、不剔除背面，全屏配合用 `cmd.Blit` 画全屏的 Renderer Feature（URP 12 没有内置的全屏 Pass）。
+  写 `mainSurface` 的代码用另一个模板，见[模型模式](#模型模式)；这个模板用几个例子在 Unity 2021.3 里编译、出图核对过。
   ShaderMind 里没有 Unity，**未经 Unity 编译验证**：本地只做文本检查（结构齐不齐、有没有没翻译干净的 GLSL、有没有 include 模板以外的文件），
   没过就回传原因重给（次数同「修改块对不上时重给」），还没过就连问题一起显示。课程模式的课页也用这一套流程（`ai/translate.ts`），
   多传精灵、屏幕、透明度、存数据的图几条约定；提示词里有一节「课程的例外」，只有消息里写明时模型才照做，自由模式的消息不写，结果和以前一样

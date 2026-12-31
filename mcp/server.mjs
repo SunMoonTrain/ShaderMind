@@ -141,6 +141,7 @@ const code = z
       "3D 模型表面：void mainSurface(out vec4 fragColor, in vec3 pos, in vec3 normal, in vec2 uv)，" +
       "可以用 uniform vec3 iCameraPos（相机位置）和 iLightDir（指向光源的单位向量），不用声明；" +
       "都在模型空间，左手系（x 右、y 上、z 背离观察者，正面朝 −z），normal 在背面不翻转，fragColor.a 是不透明度，光照自己算。" +
+      "要变形模型时另写 void mainVertex(inout vec3 pos, inout vec3 normal, in vec2 uv)，改好的 pos、normal 传给 mainSurface，改了形状要自己重算 normal。" +
       "两个都写按 mainImage 画",
   );
 const file = z.string().describe("着色器文件的绝对路径（.glsl、.frag、.fs、.fsh、.txt），代码长的时候用它");
