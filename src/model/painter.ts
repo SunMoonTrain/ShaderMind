@@ -1,8 +1,10 @@
-/** 模型模式的绘制：顶点缓冲、带深度的画布，和画完以后恢复 WebGL 状态 */
+/** 模型模式的绘制：顶点缓冲、抗锯齿的缓冲，和画完以后恢复 WebGL 状态 */
 import { buildMesh, VERTEX_FLOATS, type Shape } from "./mesh";
 
 /** 背景 */
 const BACKGROUND = [0.11, 0.11, 0.12] as const;
+/** 抗锯齿：每个像素采样几次。WebGL2 保证至少支持 4 */
+const SAMPLES = 4;
 
 interface Buffers {
   vao: WebGLVertexArrayObject | null;
@@ -10,7 +12,8 @@ interface Buffers {
 }
 
 /**
- * 画布建的时候没开深度，以后也改不了，所以先画进自己的缓冲，再搬到画布上。
+ * 画布建的时候没开深度和抗锯齿，以后也改不了，所以先画进自己的多重采样缓冲，合成一张单采样的纹理，再搬到画布上。
+ * 中间那张纹理不能省：多重采样缓冲直接搬到画布会报 INVALID_OPERATION，画面全黑。
  * 显卡上下文丢了时直接扔掉，恢复后重新建一个；不用再删里面的对象。
  */
 export class ModelPainter {
@@ -19,6 +22,8 @@ export class ModelPainter {
   private framebuffer: WebGLFramebuffer | null = null;
   private color: WebGLRenderbuffer | null = null;
   private depth: WebGLRenderbuffer | null = null;
+  private resolved: WebGLFramebuffer | null = null;
+  private texture: WebGLTexture | null = null;
 
   constructor(private readonly gl: WebGL2RenderingContext) {}
 
@@ -33,17 +38,30 @@ export class ModelPainter {
     gl.viewport(0, 0, width, height);
     gl.enable(gl.DEPTH_TEST);
     gl.enable(gl.CULL_FACE);
+    gl.enable(gl.BLEND);
+    // 背景的 alpha 是 1，一直留着：画布不透明
+    gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
     gl.clearColor(...BACKGROUND, 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.bindVertexArray(mesh.vao);
-    gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_SHORT, 0);
+    // 半透明要从远到近：先画背面，再画正面
+    for (const hidden of [gl.FRONT, gl.BACK]) {
+      gl.cullFace(hidden);
+      gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_SHORT, 0);
+    }
 
     // 画平面、读回小图都当这些没动过
     gl.bindVertexArray(vao);
+    gl.disable(gl.BLEND);
     gl.disable(gl.CULL_FACE);
     gl.disable(gl.DEPTH_TEST);
-    gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, target);
-    gl.blitFramebuffer(0, 0, width, height, 0, 0, width, height, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    const copy = (from: WebGLFramebuffer | null, to: WebGLFramebuffer | null) => {
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, from);
+      gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, to);
+      gl.blitFramebuffer(0, 0, width, height, 0, 0, width, height, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+    };
+    copy(this.framebuffer, this.resolved);
+    copy(this.resolved, target);
     gl.bindFramebuffer(gl.FRAMEBUFFER, target);
   }
 
@@ -53,7 +71,9 @@ export class ModelPainter {
     gl.deleteFramebuffer(this.framebuffer);
     gl.deleteRenderbuffer(this.color);
     gl.deleteRenderbuffer(this.depth);
-    this.framebuffer = this.color = this.depth = null;
+    gl.deleteFramebuffer(this.resolved);
+    gl.deleteTexture(this.texture);
+    this.framebuffer = this.color = this.depth = this.resolved = this.texture = null;
     this.size = [0, 0];
   }
 
@@ -67,13 +87,20 @@ export class ModelPainter {
     this.color = this.attach(gl.COLOR_ATTACHMENT0, gl.RGBA8);
     this.depth = this.attach(gl.DEPTH_ATTACHMENT, gl.DEPTH_COMPONENT24);
     gl.bindRenderbuffer(gl.RENDERBUFFER, null);
+    this.texture = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, this.texture);
+    gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA8, width, height);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    this.resolved = gl.createFramebuffer();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.resolved);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.texture, 0);
   }
 
   private attach(attachment: number, format: number): WebGLRenderbuffer | null {
     const gl = this.gl;
     const buffer = gl.createRenderbuffer();
     gl.bindRenderbuffer(gl.RENDERBUFFER, buffer);
-    gl.renderbufferStorage(gl.RENDERBUFFER, format, ...this.size);
+    gl.renderbufferStorageMultisample(gl.RENDERBUFFER, SAMPLES, format, ...this.size);
     gl.framebufferRenderbuffer(gl.FRAMEBUFFER, attachment, gl.RENDERBUFFER, buffer);
     return buffer;
   }

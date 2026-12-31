@@ -2,7 +2,7 @@
  * 模型模式的相机：绕着模型转，模型不动。纯函数，不碰界面和 WebGL。
  * 坐标系和 Unity 一样是左手系：x 向右，y 向上，z 背离观察者。模型正面朝 −z，从正面看时相机在 −z 方向。
  */
-import { boundingRadius, type Shape } from "./mesh";
+import { SHAPES, boundingRadius, type Shape } from "./mesh";
 
 export type Vec3 = [number, number, number];
 
@@ -31,6 +31,7 @@ const DEGREES_PER_PIXEL = 0.4;
 const ZOOM_PER_PIXEL = 0.001;
 
 const radians = (degrees: number) => (degrees * Math.PI) / 180;
+const degrees = (radians: number) => (radians * 180) / Math.PI;
 const clamp = (value: number, min: number, max: number) => Math.min(Math.max(value, min), max);
 
 export const dot = (a: Vec3, b: Vec3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
@@ -112,7 +113,36 @@ export function orbit(view: ModelView, dx: number, dy: number): ModelView {
   };
 }
 
+/** 光从模型背后来（按现在的视角） */
+export const lightBehind = (view: ModelView): boolean => dot(view.light, axesOf(view).back) < 0;
+
+/**
+ * 按住右键拖了 dx、dy 像素：光在画面上往那边移。光绕着屏幕的竖轴和横轴转，所以能一直转到背后去。
+ * behind：开始拖的时候光在不在背后（lightBehind）。在背后时往右转在画面上是往左走，要反过来；拖到一半转过去了不反，不然会卡在边上来回跳
+ */
+export function turnLight(view: ModelView, dx: number, dy: number, behind: boolean): ModelView {
+  const axes = axesOf(view);
+  const [x, y, z] = [dot(view.light, axes.right), dot(view.light, axes.up), dot(view.light, axes.back)];
+  const around = Math.atan2(x, z) + radians(dx * DEGREES_PER_PIXEL) * (behind ? -1 : 1);
+  const height = radians(clamp(degrees(Math.asin(clamp(y, -1, 1))) - dy * DEGREES_PER_PIXEL, -MAX_TILT, MAX_TILT));
+  return { ...view, light: normalize(combine(axes, Math.sin(around) * Math.cos(height), Math.sin(height), Math.cos(around) * Math.cos(height))) };
+}
+
 /** 滚轮转了 delta 像素：往下拉远，往上拉近 */
 export function zoomBy(view: ModelView, delta: number): ModelView {
   return { ...view, zoom: clamp(view.zoom * Math.exp(delta * ZOOM_PER_PIXEL), ZOOM_RANGE.min, ZOOM_RANGE.max) };
+}
+
+/** 配置文件里存的可能来自旧版本或被改坏：不对的那一项用默认的 */
+export function sanitizeView(value: unknown): ModelView {
+  const { shape, yaw, pitch, zoom, light } = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
+  const number = (v: unknown, fallback: number, min: number, max: number) => (typeof v === "number" && Number.isFinite(v) ? clamp(v, min, max) : fallback);
+  const lit = Array.isArray(light) && light.length === 3 && light.every((v) => Number.isFinite(v)) && Math.hypot(...light) > 0;
+  return {
+    shape: SHAPES.find((s) => s.id === shape)?.id ?? DEFAULT_VIEW.shape,
+    yaw: number(yaw, DEFAULT_VIEW.yaw, -180, 180),
+    pitch: number(pitch, DEFAULT_VIEW.pitch, -MAX_TILT, MAX_TILT),
+    zoom: number(zoom, DEFAULT_VIEW.zoom, ZOOM_RANGE.min, ZOOM_RANGE.max),
+    light: lit ? normalize(light as Vec3) : DEFAULT_VIEW.light,
+  };
 }

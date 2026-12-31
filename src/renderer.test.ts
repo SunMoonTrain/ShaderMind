@@ -561,10 +561,11 @@ describe("模型模式", () => {
     nextFrame(16);
     gl.loseContext();
     nextFrame(32);
-    expect(gl.modelDraws).toHaveLength(1);
+    // 每帧画两遍：背面、正面
+    expect(gl.modelDraws).toHaveLength(2);
     gl.restoreContext();
     nextFrame(48);
-    expect(gl.modelDraws).toHaveLength(2);
+    expect(gl.modelDraws).toHaveLength(4);
     expect(renderer.showsModel).toBe(true);
     expect(renderer.modelView).toEqual(view);
     expect(gl.misuse).toEqual([]);

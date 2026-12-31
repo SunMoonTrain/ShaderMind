@@ -44,6 +44,45 @@ describe.each(SHAPES.map(({ id }) => id))("%s", (shape) => {
 
 const uvAt = (mesh: Mesh, position: Vec3) => vertices(mesh).filter((v) => near(v.position, position)).map((v) => v.uv);
 
+it("方块：每个面左下 (0, 0)、右下 (1, 0)、左上 (0, 1)；顶面下边、底面上边和正面相接", () => {
+  const face = (normal: Vec3) =>
+    new Map(vertices(buildMesh("cube")).filter((v) => near(v.normal, normal)).map((v) => [v.uv.join(), v.position]));
+  const h = 0.5;
+  const corners: [Vec3, Vec3, Vec3, Vec3][] = [
+    [[0, 0, -1], [-h, -h, -h], [h, -h, -h], [-h, h, -h]],
+    [[1, 0, 0], [h, -h, -h], [h, -h, h], [h, h, -h]],
+    [[0, 0, 1], [h, -h, h], [-h, -h, h], [h, h, h]],
+    [[-1, 0, 0], [-h, -h, h], [-h, -h, -h], [-h, h, h]],
+    [[0, 1, 0], [-h, h, -h], [h, h, -h], [-h, h, h]],
+    [[0, -1, 0], [-h, -h, h], [h, -h, h], [-h, -h, -h]],
+  ];
+  for (const [normal, bottomLeft, bottomRight, topLeft] of corners) {
+    const at = face(normal);
+    expect(at.size).toBe(4);
+    expect([at.get("0,0"), at.get("1,0"), at.get("0,1")]).toEqual([bottomLeft, bottomRight, topLeft]);
+  }
+});
+
+it("平面：1×1，在 z = 0，法线朝 −z", () => {
+  const plane = vertices(buildMesh("plane"));
+  expect(plane).toHaveLength(4);
+  for (const { position, normal, uv } of plane) {
+    expect(near(position, [uv[0] - 0.5, uv[1] - 0.5, 0])).toBe(true);
+    expect(near(normal, [0, 0, -1])).toBe(true);
+  }
+});
+
+it("圆环：uv.x 从最低点顺时针，uv.y 0.5 朝正面、0.75 是外缘、接缝在背面", () => {
+  const ring = buildMesh("torus");
+  expect(uvAt(ring, [-0.35, 0, -0.15])).toEqual([[0.25, 0.5]]);
+  expect(uvAt(ring, [0, 0.35, -0.15])).toEqual([[0.5, 0.5]]);
+  expect(uvAt(ring, [0.35, 0, -0.15])).toEqual([[0.75, 0.5]]);
+  expect(uvAt(ring, [0, -0.35, -0.15]).map(([u]) => u)).toEqual([0, 1]);
+  expect(uvAt(ring, [0.5, 0, 0])).toEqual([[0.75, 0.75]]);
+  expect(uvAt(ring, [0.2, 0, 0])).toEqual([[0.75, 0.25]]);
+  expect(uvAt(ring, [0.35, 0, 0.15]).map(([, v]) => v)).toEqual([0, 1]);
+});
+
 it("球：正面中心是 (0.5, 0.5)，往右 uv.x 变大，往上 uv.y 变大，接缝在背面", () => {
   const ball = buildMesh("sphere");
   expect(uvAt(ball, [0, 0, -0.5])).toEqual([[0.5, 0.5]]);

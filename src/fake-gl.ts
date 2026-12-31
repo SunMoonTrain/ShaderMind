@@ -65,6 +65,13 @@ export class FakeGL {
   readonly DEPTH_BUFFER_BIT = 0x0100;
   readonly DEPTH_TEST = 0x0b71;
   readonly CULL_FACE = 0x0b44;
+  readonly BLEND = 0x0be2;
+  readonly FRONT = 0x0404;
+  readonly BACK = 0x0405;
+  readonly ZERO = 0;
+  readonly ONE = 1;
+  readonly SRC_ALPHA = 0x0302;
+  readonly ONE_MINUS_SRC_ALPHA = 0x0303;
   readonly ARRAY_BUFFER = 0x8892;
   readonly ELEMENT_ARRAY_BUFFER = 0x8893;
   readonly STATIC_DRAW = 0x88e4;
@@ -352,6 +359,9 @@ export class FakeGL {
   enableVertexAttribArray(): void {}
   vertexAttribPointer(): void {}
 
+  cullFace(): void {}
+  blendFuncSeparate(): void {}
+
   enable(cap: number): void {
     if (!this.lost) this.enabled.add(cap);
   }
@@ -403,7 +413,7 @@ export class FakeGL {
     if (buffer !== null) this.usable(buffer, "bindRenderbuffer", true);
   }
 
-  renderbufferStorage(): void {}
+  renderbufferStorageMultisample(): void {}
 
   framebufferRenderbuffer(_target: number, _attachment: number, _kind: number, buffer: FakeObject | null): void {
     if (buffer !== null) this.usable(buffer, "framebufferRenderbuffer", true);

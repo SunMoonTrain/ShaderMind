@@ -1,5 +1,20 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_VIEW, ZOOM_RANGE, cameraPosition, orbit, resetView, startDistance, viewProjection, zoomBy, type ModelView, type Vec3 } from "./orbit";
+import { SHAPES } from "./mesh";
+import {
+  DEFAULT_VIEW,
+  ZOOM_RANGE,
+  cameraPosition,
+  lightBehind,
+  orbit,
+  resetView,
+  sanitizeView,
+  startDistance,
+  turnLight,
+  viewProjection,
+  zoomBy,
+  type ModelView,
+  type Vec3,
+} from "./orbit";
 
 const front: ModelView = { ...DEFAULT_VIEW, yaw: 0, pitch: 0 };
 
@@ -27,7 +42,7 @@ describe("相机", () => {
   });
 
   it("起始距离：外接球占短边八成；横竖画布都按短边，相机不动", () => {
-    expect(startDistance("sphere")).toBeCloseTo(2.04, 2);
+    expect(SHAPES.map(({ id }) => startDistance(id).toFixed(2))).toEqual(["2.04", "3.54", "2.89", "2.04"]);
     // 球的轮廓在切点上：离球心 r²/d，半径 r·√(1 − r²/d²)
     const [r, d] = [0.5, startDistance("sphere")];
     const edge: Vec3 = [r * Math.sqrt(1 - (r / d) ** 2), 0, (-r * r) / d];
@@ -63,5 +78,45 @@ describe("操作", () => {
     expect(zoomBy(front, -99999).zoom).toBe(0.4);
     expect(zoomBy(front, 99999).zoom).toBe(4);
     expect(resetView(zoomBy(orbit(front, 5, 5), 100))).toEqual(DEFAULT_VIEW);
+  });
+});
+
+describe("光", () => {
+  /** 光在画面上往哪边：[右, 上] */
+  const side = (view: ModelView) => project({ ...view, shape: "sphere" }, view.light.map((v) => v * 0.1) as Vec3).slice(0, 2);
+
+  it("默认在默认视角的右上前方", () => {
+    const [x, y] = side(DEFAULT_VIEW);
+    expect(x > 0 && y > 0 && !lightBehind(DEFAULT_VIEW)).toBe(true);
+  });
+
+  it("往哪拖就往哪移，光在背后时也一样", () => {
+    for (const light of [[0, 0, -1], [0, 0, 1]] as Vec3[]) {
+      const view = { ...front, light };
+      const behind = lightBehind(view);
+      expect(behind).toBe(light[2] === 1);
+      expect(side(turnLight(view, 20, 0, behind))[0]).toBeGreaterThan(0);
+      expect(side(turnLight(view, -20, 0, behind))[0]).toBeLessThan(0);
+      expect(side(turnLight(view, 0, -20, behind))[1]).toBeGreaterThan(0);
+      expect(side(turnLight(view, 0, 20, behind))[1]).toBeLessThan(0);
+    }
+  });
+
+  it("一直往右拖能转到背后去，不卡在边上；上下停在 89 度，长度一直是 1", () => {
+    let view = { ...front, light: [0, 0, -1] as Vec3 };
+    for (let i = 0; i < 40; i++) view = turnLight(view, 10, 0, false);
+    expect(lightBehind(view)).toBe(true);
+    const up = turnLight(view, 0, -9999, false);
+    expect(up.light[1]).toBeCloseTo(Math.sin((89 * Math.PI) / 180), 5);
+    expect(Math.hypot(...up.light)).toBeCloseTo(1, 10);
+  });
+});
+
+describe("读配置", () => {
+  it("存过的照原样读回来，没有的、坏的用默认的", () => {
+    const saved: ModelView = { shape: "torus", yaw: -120, pitch: 45, zoom: 2.5, light: [0, 1, 0] };
+    expect(sanitizeView(JSON.parse(JSON.stringify(saved)))).toEqual(saved);
+    expect(sanitizeView(undefined)).toEqual(DEFAULT_VIEW);
+    expect(sanitizeView({ shape: "cat", yaw: "1", pitch: null, zoom: 99, light: [0, 0, 0] })).toEqual({ ...DEFAULT_VIEW, zoom: 4 });
   });
 });

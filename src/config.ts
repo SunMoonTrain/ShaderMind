@@ -3,6 +3,7 @@ import type { UnityTarget } from "./ai/unity";
 import { CHANNEL_COUNT, type FilterMode, type WrapMode } from "./renderer";
 import { DEFAULT_SHADER } from "./glsl";
 import { sanitizeExplorer, type DirEntry, type ExplorerConfig } from "./explorer";
+import { sanitizeView, type ModelView } from "./model/orbit";
 import { sanitizeTabs, type TabConfig } from "./tabs";
 import { AI_PANEL_RATIO, DEFAULT_SETTINGS, sanitizeSettings, type EditorSettings, type FormulaDetail, type FormulaRect, type FormulaTab } from "./settings";
 
@@ -29,6 +30,8 @@ export interface AppConfig extends ExplorerConfig {
   editorRatio: number;
   /** 画布比例 [宽, 高]，模拟特效所贴面片的形状；null 表示填满预览区。 */
   canvasAspect: [number, number] | null;
+  /** 模型模式的模型、视角、光，所有文件共用 */
+  modelView: ModelView;
   /** AI 助手面板占编辑区高度的比例 */
   aiPanelRatio: number;
   /** AI 助手的「附上当前画面」勾没勾 */
@@ -60,6 +63,7 @@ export function defaultConfig(): AppConfig {
     paused: false,
     editorRatio: 0.5,
     canvasAspect: null,
+    modelView: sanitizeView(null),
     aiPanelRatio: AI_PANEL_RATIO.default,
     aiAttachFrame: false,
     aiTranslateTarget: "object",
@@ -152,6 +156,7 @@ function sanitize(value: unknown): AppConfig {
     paused: raw.paused === true,
     editorRatio: Math.min(Math.max(ratio, 0.15), 0.85),
     canvasAspect: sanitizeAspect(raw.canvasAspect),
+    modelView: sanitizeView(raw.modelView),
     aiPanelRatio: Math.min(Math.max(aiRatio, AI_PANEL_RATIO.min), AI_PANEL_RATIO.max),
     aiAttachFrame: raw.aiAttachFrame === true,
     aiTranslateTarget: raw.aiTranslateTarget === "fullscreen" ? "fullscreen" : "object",

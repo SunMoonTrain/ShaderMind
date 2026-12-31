@@ -51,7 +51,7 @@ import { DEFAULT_SHADER, shaderMode, type ShaderDiagnostic } from "./glsl";
 import { LatestJob } from "./latest-job";
 import { LiveKnob } from "./live-knob";
 import { SHAPES, type Shape } from "./model/mesh";
-import { orbit, resetView, zoomBy, type ModelView } from "./model/orbit";
+import { lightBehind, orbit, resetView, turnLight, zoomBy, type ModelView } from "./model/orbit";
 import { ThumbStore, thumbKey } from "./thumbs";
 import { CHANNEL_COUNT, Renderer } from "./renderer";
 import { FONT_SIZE_RANGE, UI_FONT_SIZE_RANGE, sanitizeSettings, type EditorSettings } from "./settings";
@@ -400,6 +400,7 @@ async function main(): Promise<void> {
       paused: renderer.isPaused(),
       editorRatio,
       canvasAspect,
+      modelView: renderer.modelView,
       aiPanelRatio,
       aiAttachFrame,
       aiTranslateTarget,
@@ -1967,20 +1968,29 @@ async function main(): Promise<void> {
     return [Math.min(Math.max(x, 0), 1), Math.min(Math.max(y, 0), 1)];
   }
 
-  // 画面是 3D 模型时鼠标用来转视角，iMouse 不动。看的是画面，不是编辑器里的代码：编译不过时两边可能不一样
-  let turning: { x: number; y: number } | null = null;
+  // 画面是 3D 模型时左键转视角、右键转光，iMouse 不动。看的是画面，不是编辑器里的代码：编译不过时两边可能不一样
+  let turning: { x: number; y: number; turn: (dx: number, dy: number) => ModelView } | null = null;
 
   el.canvas.addEventListener("pointerdown", (event) => {
-    if (event.button !== 0) return;
+    const model = renderer.showsModel;
+    if (event.button !== 0 && !(model && event.button === 2)) return;
     el.canvas.setPointerCapture(event.pointerId);
-    if (renderer.showsModel) turning = { x: event.clientX, y: event.clientY };
-    else renderer.pointerDown(...canvasPoint(event));
+    if (!model) return renderer.pointerDown(...canvasPoint(event));
+    const behind = lightBehind(renderer.modelView);
+    const turn =
+      event.button === 0
+        ? (dx: number, dy: number) => orbit(renderer.modelView, dx, dy)
+        : (dx: number, dy: number) => turnLight(renderer.modelView, dx, dy, behind);
+    turning = { x: event.clientX, y: event.clientY, turn };
+  });
+  el.canvas.addEventListener("contextmenu", (event) => {
+    if (renderer.showsModel) event.preventDefault();
   });
   el.canvas.addEventListener("pointermove", (event) => {
     const [x, y] = canvasPoint(event);
     if (turning) {
-      if (renderer.showsModel) setModelView(orbit(renderer.modelView, event.clientX - turning.x, event.clientY - turning.y));
-      turning = { x: event.clientX, y: event.clientY };
+      if (renderer.showsModel) setModelView(turning.turn(event.clientX - turning.x, event.clientY - turning.y));
+      turning = { ...turning, x: event.clientX, y: event.clientY };
     } else renderer.pointerMove(x, y);
     showPointer(x, y);
   });
@@ -2032,7 +2042,10 @@ async function main(): Promise<void> {
   function setModelView(view: ModelView): void {
     renderer.setModelView(view);
     el.modelSelect.value = view.shape;
+    scheduleSave();
   }
+  renderer.setModelView(config.modelView);
+  el.modelSelect.value = config.modelView.shape;
 
   /** 画面变成了模型，或者变回了平面 */
   function syncModel(model: boolean): void {

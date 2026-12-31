@@ -4,9 +4,14 @@
  */
 type Vec3 = [number, number, number];
 
-export type Shape = "sphere";
+export type Shape = "sphere" | "cube" | "plane" | "torus";
 
-export const SHAPES: readonly { id: Shape; name: string }[] = [{ id: "sphere", name: "球" }];
+export const SHAPES: readonly { id: Shape; name: string }[] = [
+  { id: "sphere", name: "球" },
+  { id: "cube", name: "方块" },
+  { id: "plane", name: "平面" },
+  { id: "torus", name: "圆环" },
+];
 
 export const shapeName = (shape: Shape): string => SHAPES.find((s) => s.id === shape)!.name;
 
@@ -19,9 +24,16 @@ export interface Mesh {
   indices: Uint16Array;
 }
 
+/** 球的半径、圆环的外半径；方块、平面边长的一半 */
+const HALF = 0.5;
+/** 圆环的管半径 */
+const TUBE = 0.15;
+
 /** 外接球的半径，球心在原点 */
-export function boundingRadius(_shape: Shape): number {
-  return 0.5;
+export function boundingRadius(shape: Shape): number {
+  if (shape === "cube") return HALF * Math.sqrt(3);
+  if (shape === "plane") return HALF * Math.sqrt(2);
+  return HALF;
 }
 
 /** 按 uv 铺一张 columns×rows 的网格。从外侧看，u 向右、v 向上（或者整个转过一个角度） */
@@ -47,10 +59,55 @@ function sphere(): Mesh {
   return grid(128, 64, (u, v) => {
     const [around, height] = [(u - 0.5) * 2 * Math.PI, (v - 0.5) * Math.PI];
     const normal: Vec3 = [Math.sin(around) * Math.cos(height), Math.sin(height), -Math.cos(around) * Math.cos(height)];
-    return { position: normal.map((n) => n * 0.5) as Vec3, normal };
+    return { position: normal.map((n) => n * HALF) as Vec3, normal };
   });
 }
 
-export function buildMesh(_shape: Shape): Mesh {
-  return sphere();
+/** 环孔朝 −z。u 沿大圈，从最低点开始，从正面看是顺时针；v 绕管，0.5 朝正面，0.75 是外缘，接缝在背面 */
+function torus(): Mesh {
+  return grid(128, 48, (u, v) => {
+    const [around, tube] = [u * 2 * Math.PI, (v - 0.5) * 2 * Math.PI];
+    const [x, y] = [-Math.sin(around), -Math.cos(around)];
+    const normal: Vec3 = [x * Math.sin(tube), y * Math.sin(tube), -Math.cos(tube)];
+    const ring = HALF - TUBE;
+    return { position: [x * ring + normal[0] * TUBE, y * ring + normal[1] * TUBE, normal[2] * TUBE], normal };
+  });
+}
+
+/** 边长 1 的正方形，中心在 normal × depth；从外侧看 right 向右、up 向上 */
+function square(normal: Vec3, right: Vec3, up: Vec3, depth: number): Mesh {
+  return grid(1, 1, (u, v) => ({
+    position: [0, 1, 2].map((i) => normal[i] * depth + right[i] * (u - 0.5) + up[i] * (v - 0.5)) as Vec3,
+    normal,
+  }));
+}
+
+/** 六个面各用各的顶点，棱是硬的。顶面的下边、底面的上边和正面相接 */
+function cube(): Mesh {
+  const faces: [normal: Vec3, right: Vec3, up: Vec3][] = [
+    [[0, 0, -1], [1, 0, 0], [0, 1, 0]],
+    [[1, 0, 0], [0, 0, 1], [0, 1, 0]],
+    [[0, 0, 1], [-1, 0, 0], [0, 1, 0]],
+    [[-1, 0, 0], [0, 0, -1], [0, 1, 0]],
+    [[0, 1, 0], [1, 0, 0], [0, 0, 1]],
+    [[0, -1, 0], [1, 0, 0], [0, 0, -1]],
+  ];
+  const squares = faces.map(([normal, right, up]) => square(normal, right, up, HALF));
+  return {
+    vertices: new Float32Array(squares.flatMap(({ vertices }) => [...vertices])),
+    indices: new Uint16Array(squares.flatMap(({ vertices, indices }, i) => [...indices].map((at) => at + (i * vertices.length) / VERTEX_FLOATS))),
+  };
+}
+
+export function buildMesh(shape: Shape): Mesh {
+  switch (shape) {
+    case "sphere":
+      return sphere();
+    case "cube":
+      return cube();
+    case "plane":
+      return square([0, 0, -1], [1, 0, 0], [0, 1, 0], 0);
+    case "torus":
+      return torus();
+  }
 }
