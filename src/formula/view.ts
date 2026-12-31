@@ -266,7 +266,7 @@ export class FormulaView {
     this.stale = false;
     this.current = { source, skeleton: outcome.skeleton };
     this.previews.setSource(outcome.skeleton && { source, skeleton: outcome.skeleton });
-    this.panel.setRows(outcome.skeleton?.rows ?? [], outcome.skeleton?.model);
+    this.panel.setRows(outcome.skeleton?.rows ?? []);
     const entry = entryOf(source);
     this.panel.setGraph(outcome.skeleton?.graph ?? null, outcome.skeleton?.graphError, `没有 ${entry}，画不出依赖图`);
     this.panel.setStale(false, outcome.skeleton ? "" : `这份代码没有 ${entry}，公式视图只解析 ${entry}`);
@@ -351,7 +351,7 @@ export class FormulaView {
     const { probe, current } = this;
     const target = probe && current?.skeleton ? findProbe(current.skeleton, probe.key) : undefined;
     if (!probe || !current?.skeleton || !target?.site) return;
-    const { code, uniform } = buildProbeSource(current.source, current.skeleton, target);
+    const { code, uniform, model } = buildProbeSource(current.source, current.skeleton, target);
     if (code !== probe.code) {
       const { renderer } = this.target;
       probe.compiling = true;
@@ -359,7 +359,7 @@ export class FormulaView {
         probe.slow = true;
         this.renderProbe();
       }, COMPILING_DELAY);
-      const diagnostics = await renderer.compileProbe(code, uniform);
+      const diagnostics = await renderer.compileProbe(code, uniform, model);
       clearTimeout(timer);
       probe.compiling = false;
       probe.slow = false;

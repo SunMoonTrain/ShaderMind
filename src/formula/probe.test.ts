@@ -185,6 +185,17 @@ describe("模型模式的预览版", () => {
     expect(build("a += pos").code).toContain("-min(float(_fvN), 99999.0)");
   });
 
+  it("大预览的探针：也从 mainSurface 进去，屏幕坐标用原来的；vec3 能换成中灰为 0 的画法", () => {
+    const code = "void mainSurface(out vec4 fragColor, in vec3 pos, in vec3 normal, in vec2 uv) {\nvec3 a = pos + gl_FragCoord.x;\nfragColor = vec4(a, 1.0);\n}\n";
+    const outcome = buildFormula(code);
+    if (!outcome.ok || !outcome.skeleton) throw new Error("解析失败");
+    const probe = buildProbeSource(code, outcome.skeleton, findProbe(outcome.skeleton, "a#1")!);
+    expect(probe.model).toBe(true);
+    expect(probe.code).toContain("mainSurface(color, sm_position, normalize(sm_normal), vUV);");
+    expect(probe.code).toContain("vec3 a = pos + gl_FragCoord.x; _fvR(0, a);");
+    expect(probe.code).toContain("clamp(_fvp_m > 5.5 ? 0.5 + 0.5 * _fvp_v.xyz / _fvp_a : _fvp_v.xyz, 0.0, 1.0)");
+  });
+
   it("平面的不带 model", () => {
     expect(glassPreview()).not.toHaveProperty("model");
   });

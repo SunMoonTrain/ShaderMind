@@ -151,18 +151,20 @@ export function takePasses(values: Float32Array, model = false): number {
   return passes;
 }
 
-/** 大预览的探针：只看一个量，直接画成图。target.site 为空时不能调用 */
+/** 大预览的探针：只看一个量，直接画成图；模型模式时照样画在模型上，不透明。target.site 为空时不能调用 */
 export function buildProbeSource(source: string, skeleton: Skeleton, target: ProbeTarget): ProbeSource {
   const prefix = freePrefix(source);
   const uniform = `${prefix}P`;
   const { code, run } = entry(assemble(source, skeleton, [target], prefix, `vec3 ${uniform}`, null), source, prefix, "gl_FragCoord.xy");
+  const model = entryOf(source) === "mainSurface";
   return {
     uniform,
+    ...(model ? { model } : {}),
     code: `${code}
 void main() {
   vec4 color = vec4(0.0, 0.0, 0.0, 1.0);
   ${run}
-  ${paintSource(target.type as PreviewType, `${prefix}p`, `${prefix}V`, uniform, "fragColor")}
+  ${paintSource(target.type as PreviewType, `${prefix}p`, `${prefix}V`, uniform, "fragColor", model)}
 }
 `,
   };
