@@ -359,9 +359,9 @@ describe("节点预览", () => {
     expect(gl.draws.filter((source) => source.includes("shader-preview"))).toHaveLength(2);
     expect(ticket.read()).toBeUndefined();
     gl.signaled = true;
-    // 图集 4 像素宽：第一张占前两行，第二张是第三行的第一个像素
+    // 图集 5 像素宽、两行：第一张占左边 4 列，第二张是第一行的第 5 个像素
     const [first, second] = ticket.read()!;
-    expect([first.length, first[0], second.length, second[0]]).toEqual([32, 0, 4, 32]);
+    expect([first.length, first[0], first[16], second.length, second[0]]).toEqual([32, 0, 20, 4, 16]);
     expect(ticket.read()![0]).toBe(first);
     nextFrame(16);
     expect(gl.draws.at(-1)).toContain("shader-a");

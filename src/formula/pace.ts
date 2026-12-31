@@ -12,8 +12,8 @@ const ADJUST_MS = 200;
 const BACK_OFF = 0.15;
 const SPEED_UP = 0.03;
 /** 花在小图上的主线程时间占到这么多就不再加，再多就往回让：界面还要留时间响应打字、拖动 */
-const ENOUGH_WORK = 0.2;
-const TOO_MUCH_WORK = 0.28;
+const ENOUGH_WORK = 0.3;
+const TOO_MUCH_WORK = 0.38;
 
 /**
  * 节点预览画得多勤：看大预览掉没掉帧。load 是 0 时都画得勤，涨到 0.5 时盒子里的小图先降到最慢，

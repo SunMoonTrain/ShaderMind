@@ -14,8 +14,8 @@ const RANGE_SETTLE_MS = 1200;
 const RANGE_STILL = 1e-3;
 /** 小图一共最多占大预览多少像素量：没有余量时、余量最多时。大预览还流畅时，每帧至少这么多张，但放大看的时候一张很大，总量另有上限 */
 const PIXEL_SHARE = [0.08, 0.16];
-const SMOOTH_CELLS = 4;
-const SMOOTH_PIXELS = [52_000, 104_000];
+const SMOOTH_CELLS = 6;
+const SMOOTH_PIXELS = [52_000, 160_000];
 /**
  * 灰标签整个画面都是同一个数，本来一个像素就够；但它可能写在 if 里，只有一部分像素走得到，
  * 所以撒这么多乘这么多个点，哪个走到了就用哪个

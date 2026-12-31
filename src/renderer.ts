@@ -1,3 +1,4 @@
+import { packAtlas, type Atlas } from "./atlas";
 import {
   MODEL_MODE,
   MODEL_VERTEX_SHADER,
@@ -730,7 +731,7 @@ export class Renderer {
 
   /**
    * 按大预览现在的尺寸、时间、鼠标、纹理画一批小图，发起读回，不等显卡。没编译好、画不了时返回 null。
-   * 小图从上到下叠在一张浮点纹理里，一次读回：Direct3D 上一个缓冲里分几次读，后一次会等前一次读完。
+   * 小图排在一张浮点纹理里（见 atlas.ts），一次读回：Direct3D 上一个缓冲里分几次读，后一次会等前一次读完。
    * pass：看循环第几圈，0 是末次。代码是模型模式时，每张都是现在视角下的模型
    */
   drawPreviews(slot: PreviewSlot, jobs: PreviewJob[], pass = 0): PreviewTicket | null {
@@ -738,8 +739,8 @@ export class Renderer {
     const preview = this.previews[slot];
     const { program } = preview;
     if (!program || !jobs.length || gl.isContextLost()) return null;
-    const width = Math.max(...jobs.map((job) => job.width));
-    const height = jobs.reduce((sum, job) => sum + job.height, 0);
+    const atlas = packAtlas(jobs);
+    const { places, width, height } = atlas;
     if (!this.previewReserve(preview, width, height, program.model)) return null;
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, preview.framebuffer);
@@ -750,15 +751,13 @@ export class Renderer {
     gl.useProgram(program.program);
     this.bindInputs(program, this.canvas.width, this.canvas.height, this.lastDt);
     if (preview.pass) gl.uniform1i(preview.pass, pass);
-    if (program.model) this.drawModelCells(program, jobs);
+    if (program.model) this.drawModelCells(program, jobs, places);
     else {
-      let y = 0;
-      for (const job of jobs) {
-        gl.viewport(0, y, job.width, job.height);
+      jobs.forEach((job, i) => {
+        gl.viewport(places[i].x, places[i].y, job.width, job.height);
         gl.uniform1i(program.extra, job.index);
         gl.drawArrays(gl.TRIANGLES, 0, 3);
-        y += job.height;
-      }
+      });
     }
 
     const buffer = preview.buffers.pop() ?? gl.createBuffer();
@@ -769,23 +768,18 @@ export class Renderer {
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     const fence = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
     gl.flush();
-    return this.previewTicket(preview, jobs, width, height, buffer, fence);
+    return this.previewTicket(preview, jobs, atlas, buffer, fence);
   }
 
-  /** 模型的小图，从下到上叠在一起 */
-  private drawModelCells({ uniforms: u, extra }: LinkedProgram, jobs: PreviewJob[]): void {
+  /** 模型的小图，各画在图集的 places 里 */
+  private drawModelCells({ uniforms: u, extra }: LinkedProgram, jobs: PreviewJob[], places: Atlas["places"]): void {
     const gl = this.gl;
     const blend = gl.getExtension("EXT_float_blend") !== null;
-    let y = 0;
-    const cells = jobs.map(({ width, height, output = false }) => {
-      const cell = { x: 0, y, width, height, output };
-      y += height;
-      return cell;
-    });
+    const cells = jobs.map(({ width, height, output = false }, i) => ({ ...places[i], width, height, output }));
     gl.uniform4f(u.backdrop, ...BACKGROUND, blend ? 0 : 1);
     const prepare = (i: number) => {
       gl.uniform1i(extra, jobs[i].index);
-      gl.uniform4f(u.cell, 0, cells[i].y, cells[i].width, cells[i].height);
+      gl.uniform4f(u.cell, cells[i].x, cells[i].y, cells[i].width, cells[i].height);
     };
     this.painter ??= new ModelPainter(gl);
     this.painter.drawCells(this.view.shape, cells, blend, prepare, this.flatVertices);
@@ -819,7 +813,7 @@ export class Renderer {
     return true;
   }
 
-  private previewTicket(preview: PreviewState, jobs: PreviewJob[], width: number, height: number, buffer: WebGLBuffer | null, fence: WebGLSync | null): PreviewTicket {
+  private previewTicket(preview: PreviewState, jobs: PreviewJob[], { places, width, height }: Atlas, buffer: WebGLBuffer | null, fence: WebGLSync | null): PreviewTicket {
     const gl = this.gl;
     const epoch = this.contextEpoch;
     const alive = () => epoch === this.contextEpoch && !gl.isContextLost();
@@ -847,11 +841,10 @@ export class Renderer {
         gl.getBufferSubData(gl.PIXEL_PACK_BUFFER, 0, all);
         gl.bindBuffer(gl.PIXEL_PACK_BUFFER, null);
         release();
-        let y = 0;
-        result = jobs.map((job) => {
-          const start = y * width * 4;
-          y += job.height;
-          if (job.width === width) return all.subarray(start, y * width * 4);
+        result = jobs.map((job, i) => {
+          const { x, y } = places[i];
+          const start = (y * width + x) * 4;
+          if (job.width === width) return all.subarray(start, start + job.height * width * 4);
           const own = new Float32Array(job.width * job.height * 4);
           for (let row = 0; row < job.height; row++) {
             const from = start + row * width * 4;

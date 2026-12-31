@@ -91,6 +91,8 @@ export const isBackdrop = (alpha: number): boolean => alpha < BACKDROP_LIMIT;
 /** values：RGBA 浮点像素，a 不为 0 表示走到了；背景（见 isBackdrop）不算 */
 export function measure(values: Float32Array, type: PreviewType): FrameStats {
   let pixels = values.length / 4;
+  // 原画面不写范围，也不按范围上色：右侧的大图常常就是它，不白数一遍
+  if (type === "output") return { pixels, reached: pixels, finite: 0, min: [], max: [], low: 0, high: 0, longest: 0 };
   const size = type === "float" ? 1 : type === "vec2" ? 2 : 3;
   const min = Array<number>(size).fill(Infinity);
   const max = Array<number>(size).fill(-Infinity);
@@ -203,8 +205,23 @@ const stripe = (x: number, y: number) => STRIPE_COLORS[(x + y) % (2 * STRIPE) < 
 
 const unit = (v: number) => (v > 0 ? Math.min(v, 1) : 0);
 
+/** 原画面：和画到屏幕上一样截断，NaN 是黑的 */
+function colorizeOutput(values: Float32Array, width: number, height: number, pixels: Uint8ClampedArray): void {
+  let out = 0;
+  for (let y = height - 1; y >= 0; y--) {
+    for (let p = y * width * 4, end = p + width * 4; p < end; p += 4, out += 4) {
+      // Uint8ClampedArray 自己会截断到 0 到 255，NaN 变成 0
+      pixels[out] = values[p] * 255;
+      pixels[out + 1] = values[p + 1] * 255;
+      pixels[out + 2] = values[p + 2] * 255;
+      pixels[out + 3] = 255;
+    }
+  }
+}
+
 /** 把一帧数值画成 8 位图。values 第一行是画面最下面一行，pixels 第一行是最上面一行 */
 export function colorize(values: Float32Array, width: number, height: number, type: PreviewType, paint: Paint, pixels: Uint8ClampedArray): void {
+  if (type === "output") return colorizeOutput(values, width, height, pixels);
   const { mode, a, b } = paint;
   for (let y = 0; y < height; y++) {
     for (let x = 0; x < width; x++) {
@@ -215,10 +232,7 @@ export function colorize(values: Float32Array, width: number, height: number, ty
       let blue: number;
       const v = values[p];
       const w = values[p + 1];
-      if (type === "output") {
-        // 原画面：和画到屏幕上一样截断，NaN 是黑的
-        [red, green, blue] = [unit(v), unit(w), unit(values[p + 2])];
-      } else if (values[p + 3] === 0) {
+      if (values[p + 3] === 0) {
         red = green = blue = stripe(x, y);
       } else if (isBackdrop(values[p + 3])) {
         [red, green, blue] = BACKGROUND;
