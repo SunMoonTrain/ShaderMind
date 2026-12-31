@@ -72,6 +72,11 @@
             </div>
           </div>
           <!-- 画布比例：模拟特效所贴面片的形状（main.ts 把它挪进标题栏） -->
+          <!-- 画面是 3D 模型时才显示：选哪个模型 -->
+          <label class="aspect-control" id="model-control" title="预览用的模型" hidden>
+            <span class="aspect-label">模型</span>
+            <select id="model-select"></select>
+          </label>
           <div class="aspect-control" id="aspect-control" title="画布比例（宽:高），模拟特效所贴面片的形状">
             <span class="aspect-label">比例</span>
             <select id="aspect-select">

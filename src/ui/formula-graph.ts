@@ -304,8 +304,8 @@ export class FormulaGraph {
     });
   }
 
-  /** 新的解析结果。选中的东西还在就继续选中，不在了回到顶层盒子 */
-  setGraph(graph: Graph | null, error?: string): void {
+  /** 新的解析结果。选中的东西还在就继续选中，不在了回到顶层盒子。empty：没有图时写什么 */
+  setGraph(graph: Graph | null, error?: string, empty = "没有 mainImage，画不出依赖图"): void {
     const before = this.nodes;
     this.graph = graph;
     this.nodes = new Map(graph?.nodes.map((node) => [node.id, node]) ?? []);
@@ -315,7 +315,7 @@ export class FormulaGraph {
       if (key) this.previewNodes.set(key, [...(this.previewNodes.get(key) ?? []), node]);
     }
     this.message.hidden = !!graph;
-    this.message.textContent = graph ? "" : error ? `依赖图生成出错：${error}` : "没有 mainImage，画不出依赖图";
+    this.message.textContent = graph ? "" : error ? `依赖图生成出错：${error}` : empty;
 
     const signature = JSON.stringify(graph?.nodes.map((n) => [n.id, n.label, n.type, n.layer, n.deps, n.inputs, previewOf(n) && n.probe?.label]) ?? null);
     if (signature !== this.signature) {

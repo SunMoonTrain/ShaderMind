@@ -16,10 +16,27 @@ void main() {
 }
 `;
 
+/** 模型模式的顶点着色器。输出的名字和 mainSurfaceFooter 里的一致；vUV 是模型的贴图坐标 */
+export const MODEL_VERTEX_SHADER = `#version 300 es
+layout(location = 0) in vec3 position;
+layout(location = 1) in vec3 normal;
+layout(location = 2) in vec2 uv;
+uniform mat4 sm_viewProjection;
+out vec2 vUV;
+out vec3 sm_position;
+out vec3 sm_normal;
+void main() {
+  vUV = uv;
+  sm_position = position;
+  sm_normal = normal;
+  gl_Position = sm_viewProjection * vec4(position, 1.0);
+}
+`;
+
 /**
  * 拼接在用户代码前面的片段着色器头部，uniform 与 Shadertoy 一致。
  * 注意：这里不使用 `#line` 指令（各驱动实现不一致），而是在解析错误日志时
- * 固定减去 HEADER_LINES，保证行号映射是确定的。
+ * 减去头部的行数（headerLines），保证行号映射是确定的。
  */
 export const FRAGMENT_HEADER = `#version 300 es
 precision highp float;
@@ -46,8 +63,15 @@ in vec2 vUV;
 out vec4 fragColor;
 `;
 
-/** 头部占用的行数 —— 用户代码的第 1 行在完整源码里是第 HEADER_LINES + 1 行。 */
-export const HEADER_LINES = FRAGMENT_HEADER.split("\n").length - 1;
+/** 代码里出现 mainSurface 时，头部后面再加这几行 */
+export const SURFACE_HEADER = `uniform vec3  iCameraPos;
+uniform vec3  iLightDir;
+`;
+
+const lineCount = (text: string) => text.split("\n").length - 1;
+
+/** 头部占用的行数 —— 用户代码的第 1 行在完整源码里是第 HEADER_LINES + 1 行。出现 mainSurface 的代码见 headerLines */
+export const HEADER_LINES = lineCount(FRAGMENT_HEADER);
 
 /**
  * mainImage 写出的 alpha 怎么处理：默认固定成 1（opaque）。课程里保留透明度的节，判定时原样保留（keep），
@@ -80,6 +104,17 @@ void main() {
 }
 `;
 
+/** 只定义了 mainSurface 时接在末尾的入口 */
+const mainSurfaceFooter = `
+in vec3 sm_position;
+in vec3 sm_normal;
+void main() {
+  vec4 color = vec4(0.0, 0.0, 0.0, 1.0);
+  mainSurface(color, sm_position, normalize(sm_normal), vUV);
+  fragColor = color;
+}
+`;
+
 /**
  * 用户可能从别处粘贴带 `#version` 的代码，而 `#version` 必须在第一行。
  * 把它替换成空行（保留行数，行号才不会错位）。
@@ -93,21 +128,56 @@ function stripComments(source: string): string {
 }
 
 const MAIN = /\bvoid\s+main\s*\(/;
+const MAIN_IMAGE = /\bvoid\s+mainImage\s*\(/;
+const MAIN_SURFACE = /\bvoid\s+mainSurface\s*\(/;
 
 /** 用户自己写了 main() */
 export function definesMain(userSource: string): boolean {
   return MAIN.test(stripComments(userSource));
 }
 
+/** 一份代码用哪种头部、怎么画。都是去掉注释再看 */
+export interface ShaderMode {
+  /** 出现了 mainSurface：头部多 SURFACE_HEADER */
+  surface: boolean;
+  /** 画成 3D 模型：定义了 mainSurface，没有别的入口 */
+  model: boolean;
+  /** 出现了 mainSurface，又定义了别的入口：画的是它，mainSurface 用不上 */
+  rival: "mainImage" | "main" | null;
+}
+
+const FLAT: ShaderMode = { surface: false, model: false, rival: null };
+
+/** supported 为 false 是课程模式：不支持 mainSurface，当作没有这个入口 */
+export function shaderMode(userSource: string, supported = true): ShaderMode {
+  if (!supported || !userSource.includes("mainSurface")) return FLAT;
+  const code = stripComments(userSource);
+  if (!/\bmainSurface\b/.test(code)) return FLAT;
+  const rival = MAIN.test(code) ? "main" : MAIN_IMAGE.test(code) ? "mainImage" : null;
+  return { surface: true, model: !rival && MAIN_SURFACE.test(code), rival };
+}
+
+/** 双击变量、公式视图、探针、翻译还看不了这份代码：出现了 mainSurface，没有别的入口 */
+export function modelOnly(userSource: string): boolean {
+  const { surface, rival } = shaderMode(userSource);
+  return surface && !rival;
+}
+
+export const MODEL_UNSUPPORTED = "模型模式暂不支持";
+
+/** 这份代码前面拼了几行：报错的行号减去它，就是编辑器里的行号 */
+export const headerLines = (mode: ShaderMode): number => HEADER_LINES + (mode.surface ? lineCount(SURFACE_HEADER) : 0);
+
 /**
- * 两种写法都支持：
+ * 三种写法都支持：
  * - Shadertoy 风格：定义 `mainImage(out vec4, in vec2)`，入口由 mainImageFooter 补上；
- * - 直接写 `main()`，把颜色写进 `fragColor`（这时 alpha 怎么处理由用户自己写，alpha 参数不起作用）。
+ * - 直接写 `main()`，把颜色写进 `fragColor`（这时 alpha 怎么处理由用户自己写，alpha 参数不起作用）；
+ * - 只定义 `mainSurface(out vec4, in vec3, in vec3, in vec2)`：画成 3D 模型，alpha 是不透明度，alpha 参数不起作用。
  */
-export function buildFragmentSource(userSource: string, alpha: AlphaMode = "opaque"): string {
-  const hasMainImage = /\bvoid\s+mainImage\s*\(/.test(stripComments(userSource));
-  const footer = hasMainImage && !definesMain(userSource) ? mainImageFooter(alpha) : "";
-  return FRAGMENT_HEADER + stripVersionDirective(userSource) + footer;
+export function buildFragmentSource(userSource: string, alpha: AlphaMode = "opaque", mode = shaderMode(userSource)): string {
+  const hasMainImage = MAIN_IMAGE.test(stripComments(userSource));
+  const footer = mode.model ? mainSurfaceFooter : hasMainImage && !definesMain(userSource) ? mainImageFooter(alpha) : "";
+  return FRAGMENT_HEADER + (mode.surface ? SURFACE_HEADER : "") + stripVersionDirective(userSource) + footer;
 }
 
 export type Severity = "error" | "warning";

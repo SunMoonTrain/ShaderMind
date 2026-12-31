@@ -285,8 +285,8 @@ export class FormulaPanel {
     this.syncCount();
   }
 
-  setGraph(graph: Graph | null, error?: string): void {
-    this.graph.setGraph(graph, error);
+  setGraph(graph: Graph | null, error?: string, empty?: string): void {
+    this.graph.setGraph(graph, error, empty);
     this.syncCount();
   }
 

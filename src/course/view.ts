@@ -13,7 +13,7 @@ import { createEditor, type CursorInfo, type EditorHandle } from "../editor";
 import { lockedEditing } from "../editor/locks";
 import type { FormulaTarget } from "../formula/view";
 import { peekWith } from "../peek";
-import type { AlphaMode, ShaderDiagnostic } from "../glsl";
+import { HEADER_LINES, type AlphaMode, type ShaderDiagnostic } from "../glsl";
 import { CHANNEL_COUNT, Clock, Renderer } from "../renderer";
 import type { EditorSettings } from "../settings";
 import { gpuLostHint } from "../ui/gpu-lost";
@@ -310,8 +310,8 @@ export class CourseView {
     this.lessonPage.append(this.side, work);
 
     // 预览和目标窗口共用一个时钟：暂停、归零一起动
-    this.preview = new Renderer(previewView.canvas, this.clock);
-    this.target = new Renderer(targetView.canvas, this.clock);
+    this.preview = new Renderer(previewView.canvas, this.clock, false);
+    this.target = new Renderer(targetView.canvas, this.clock, false);
     this.preview.onStats = (stats) => this.previewHead.setStats(stats);
     // 显卡上下文丢了：盖一层提示。恢复后渲染器照丢之前的代码接着画，这里按现在的代码和这道题的答案再编一遍
     this.preview.onContextChange = (lost) => {
@@ -1315,7 +1315,7 @@ export class CourseView {
         upgrade,
         gpuLost: () => this.preview.isContextLost(),
         // 按编辑器里的代码编译，报错的行号和编辑器一致（去掉的只是整行的注释，能不能编译不受影响）
-        compileErrors: () => formatCompileErrors(this.compilePreview(), editorCode),
+        compileErrors: () => formatCompileErrors(this.compilePreview(), editorCode, HEADER_LINES),
         stopped: () =>
           this.destroyed ? "课程模式已关闭，后面的请求没有发" : this.host.settings().aiEnabled ? null : "AI 助手已关闭，后面的请求没有发",
         onBusy: (busy) => {

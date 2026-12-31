@@ -4,7 +4,7 @@
  * 系统提示词里的着色器约定直接取自 glsl.ts（拼接头部原文、头部行数），
  * 改了头部这里会跟着变，不会和编译器的实际行为对不上。
  */
-import { FRAGMENT_HEADER, HEADER_LINES, type ShaderDiagnostic } from "../glsl";
+import { FRAGMENT_HEADER, HEADER_LINES, headerLines, shaderMode, type ShaderDiagnostic } from "../glsl";
 import type { ContentBlockParam, MessageParam, MessageParams, Tool } from "./api";
 import { diffLines } from "./diff";
 import { describeFailure, type EditBlock, type EditFailure } from "./patch";
@@ -225,19 +225,20 @@ export interface WriteShaderInput {
 const LOG_POSITION = /^\s*(ERROR|WARNING)\s*:\s*\d+\s*:\s*(\d+)\s*:/i;
 
 /**
- * 把编译错误整理成回传给模型的原文：行号减去头部的 HEADER_LINES 行，换成编辑器里的行号。
+ * 把编译错误整理成回传给模型的原文：行号减去头部的 skipped 行，换成编辑器里的行号。
  * parseShaderLog 会把越界的行号夹到最后一行，这里从原始日志重新算，落在用户代码之外的单独说明。
  */
-export function formatCompileErrors(diagnostics: ShaderDiagnostic[], source: string): string[] {
+export function formatCompileErrors(diagnostics: ShaderDiagnostic[], source: string, skipped = headerLines(shaderMode(source))): string[] {
+  const entry = shaderMode(source).model ? "mainSurface" : "mainImage";
   const userLines = source.split("\n").length;
   return diagnostics
     .filter((d) => d.severity === "error")
     .map((d) => {
       const m = LOG_POSITION.exec(d.raw);
       if (!m) return d.raw.trim() || d.message;
-      const line = Number(m[2]) - HEADER_LINES;
+      const line = Number(m[2]) - skipped;
       if (line < 1) return `ERROR: （位置在程序拼接的头部里）: ${d.message}`;
-      if (line > userLines) return `ERROR: （位置在程序自动补上的 main() 入口里，多半是 mainImage 的写法不对）: ${d.message}`;
+      if (line > userLines) return `ERROR: （位置在程序自动补上的 main() 入口里，多半是 ${entry} 的写法不对）: ${d.message}`;
       return `ERROR: 0:${line}: ${d.message}`;
     });
 }

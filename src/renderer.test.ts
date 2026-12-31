@@ -516,3 +516,66 @@ describe("拖参数时换成 uniform 的那份（compileKnob / setKnob）", () =
     expect(await renderer.compileKnob(K1)).toBe(false);
   });
 });
+
+describe("模型模式", () => {
+  const MODEL = "// shader-model\nvoid mainSurface(out vec4 c, in vec3 p, in vec3 n, in vec2 uv) { c = vec4(1.0); }";
+
+  it("画模型以后状态都恢复了：接着画平面、读回都正常", () => {
+    const { gl, renderer } = setup();
+    renderer.compile(MODEL);
+    renderer.start();
+    nextFrame(16);
+    expect(gl.modelDraws.at(-1)).toContain("shader-model");
+    expect(renderer.showsModel).toBe(true);
+    expect(renderer.renderToPixels(8, 8, 1)).not.toBeNull();
+    renderer.compile(A);
+    // 还没画之前，画面上仍是模型
+    expect(renderer.showsModel).toBe(true);
+    nextFrame(32);
+    expect(gl.draws.at(-1)).toContain("shader-a");
+    expect(renderer.showsModel).toBe(false);
+    expect(gl.misuse).toEqual([]);
+  });
+
+  it("编不过的代码不改变画的是模型还是平面", () => {
+    const { renderer } = setup();
+    renderer.start();
+    renderer.compile(MODEL);
+    nextFrame(16);
+    expect(renderer.compile(BAD)).not.toEqual([]);
+    nextFrame(32);
+    expect(renderer.showsModel).toBe(true);
+    renderer.compile(A);
+    nextFrame(48);
+    expect(renderer.compile(`${MODEL}\n${FAIL_MARK}`)).not.toEqual([]);
+    nextFrame(64);
+    expect(renderer.showsModel).toBe(false);
+  });
+
+  it("显卡上下文丢了又恢复：模型和视角都还在", () => {
+    const { gl, renderer } = setup();
+    renderer.compile(MODEL);
+    const view = { ...renderer.modelView, yaw: 77, zoom: 2 };
+    renderer.setModelView(view);
+    renderer.start();
+    nextFrame(16);
+    gl.loseContext();
+    nextFrame(32);
+    expect(gl.modelDraws).toHaveLength(1);
+    gl.restoreContext();
+    nextFrame(48);
+    expect(gl.modelDraws).toHaveLength(2);
+    expect(renderer.showsModel).toBe(true);
+    expect(renderer.modelView).toEqual(view);
+    expect(gl.misuse).toEqual([]);
+  });
+
+  it("课程模式的渲染器不画模型", () => {
+    const canvas = new FakeCanvas();
+    const renderer = new Renderer(canvas as unknown as HTMLCanvasElement, undefined, false);
+    renderer.compile(MODEL);
+    renderer.renderToPixels(8, 8, 1);
+    expect(canvas.gl.modelDraws).toEqual([]);
+    expect(canvas.gl.draws[0]).not.toContain("iCameraPos");
+  });
+});

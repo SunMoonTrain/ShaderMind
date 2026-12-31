@@ -56,6 +56,19 @@ export class FakeGL {
   readonly UNPACK_FLIP_Y_WEBGL = 0x9240;
   readonly FRAMEBUFFER = 0x8d40;
   readonly COLOR_ATTACHMENT0 = 0x8ce0;
+  readonly READ_FRAMEBUFFER = 0x8ca8;
+  readonly DRAW_FRAMEBUFFER = 0x8ca9;
+  readonly DEPTH_ATTACHMENT = 0x8d00;
+  readonly RENDERBUFFER = 0x8d41;
+  readonly RGBA8 = 0x8058;
+  readonly DEPTH_COMPONENT24 = 0x81a6;
+  readonly DEPTH_BUFFER_BIT = 0x0100;
+  readonly DEPTH_TEST = 0x0b71;
+  readonly CULL_FACE = 0x0b44;
+  readonly ARRAY_BUFFER = 0x8892;
+  readonly ELEMENT_ARRAY_BUFFER = 0x8893;
+  readonly STATIC_DRAW = 0x88e4;
+  readonly UNSIGNED_SHORT = 0x1403;
   readonly TRIANGLES = 0x0004;
   readonly COLOR_BUFFER_BIT = 0x4000;
   readonly RGBA32F = 0x8814;
@@ -74,6 +87,12 @@ export class FakeGL {
   readonly misuse: string[] = [];
   /** 每次 drawArrays 画的片段着色器源码 */
   readonly draws: string[] = [];
+  /** 每次 drawElements（画模型）画的片段着色器源码 */
+  readonly modelDraws: string[] = [];
+  /** enable 过、还没 disable 的；画平面时应该一个都没有 */
+  readonly enabled = new Set<number>();
+  /** 画平面用的是第一个建的 VAO */
+  private flatVao: FakeObject | null = null;
   /** 建过的所有纹理，按建的先后 */
   readonly textures: FakeTexture[] = [];
   /** readPixels 往缓冲里写的值 */
@@ -116,6 +135,8 @@ export class FakeGL {
     this.generation++;
     this.flipY = false;
     this.vao = null;
+    this.flatVao = null;
+    this.enabled.clear();
     this.boundTexture = null;
     this.packBuffer = null;
     this.current = null;
@@ -234,6 +255,7 @@ export class FakeGL {
   uniform4f(): void {}
   uniform1fv(): void {}
   uniform3fv(): void {}
+  uniformMatrix4fv(): void {}
 
   createTexture(): FakeTexture | null {
     const texture = this.create<FakeTexture>({ image: null, width: 0, height: 0, flipY: false, params: {} });
@@ -322,7 +344,20 @@ export class FakeGL {
   activeTexture(): void {}
 
   createVertexArray(): FakeObject | null {
-    return this.create<FakeObject>({});
+    const vao = this.create<FakeObject>({});
+    this.flatVao ??= vao;
+    return vao;
+  }
+
+  enableVertexAttribArray(): void {}
+  vertexAttribPointer(): void {}
+
+  enable(cap: number): void {
+    if (!this.lost) this.enabled.add(cap);
+  }
+
+  disable(cap: number): void {
+    this.enabled.delete(cap);
   }
 
   bindVertexArray(vao: FakeObject | null): void {
@@ -343,10 +378,42 @@ export class FakeGL {
   drawArrays(): void {
     if (this.lost) return;
     if (!this.vao) this.misuse.push("drawArrays: 没绑 VAO");
-    const program = this.current;
-    if (!program?.linked) return void this.misuse.push("drawArrays: 没有能用的 program");
-    this.draws.push(program.shaders.find((s) => s.type === this.FRAGMENT_SHADER)?.source ?? "");
+    else if (this.vao !== this.flatVao) this.misuse.push("drawArrays: 绑的是模型的 VAO");
+    if (this.enabled.size) this.misuse.push("drawArrays: 深度、剔除或混合没关");
+    this.record("drawArrays", this.draws);
   }
+
+  drawElements(): void {
+    if (this.lost) return;
+    if (!this.vao || this.vao === this.flatVao) this.misuse.push("drawElements: 没绑模型的 VAO");
+    this.record("drawElements", this.modelDraws);
+  }
+
+  private record(call: string, draws: string[]): void {
+    const program = this.current;
+    if (!program?.linked) return void this.misuse.push(`${call}: 没有能用的 program`);
+    draws.push(program.shaders.find((s) => s.type === this.FRAGMENT_SHADER)?.source ?? "");
+  }
+
+  createRenderbuffer(): FakeObject | null {
+    return this.create<FakeObject>({});
+  }
+
+  bindRenderbuffer(_target: number, buffer: FakeObject | null): void {
+    if (buffer !== null) this.usable(buffer, "bindRenderbuffer", true);
+  }
+
+  renderbufferStorage(): void {}
+
+  framebufferRenderbuffer(_target: number, _attachment: number, _kind: number, buffer: FakeObject | null): void {
+    if (buffer !== null) this.usable(buffer, "framebufferRenderbuffer", true);
+  }
+
+  deleteRenderbuffer(buffer: FakeObject | null): void {
+    if (this.usable(buffer, "deleteRenderbuffer", true)) buffer.deleted = true;
+  }
+
+  blitFramebuffer(): void {}
 
   createFramebuffer(): FakeObject | null {
     return this.create<FakeObject>({});

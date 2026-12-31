@@ -8,6 +8,7 @@
 import type { FilterMode, WrapMode } from "../renderer";
 import type { EditorSettings } from "../settings";
 import type { TranslatedInfo } from "../ui/ai-panel";
+import { MODEL_UNSUPPORTED, modelOnly } from "../glsl";
 import { retryModelFor } from "../settings";
 import { Cancelled, createMessage, errorText, type ContentBlockParam, type MessageParam, type Usage } from "./api";
 import { withHistoryBreakpoint } from "./prompt";
@@ -70,6 +71,7 @@ export async function translateToUnity(job: TranslateJob, view: TranslateView): 
   const model = job.upgrade ? retryModelFor(settings) : settings.aiModel;
   if (job.upgrade) view.note(`用 ${model} 再试`);
   if (!source.trim()) return view.fail("编辑器是空的，没有可以翻译的代码");
+  if (modelOnly(source)) return view.fail(MODEL_UNSUPPORTED);
   // 编译不过的代码翻译出来也跑不了，先不花这次调用；显卡重置了编译不了，照常翻译
   if (job.gpuLost()) {
     view.note("显卡重置了，没法先确认代码能编译，照常翻译", "warn");

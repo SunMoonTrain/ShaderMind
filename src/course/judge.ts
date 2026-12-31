@@ -37,7 +37,7 @@ export class OffscreenShader {
   constructor(onContextChange?: (lost: boolean) => void) {
     const canvas = document.createElement("canvas");
     canvas.width = canvas.height = 1;
-    this.renderer = new Renderer(canvas);
+    this.renderer = new Renderer(canvas, undefined, false);
     this.renderer.onContextChange = onContextChange ?? null;
   }
 

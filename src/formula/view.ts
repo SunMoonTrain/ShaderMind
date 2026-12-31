@@ -2,6 +2,7 @@ import "katex/dist/katex.min.css";
 
 import katex from "katex";
 
+import { MODEL_UNSUPPORTED, modelOnly, shaderMode } from "../glsl";
 import type { Renderer } from "../renderer";
 import type { FormulaDetail, FormulaRect, FormulaTab } from "../settings";
 import { LatestJob } from "../latest-job";
@@ -207,9 +208,25 @@ export class FormulaView {
     if (!this.visible) return;
     const source = this.target.getSource();
     if (source === this.lastRequested) return;
+    // 换到了含 mainSurface 的代码：探针画的是上一份代码，不退出会盖住它
+    if (shaderMode(source).surface && !shaderMode(this.lastRequested ?? "").surface) this.exitProbe();
     this.lastRequested = source;
+    if (modelOnly(source)) return this.showUnsupported(source);
     this.queued = source;
     this.pump();
+  }
+
+  /** 模型模式的代码不解析 */
+  private showUnsupported(source: string): void {
+    this.queued = null;
+    this.exitProbe();
+    this.stale = false;
+    this.current = { source, skeleton: null };
+    this.previews.setSource(null);
+    this.panel.setRows([]);
+    this.panel.setGraph(null, undefined, MODEL_UNSUPPORTED);
+    this.panel.setStale(false, MODEL_UNSUPPORTED);
+    this.panel.setActive(null);
   }
 
   private pump(): void {
@@ -223,6 +240,8 @@ export class FormulaView {
     const source = this.inFlight!;
     this.inFlight = null;
     this.pump();
+    // 解析期间换成了模型模式的代码
+    if (modelOnly(this.lastRequested ?? "")) return;
 
     if (!outcome.ok) {
       this.stale = true;

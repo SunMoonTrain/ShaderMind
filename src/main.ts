@@ -47,9 +47,11 @@ import type { FormulaTarget, FormulaView } from "./formula/view";
 import { peekWith } from "./peek";
 import type { McpLink } from "./mcp/link";
 import type { PutResult } from "./mcp/put";
-import { DEFAULT_SHADER, type ShaderDiagnostic } from "./glsl";
+import { DEFAULT_SHADER, shaderMode, type ShaderDiagnostic } from "./glsl";
 import { LatestJob } from "./latest-job";
 import { LiveKnob } from "./live-knob";
+import { SHAPES, type Shape } from "./model/mesh";
+import { orbit, resetView, zoomBy, type ModelView } from "./model/orbit";
 import { ThumbStore, thumbKey } from "./thumbs";
 import { CHANNEL_COUNT, Renderer } from "./renderer";
 import { FONT_SIZE_RANGE, UI_FONT_SIZE_RANGE, sanitizeSettings, type EditorSettings } from "./settings";
@@ -99,6 +101,8 @@ const el = {
   canvas: $<HTMLCanvasElement>("gl"),
   previewBadge: $("preview-badge"),
   canvasWrap: $("canvas-wrap"),
+  modelControl: $("model-control"),
+  modelSelect: $<HTMLSelectElement>("model-select"),
   aspectControl: $("aspect-control"),
   aspectSelect: $<HTMLSelectElement>("aspect-select"),
   aspectCustom: $("aspect-custom"),
@@ -475,10 +479,17 @@ async function main(): Promise<void> {
     const errors = diagnostics.filter((d) => d.severity === "error");
 
     editor.setProblems(diagnostics);
-    el.previewBadge.hidden = errors.length === 0;
-    el.previewBadge.lastElementChild!.textContent = everCompiled
-      ? "编译失败，显示的是上一次成功的画面"
-      : "编译失败";
+    const { rival } = shaderMode(editor.getSource());
+    const failed = errors.length > 0;
+    el.previewBadge.hidden = !failed && !rival;
+    el.previewBadge.classList.toggle("notice", !failed);
+    el.previewBadge.querySelector<HTMLElement>("[data-icon]")!.dataset.icon = failed ? "error" : "warning";
+    hydrateIcons(el.previewBadge);
+    el.previewBadge.lastElementChild!.textContent = !failed
+      ? `同时定义了 ${rival}，未使用 mainSurface`
+      : everCompiled
+        ? "编译失败，显示的是上一次成功的画面"
+        : "编译失败";
 
     el.problems.innerHTML = "";
     el.problems.hidden = diagnostics.length === 0;
@@ -1675,7 +1686,7 @@ async function main(): Promise<void> {
    */
   const head = previewHead({ title: "预览", onTogglePause: togglePause, onReset: resetTime });
   el.panePreview.prepend(head.el);
-  head.extras.append(el.aspectControl);
+  head.extras.append(el.aspectControl, el.modelControl);
   head.addAction(channels.button);
 
   /** 暂停、归零（空格、Ctrl+R、命令面板）：课程模式里作用于课页的时钟（预览和目标窗口一起），不动自由模式的 */
@@ -1956,23 +1967,48 @@ async function main(): Promise<void> {
     return [Math.min(Math.max(x, 0), 1), Math.min(Math.max(y, 0), 1)];
   }
 
+  // 画面是 3D 模型时鼠标用来转视角，iMouse 不动。看的是画面，不是编辑器里的代码：编译不过时两边可能不一样
+  let turning: { x: number; y: number } | null = null;
+
   el.canvas.addEventListener("pointerdown", (event) => {
     if (event.button !== 0) return;
     el.canvas.setPointerCapture(event.pointerId);
-    renderer.pointerDown(...canvasPoint(event));
+    if (renderer.showsModel) turning = { x: event.clientX, y: event.clientY };
+    else renderer.pointerDown(...canvasPoint(event));
   });
   el.canvas.addEventListener("pointermove", (event) => {
     const [x, y] = canvasPoint(event);
-    renderer.pointerMove(x, y);
+    if (turning) {
+      if (renderer.showsModel) setModelView(orbit(renderer.modelView, event.clientX - turning.x, event.clientY - turning.y));
+      turning = { x: event.clientX, y: event.clientY };
+    } else renderer.pointerMove(x, y);
     showPointer(x, y);
   });
-  el.canvas.addEventListener("pointerup", () => renderer.pointerUp());
-  el.canvas.addEventListener("pointercancel", () => renderer.pointerUp());
+  const pointerEnd = () => {
+    turning = null;
+    renderer.pointerUp();
+  };
+  el.canvas.addEventListener("pointerup", pointerEnd);
+  el.canvas.addEventListener("pointercancel", pointerEnd);
+  el.canvas.addEventListener("dblclick", () => {
+    if (renderer.showsModel) setModelView(resetView(renderer.modelView));
+  });
+  el.canvas.addEventListener(
+    "wheel",
+    (event) => {
+      if (!renderer.showsModel || event.ctrlKey) return;
+      event.preventDefault();
+      // 有的鼠标按行报，不按像素
+      const pixels = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? event.deltaY * 33 : event.deltaY;
+      setModelView(zoomBy(renderer.modelView, pixels));
+    },
+    { passive: false },
+  );
   el.canvas.addEventListener("pointerleave", () => (el.sbPointer.hidden = true));
 
   /**
    * 底栏里的读数：鼠标下那个像素的坐标（和 gl_FragCoord 一样左下角为原点，
-   * 该像素的 fragCoord 是它加 0.5），以及这个像素中心的 vUV。
+   * 该像素的 fragCoord 是它加 0.5），以及这个像素中心的 vUV。画面是 3D 模型时 vUV 是模型的贴图坐标，不写。
    */
   function showPointer(x: number, y: number): void {
     const w = el.canvas.width;
@@ -1983,8 +2019,26 @@ async function main(): Promise<void> {
     const v = ((py + 0.5) / h).toFixed(3);
     // 坐标按画布尺寸的位数补齐（前面补空格），鼠标移动时读数的宽度不跳
     const pad = (n: number, max: number) => String(n).padStart(String(max).length, " ");
-    el.sbPointer.textContent = `px ${pad(px, w - 1)}, ${pad(py, h - 1)}  uv ${u}, ${v}`;
+    const uv = renderer.showsModel ? "" : `  uv ${u}, ${v}`;
+    el.sbPointer.textContent = `px ${pad(px, w - 1)}, ${pad(py, h - 1)}${uv}`;
     el.sbPointer.hidden = false;
+  }
+
+  // ------------------------------------------------------------ 模型
+
+  el.modelSelect.append(...SHAPES.map(({ id, name }) => new Option(name, id)));
+  el.modelSelect.addEventListener("change", () => setModelView({ ...renderer.modelView, shape: el.modelSelect.value as Shape }));
+
+  function setModelView(view: ModelView): void {
+    renderer.setModelView(view);
+    el.modelSelect.value = view.shape;
+  }
+
+  /** 画面变成了模型，或者变回了平面 */
+  function syncModel(model: boolean): void {
+    if (el.modelControl.hidden === !model) return;
+    el.modelControl.hidden = !model;
+    el.canvasWrap.classList.toggle("model", model);
   }
 
   // ------------------------------------------------------------ 画布比例
@@ -2234,7 +2288,10 @@ async function main(): Promise<void> {
 
   // ------------------------------------------------------------ 启动
 
-  renderer.onStats = (stats) => head.setStats(stats);
+  renderer.onStats = (stats) => {
+    head.setStats(stats);
+    syncModel(stats.model);
+  };
 
   // 显卡上下文丢了（显卡重置）：预览上盖一层提示，「编译失败」的角标先收起来。
   // 恢复后渲染器照丢之前的代码接着画，这里按编辑器里现在的代码再编一遍，报错、角标、公式视图跟着更新

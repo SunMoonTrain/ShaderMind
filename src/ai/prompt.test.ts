@@ -19,6 +19,14 @@ const SOURCE = Array.from({ length: 10 }, (_, i) => `// 第 ${i + 1} 行`).join(
 const log = (...lines: string[]) => parseShaderLog(lines.join("\n"), HEADER_LINES, SOURCE.split("\n").length);
 
 describe("formatCompileErrors", () => {
+  it("mainSurface 的头部多两行，行号照样对得上", () => {
+    const source = "void mainSurface(out vec4 c, in vec3 p, in vec3 n, in vec2 uv) {\n  c = foo;\n}\n\n";
+    const raw = `ERROR: 0:${HEADER_LINES + 2 + 2}: 'foo' : undeclared identifier`;
+    expect(formatCompileErrors(parseShaderLog(raw), source)).toEqual(["ERROR: 0:2: 'foo' : undeclared identifier"]);
+    // 课程模式不支持 mainSurface，用的是普通头部
+    expect(formatCompileErrors(parseShaderLog(raw), source, HEADER_LINES)[0]).toContain("0:4:");
+  });
+
   it("头部行数和 FRAGMENT_HEADER 实际行数一致（23 行）", () => {
     expect(HEADER_LINES).toBe(23);
     expect(FRAGMENT_HEADER.split("\n").length - 1).toBe(HEADER_LINES);

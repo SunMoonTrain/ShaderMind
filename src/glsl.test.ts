@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FRAGMENT_HEADER, buildFragmentSource } from "./glsl";
+import { FRAGMENT_HEADER, HEADER_LINES, SURFACE_HEADER, buildFragmentSource, headerLines, modelOnly, shaderMode } from "./glsl";
 
 describe("拼完整的片段着色器", () => {
   const user = "void mainImage(out vec4 fragColor, in vec2 fragCoord) { fragColor = vec4(1.0, 0.0, 0.0, 0.5); }";
@@ -20,5 +20,50 @@ describe("拼完整的片段着色器", () => {
   it("自己写 main() 的不加入口，alpha 怎么处理由代码自己定", () => {
     const own = "void main() { fragColor = vec4(1.0); }";
     expect(buildFragmentSource(own, "checker")).toBe(FRAGMENT_HEADER + own);
+  });
+});
+
+describe("mainSurface", () => {
+  const surface = "void mainSurface(out vec4 c, in vec3 p, in vec3 n, in vec2 uv) { c = vec4(n, 1.0); }";
+  const image = "void mainImage(out vec4 c, in vec2 p) { c = vec4(1.0); }";
+
+  it("只定义它：头部多两行，补上模型的入口", () => {
+    const mode = shaderMode(surface);
+    expect(mode).toEqual({ surface: true, model: true, rival: null });
+    expect(headerLines(mode)).toBe(HEADER_LINES + 2);
+    const source = buildFragmentSource(surface);
+    expect(source.startsWith(FRAGMENT_HEADER + SURFACE_HEADER + surface)).toBe(true);
+    expect(source.split("\n")[headerLines(mode)]).toBe(surface);
+    expect(source).toContain("mainSurface(color, sm_position, normalize(sm_normal), vUV);");
+  });
+
+  it("另有 mainImage 或 main：头部照样多两行，按那个入口画", () => {
+    expect(shaderMode(`${image}\n${surface}`)).toEqual({ surface: true, model: false, rival: "mainImage" });
+    expect(shaderMode(`void main() {}\n${surface}`)).toEqual({ surface: true, model: false, rival: "main" });
+    const source = buildFragmentSource(`${image}\n${surface}`);
+    expect(source).toContain("uniform vec3  iCameraPos;");
+    expect(source).toContain("mainImage(color, gl_FragCoord.xy);");
+    expect(source).not.toContain("mainSurface(color,");
+  });
+
+  it("写在注释里、只是名字的一部分都不算：拼出来的代码和原来逐字一样", () => {
+    for (const code of [`// mainSurface\n${image}`, `/* ${surface} */${image}`, `float mainSurfaceArea;\n${image}`]) {
+      expect(shaderMode(code).surface).toBe(false);
+      expect(buildFragmentSource(code)).toBe(`${FRAGMENT_HEADER}${code}${buildFragmentSource(image).slice(FRAGMENT_HEADER.length + image.length)}`);
+    }
+  });
+
+  it("名字、括号删掉一半：不是模型，但编辑器里仍按模型模式的代码算", () => {
+    const half = "void mainSurface";
+    expect(shaderMode(half)).toEqual({ surface: true, model: false, rival: null });
+    expect(modelOnly(half)).toBe(true);
+    expect(modelOnly(`${image}\n${surface}`)).toBe(false);
+    expect(modelOnly(image)).toBe(false);
+  });
+
+  it("课程模式不支持：当作没有入口", () => {
+    const mode = shaderMode(surface, false);
+    expect(mode.surface).toBe(false);
+    expect(buildFragmentSource(surface, "opaque", mode)).toBe(FRAGMENT_HEADER + surface);
   });
 });

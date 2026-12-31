@@ -1,12 +1,17 @@
 import {
+  MODEL_VERTEX_SHADER,
   VERTEX_SHADER,
   buildFragmentSource,
-  HEADER_LINES,
+  headerLines,
   parseShaderLog,
+  shaderMode,
   type AlphaMode,
   type ShaderDiagnostic,
+  type ShaderMode,
 } from "./glsl";
 import { KNOB_UNIFORM } from "./knob";
+import { DEFAULT_VIEW, cameraPosition, viewProjection, type ModelView } from "./model/orbit";
+import { ModelPainter } from "./model/painter";
 
 export type WrapMode = "repeat" | "clamp";
 export type FilterMode = "linear" | "nearest";
@@ -21,6 +26,8 @@ export interface FrameStats {
   fps: number;
   width: number;
   height: number;
+  /** 这一帧画的是 3D 模型 */
+  model: boolean;
 }
 
 interface Channel {
@@ -45,11 +52,17 @@ interface Uniforms {
   iDate: WebGLUniformLocation | null;
   iSampleRate: WebGLUniformLocation | null;
   iChannel: (WebGLUniformLocation | null)[];
+  /** 下面三个只有代码里出现 mainSurface 时才有 */
+  iCameraPos: WebGLUniformLocation | null;
+  iLightDir: WebGLUniformLocation | null;
+  viewProjection: WebGLUniformLocation | null;
 }
 
 interface LinkedProgram {
   program: WebGLProgram;
   uniforms: Uniforms;
+  /** 画成 3D 模型 */
+  model: boolean;
   /** 公式视图另外加的 uniform（见 ProgramSource.extra） */
   extra: WebGLUniformLocation | null;
 }
@@ -59,6 +72,7 @@ interface PendingLink {
   program: WebGLProgram;
   stage: WebGLShader;
   userLines: number;
+  mode: ShaderMode;
 }
 
 /** 一个 program 是照哪段代码、哪种 alpha 处理编的：显卡上下文恢复后照着重新编译 */
@@ -67,6 +81,19 @@ interface ProgramSource {
   alpha: AlphaMode;
   /** 公式视图在代码里加的 uniform 叫什么：探针是配色（vec3），节点预览是「画第几个」（int） */
   extra?: string;
+}
+
+interface RenderOptions {
+  /** 按这个时间画（截帧自检用），同一份代码每次画得一样，见 render */
+  fixedTime?: number;
+  /** 按固定时间画时鼠标按在哪，见 renderToPixels */
+  fixedMouse?: readonly [number, number];
+  /** 为 false 时不管探针、也不管正在拖的数，画用户的代码（截帧给 AI 助手用） */
+  asShown?: boolean;
+  /** 画模型时用哪个视角，不给就用现在的 */
+  view?: ModelView;
+  /** 画到哪里，null 是画布 */
+  target?: WebGLFramebuffer | null;
 }
 
 /** 节点预览各用各的程序和纹理：公式视图的依赖图，双击变量弹出的悬浮窗。两边能同时开着 */
@@ -155,6 +182,16 @@ export class Renderer {
   private readonly gl: WebGL2RenderingContext;
   /** 内置的顶点着色器；显卡上下文丢了、还没重建时为 null */
   private vertexShader: WebGLShader | null = null;
+  /** 模型模式的顶点着色器，第一次编 mainSurface 时才建 */
+  private modelVertexShader: WebGLShader | null = null;
+  /** 画平面时绑的空 VAO */
+  private flatVertices: WebGLVertexArrayObject | null = null;
+  /** 画模型用的缓冲，第一次画时才建；显卡上下文丢了就没了 */
+  private painter: ModelPainter | null = null;
+  /** 现在的模型、视角、光 */
+  private view: ModelView = { ...DEFAULT_VIEW };
+  /** 上一帧画的是模型 */
+  private drewModel = false;
   /** KHR_parallel_shader_compile：有它才能在后台编译（compileAsync），没有就退回同步编译 */
   private parallel: { readonly COMPLETION_STATUS_KHR: number } | null = null;
   /** 每发起一次编译加一：后台编译编完时号对不上，说明后面又编过别的，结果作废 */
@@ -163,8 +200,7 @@ export class Renderer {
   private contextEpoch = 0;
   private readonly channels: Channel[] = [];
 
-  private program: WebGLProgram | null = null;
-  private uniforms: Uniforms | null = null;
+  private program: LinkedProgram | null = null;
   /** 公式视图的探针版着色器：有它时预览显示它，program 还是用户的代码 */
   private probe: LinkedProgram | null = null;
   /** program 和 probe 是照什么编的：显卡上下文恢复后照着重新编译 */
@@ -218,10 +254,14 @@ export class Renderer {
    */
   onContextChange: ((lost: boolean) => void) | null = null;
 
-  /** clock：和别的渲染器共用的时钟（课程模式的预览和目标窗口）；不给就自己建一个 */
+  /**
+   * clock：和别的渲染器共用的时钟（课程模式的预览和目标窗口）；不给就自己建一个。
+   * models：支不支持 mainSurface，课程模式不支持
+   */
   constructor(
     private readonly canvas: HTMLCanvasElement,
     clock?: Clock,
+    private readonly models = true,
   ) {
     this.clock = clock ?? new Clock();
     // 建不了时浏览器会说原因（比如显卡重置过以后这一页不让再用 WebGL），写进报错
@@ -278,7 +318,8 @@ export class Renderer {
     this.parallel = gl.getExtension("KHR_parallel_shader_compile");
 
     // 绑定一个空 VAO；顶点数据完全由 gl_VertexID 生成，不需要任何属性。
-    gl.bindVertexArray(gl.createVertexArray());
+    this.flatVertices = gl.createVertexArray();
+    gl.bindVertexArray(this.flatVertices);
     gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
 
     for (let i = 0; i < CHANNEL_COUNT; i++) {
@@ -293,9 +334,11 @@ export class Renderer {
     this.contextEpoch++;
     this.compileGeneration++;
     this.vertexShader = null;
+    this.modelVertexShader = null;
+    this.flatVertices = null;
+    this.painter = null;
     this.parallel = null;
     this.program = null;
-    this.uniforms = null;
     this.probe = null;
     this.knob = null;
     this.nextKnob = null;
@@ -316,12 +359,8 @@ export class Renderer {
     const probe = this.probeSource && this.link(this.probeSource.source, this.probeSource.alpha, this.probeSource.extra);
     // 编到一半又丢了：记下的代码留着，等下一次恢复
     if (this.gl.isContextLost()) return;
-    if (user && !Array.isArray(user)) {
-      this.program = user.program;
-      this.uniforms = user.uniforms;
-    } else {
-      this.programSource = null;
-    }
+    if (user && !Array.isArray(user)) this.program = user;
+    else this.programSource = null;
     if (probe && !Array.isArray(probe)) this.probe = probe;
     else this.probeSource = null;
     this.canvas.style.visibility = "";
@@ -419,9 +458,9 @@ export class Renderer {
   ): ShaderDiagnostic[] {
     if (!linked) return [];
     if (Array.isArray(linked)) return linked;
-    if (this.program) this.gl.deleteProgram(this.program);
-    this.program = linked.program;
-    this.uniforms = linked.uniforms;
+    if (this.program) this.gl.deleteProgram(this.program.program);
+    this.program = linked;
+    if (!linked.model) this.painter?.release();
     this.programSource = { source: userSource, alpha };
     if (knobVersion === this.knobVersion) this.knobShown = false;
     return [];
@@ -518,9 +557,12 @@ export class Renderer {
   private startLink(userSource: string, alpha: AlphaMode): PendingLink | null {
     const gl = this.gl;
     if (!this.vertexShader || gl.isContextLost()) return null;
+    const mode = shaderMode(userSource, this.models);
+    const vertexShader = mode.model ? this.modelVertices() : this.vertexShader;
+    if (!vertexShader) return null;
     const stage = gl.createShader(gl.FRAGMENT_SHADER);
     if (!stage) return null;
-    gl.shaderSource(stage, buildFragmentSource(userSource, alpha));
+    gl.shaderSource(stage, buildFragmentSource(userSource, alpha, mode));
     gl.compileShader(stage);
     // 上下文丢了时旧版浏览器会返回 null
     const program: WebGLProgram | null = gl.createProgram();
@@ -528,21 +570,32 @@ export class Renderer {
       gl.deleteShader(stage);
       return null;
     }
-    gl.attachShader(program, this.vertexShader);
+    gl.attachShader(program, vertexShader);
     gl.attachShader(program, stage);
     gl.linkProgram(program);
-    return { program, stage, userLines: userSource.split("\n").length };
+    return { program, stage, userLines: userSource.split("\n").length, mode };
+  }
+
+  /** 模型模式的顶点着色器；显卡上下文丢了返回 null */
+  private modelVertices(): WebGLShader | null {
+    if (!this.modelVertexShader) {
+      const shader = this.compileStage(this.gl.VERTEX_SHADER, MODEL_VERTEX_SHADER);
+      if (typeof shader === "string") throw new Error("模型的顶点着色器编译失败：" + shader);
+      this.modelVertexShader = shader;
+    }
+    return this.modelVertexShader;
   }
 
   /** 取编译、链接的结果（还没编完的话会等）。编不过返回诊断；显卡上下文丢了返回 null */
-  private finishLink({ program, stage, userLines }: PendingLink, extra?: string): LinkedProgram | ShaderDiagnostic[] | null {
+  private finishLink({ program, stage, userLines, mode }: PendingLink, extra?: string): LinkedProgram | ShaderDiagnostic[] | null {
     const gl = this.gl;
+    const skipped = headerLines(mode);
     if (!gl.getShaderParameter(stage, gl.COMPILE_STATUS)) {
       const log = gl.getShaderInfoLog(stage) ?? "";
       gl.deleteShader(stage);
       gl.deleteProgram(program);
       if (gl.isContextLost()) return null;
-      const diagnostics = parseShaderLog(log, HEADER_LINES, userLines);
+      const diagnostics = parseShaderLog(log, skipped, userLines);
       return diagnostics.length
         ? diagnostics
         : [
@@ -560,7 +613,7 @@ export class Renderer {
       const log = gl.getProgramInfoLog(program) ?? "";
       gl.deleteProgram(program);
       if (gl.isContextLost()) return null;
-      const diagnostics = parseShaderLog(log, HEADER_LINES, userLines);
+      const diagnostics = parseShaderLog(log, skipped, userLines);
       return diagnostics.length
         ? diagnostics
         : [{ severity: "error", line: null, message: "着色器链接失败", raw: log }];
@@ -583,8 +636,11 @@ export class Renderer {
       iChannel: Array.from({ length: CHANNEL_COUNT }, (_, i) =>
         gl.getUniformLocation(program, "iChannel" + i),
       ),
+      iCameraPos: mode.surface ? gl.getUniformLocation(program, "iCameraPos") : null,
+      iLightDir: mode.surface ? gl.getUniformLocation(program, "iLightDir") : null,
+      viewProjection: mode.model ? gl.getUniformLocation(program, "sm_viewProjection") : null,
     };
-    return { program, uniforms, extra: extra ? gl.getUniformLocation(program, extra) : null };
+    return { program, uniforms, model: mode.model, extra: extra ? gl.getUniformLocation(program, extra) : null };
   }
 
   // ---------------------------------------------------------------- 节点预览（公式视图）
@@ -674,7 +730,7 @@ export class Renderer {
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.useProgram(program.program);
-    this.bindInputs(program.uniforms, this.canvas.width, this.canvas.height, this.lastDt);
+    this.bindInputs(program, this.canvas.width, this.canvas.height, this.lastDt);
     if (preview.pass) gl.uniform1i(preview.pass, pass);
     let y = 0;
     for (const job of jobs) {
@@ -855,6 +911,21 @@ export class Renderer {
     this.mouseDown = false;
   }
 
+  /** 画面上现在是不是 3D 模型：上一帧画的是什么，编译期间、编译不过时和编辑器里的代码可能不一样 */
+  get showsModel(): boolean {
+    return this.drewModel;
+  }
+
+  /** 现在的模型、视角、光 */
+  get modelView(): ModelView {
+    return this.view;
+  }
+
+  /** 换模型、视角、光，下一帧起生效 */
+  setModelView(view: ModelView): void {
+    this.view = view;
+  }
+
   setPaused(paused: boolean): void {
     this.clock.paused = paused;
   }
@@ -899,20 +970,21 @@ export class Renderer {
     this.disposed = true;
     this.stop();
     const gl = this.gl;
-    if (this.program) gl.deleteProgram(this.program);
+    if (this.program) gl.deleteProgram(this.program.program);
     if (this.probe) gl.deleteProgram(this.probe.program);
     if (this.knob) gl.deleteProgram(this.knob.program);
     if (this.nextKnob) gl.deleteProgram(this.nextKnob.program);
     this.clearPreview("graph");
     this.clearPreview("peek");
     this.program = null;
-    this.uniforms = null;
     this.probe = null;
     this.knob = null;
     this.nextKnob = null;
     this.programSource = null;
     this.probeSource = null;
+    this.painter?.release();
     gl.deleteShader(this.vertexShader);
+    gl.deleteShader(this.modelVertexShader);
     for (const channel of this.channels) {
       gl.deleteTexture(channel.texture);
       channel.texture = null;
@@ -936,41 +1008,35 @@ export class Renderer {
 
   /**
    * 用当前的时间、输入和纹理画一帧到画布上；不推进时间和帧序号。没有可用的着色器时返回 false。
-   * fixedTime：按这个时间画（截帧自检用），同一份代码每次画得一样，和用户怎么操作、什么时候截无关：
+   * 给了 fixedTime 时画面和用户怎么操作、什么时候截无关：
    * 帧序号、帧耗时、帧率按 60 fps 换算成固定值，鼠标当作没点过，日期固定成 2000 年 1 月 1 日 0 点过 fixedTime 秒。
-   * asShown 为 false 时不管探针、也不管正在拖的数，画用户的代码（截帧给 AI 助手用）。
-   * fixedMouse：按固定时间画时鼠标按在哪，见 renderToPixels。
    */
-  private render(
-    width: number,
-    height: number,
-    dt: number,
-    fixedTime?: number,
-    asShown = true,
-    fixedMouse?: readonly [number, number],
-  ): boolean {
+  private render(width: number, height: number, dt: number, options: RenderOptions = {}): boolean {
     const gl = this.gl;
+    const { asShown = true, view = this.view, target = null } = options;
     const probe = asShown ? this.probe : null;
     const knob = asShown && !probe && this.knobShown ? this.knob : null;
-    const program = (probe ?? knob)?.program ?? this.program;
-    const u = (probe ?? knob)?.uniforms ?? this.uniforms;
-    if (!program || !u) return false;
-    gl.useProgram(program);
+    const shown = probe ?? knob ?? this.program;
+    if (!shown) return false;
+    gl.useProgram(shown.program);
     if (probe?.extra) gl.uniform3f(probe.extra, ...this.probePaint);
     if (knob?.extra) gl.uniform4f(knob.extra, ...this.knobValues);
-    this.bindInputs(u, width, height, dt, fixedTime, fixedMouse);
-    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    this.bindInputs(shown, width, height, dt, { ...options, view });
+    if (shown.model) {
+      this.painter ??= new ModelPainter(gl);
+      this.painter.draw(view.shape, width, height, target, this.flatVertices);
+    } else gl.drawArrays(gl.TRIANGLES, 0, 3);
+    if (asShown) this.drewModel = shown.model;
     return true;
   }
 
   /** 把时间、输入、纹理传给正在用的 program。width、height 是 iResolution */
   private bindInputs(
-    u: Uniforms,
+    { uniforms: u, model }: LinkedProgram,
     width: number,
     height: number,
     dt: number,
-    fixedTime?: number,
-    fixedMouse?: readonly [number, number],
+    { fixedTime, fixedMouse, view = this.view }: RenderOptions = {},
   ): void {
     const gl = this.gl;
     const [mx, my, cx, cy] = this.mouse;
@@ -988,8 +1054,13 @@ export class Renderer {
     if (u.iFrame) gl.uniform1i(u.iFrame, fixed ? Math.round(time * 60) : this.clock.frameIndex);
     if (u.iChannelTime) gl.uniform1fv(u.iChannelTime, this.channelTime);
     if (u.iChannelResolution) gl.uniform3fv(u.iChannelResolution, this.channelResolution);
+    if (u.iCameraPos) gl.uniform3f(u.iCameraPos, ...cameraPosition(view));
+    if (u.iLightDir) gl.uniform3f(u.iLightDir, ...view.light);
+    if (u.viewProjection) gl.uniformMatrix4fv(u.viewProjection, false, viewProjection(view, width, height));
     if (u.iMouse) {
-      if (fixed && fixedMouse) {
+      // 画模型时鼠标用来转视角
+      if (model) gl.uniform4f(u.iMouse, 0, 0, 0, 0);
+      else if (fixed && fixedMouse) {
         // 在这个位置按下以后一直按着
         const [x, y] = [fixedMouse[0] * width, fixedMouse[1] * height];
         gl.uniform4f(u.iMouse, x, y, x, -y);
@@ -1026,7 +1097,7 @@ export class Renderer {
   ): { dataUrl: string; width: number; height: number; time: number; pixels: Uint8ClampedArray } | null {
     if (this.gl.isContextLost()) return null;
     const [width, height] = this.resize();
-    if (!this.render(width, height, 0, fixedTime, false)) return null;
+    if (!this.render(width, height, 0, { fixedTime, asShown: false })) return null;
 
     const scale = Math.min(1, maxWidth / width);
     const out = document.createElement("canvas");
@@ -1054,6 +1125,7 @@ export class Renderer {
    * 第一行是画面最下面一行（和 gl_FragCoord 一样）。没有能画的着色器时返回 null；不碰画布和探针。
    * 显卡上下文丢了（之前就丢了，或者画的时候丢了）也返回 null，不会把没画出来的缓冲当成画面。
    * mouse：鼠标按在画面的哪里（0..1，左下角是原点）；不给就当作没点过（判定都不给）。
+   * 画模型时固定用球和默认视角，鼠标不起作用。
    */
   renderToPixels(width: number, height: number, time: number, mouse?: readonly [number, number]): Uint8Array | null {
     const gl = this.gl;
@@ -1070,7 +1142,7 @@ export class Renderer {
     gl.viewport(0, 0, width, height);
 
     let pixels: Uint8Array | null = null;
-    if (this.render(width, height, 0, time, false, mouse)) {
+    if (this.render(width, height, 0, { fixedTime: time, fixedMouse: mouse, asShown: false, view: DEFAULT_VIEW, target: framebuffer })) {
       pixels = new Uint8Array(width * height * 4);
       // 先填上 0、1、2……255 循环的图样：画的时候上下文丢了、isContextLost 还没变过来时，readPixels 一个字节也不写，
       // 读回的还是这个图样，着色器画不出它
@@ -1098,6 +1170,7 @@ export class Renderer {
       this.mouseClicked = false;
       this.clock.countFrame(now);
     } else {
+      this.drewModel = false;
       gl.clearColor(0, 0, 0, 1);
       gl.clear(gl.COLOR_BUFFER_BIT);
     }
@@ -1108,6 +1181,6 @@ export class Renderer {
       this.frameCount = 0;
       this.fpsWindowStart = now;
     }
-    this.onStats?.({ time: this.clock.elapsed, fps: this.fps, width, height });
+    this.onStats?.({ time: this.clock.elapsed, fps: this.fps, width, height, model: this.drewModel });
   }
 }
