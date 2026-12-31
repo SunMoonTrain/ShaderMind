@@ -1,11 +1,12 @@
-import { APP_SYMBOLS } from "../editor/glsl-data";
+import { APP_SYMBOLS, modelInput } from "../editor/glsl-data";
 import { themeValue } from "../editor/themes";
 import { BOX_HEIGHT, layoutGraph, LABEL_HEIGHT, type GraphLayout, type Size } from "../formula/layout";
 import { nodeProbes, OUTPUT_KEY, previewOf, rowProbe, type Graph, type GraphNode, type GraphNodeKind, type GraphRow, type ProbeTarget } from "../formula/model";
-import { formatValue, longestValue, sameText } from "../formula/paint";
+import { formatValue, longestValue, NOT_EXECUTED, overlayText } from "../formula/paint";
 import { fitInside, type PreviewFrame, type PreviewRequest } from "../formula/previews";
 import { cellSize, fitTitle, pictureSize, titleFont } from "../formula/sizing";
 import { createScale, linesBelow } from "../formula/value-scale";
+import type { Vec3 } from "../model/orbit";
 import type { FormulaDetail } from "../settings";
 
 const SVG_NS = "http://www.w3.org/2000/svg";
@@ -69,10 +70,13 @@ const SAME_ASPECT = 0.01;
 const DETAIL_HEIGHT = 0.4;
 const DETAIL_PIXELS = 160_000;
 const NOT_REACHED = "没走到";
+/** 模型模式：模型一直没有可见的像素，还不知道是多少 */
+const NO_VALUE = "—";
 
 /** 灰标签名字后面显示的不是类型而是当前的值。返回最长写成什么样，按它留宽度；显示类型的返回 null */
-function valueRoom(node: GraphNode): string | null {
+function valueRoom(node: GraphNode, model: boolean): string | null {
   if (node.layer >= 0) return null;
+  if (model && (node.label === "iCameraPos" || node.label === "iLightDir")) return "(−0.123, −0.123, −0.123)";
   if (node.kind === "builtin") return node.label === "iTime" ? "1.23e5" : node.label === "iResolution" ? "(99900, 99900, 1)" : null;
   const type = previewOf(node)?.type;
   return type ? longestValue(type === "float" ? 1 : Number(type.slice(-1))) : null;
@@ -326,6 +330,8 @@ export class FormulaGraph {
         this.touched = false;
         this.selected = null;
         this.pictures.clear();
+        // 模型模式要分得清「从未取得」：上一份着色器的同名标签不算
+        if (graph?.model) this.values.clear();
       }
       this.draw();
       if (!this.touched) this.fit(MIN_AUTO_SCALE);
@@ -430,8 +436,9 @@ export class FormulaGraph {
     const picture = (this.picture = pictureSize(this.liveAspect));
     for (const id of this.pictures.keys()) if (!this.nodes.has(id)) this.pictures.delete(id);
     if (!graph) return;
+    const model = graph.model ?? false;
     const textOf = (node: GraphNode, font: number, typeFont: number) => {
-      const after = valueRoom(node) ?? node.type;
+      const after = valueRoom(node, model) ?? node.type;
       return this.textWidth(node.label, font) + (after ? TYPE_GAP + this.textWidth(after, typeFont) : 0);
     };
     const [labelFont, labelTypeFont, boxFont, boxTypeFont] = [LABEL_FONT(), LABEL_TYPE_FONT(), BOX_FONT(), BOX_TYPE_FONT()];
@@ -462,7 +469,7 @@ export class FormulaGraph {
       rect.setAttribute("height", String(place.height));
       rect.setAttribute("rx", node.layer < 0 ? String(LABEL_HEIGHT / 2) : "6");
       const text = svg("text", "graph-title");
-      const room = valueRoom(node);
+      const room = valueRoom(node, model);
       // 后面跟着会变的数时靠左放：居中的话数字一变，名字跟着挪
       if (room) text.classList.add("start");
       text.setAttribute("x", String(room ? 7 : place.width / 2));
@@ -638,13 +645,16 @@ export class FormulaGraph {
   }
 
   showPreview(frame: PreviewFrame): void {
-    const text = frame.type === "output" ? "" : !frame.stats.reached ? NOT_REACHED : (sameText(frame.stats, frame.paint) ?? "");
+    const text = frame.type === "output" ? "" : (overlayText(frame.stats, frame.paint, frame.model) ?? "");
     for (const node of this.previewNodes.get(frame.key) ?? []) {
       if (node.layer < 0) {
         // 选中或者正在探的时候画了整张图，值从统计里拿；vec4 的第四个分量统计里没有，留着上一次的
         const value = frame.value ?? (frame.image && frame.type !== "vec4" && frame.stats.finite ? frame.stats.max : null);
         if (value) this.setValue(node.id, formatValue(value));
-        else if (!frame.stats.reached) this.setValue(node.id, NOT_REACHED);
+        else if (!frame.model) {
+          if (!frame.stats.reached) this.setValue(node.id, NOT_REACHED);
+        } else if (!frame.stats.pixels) this.setValue(node.id, this.values.get(node.id) ?? NO_VALUE);
+        else if (!frame.stats.reached) this.setValue(node.id, NOT_EXECUTED);
       }
       if (!frame.image) continue;
       const picture = this.pictures.get(node.id);
@@ -693,6 +703,14 @@ export class FormulaGraph {
     }
     this.setValue("i:iTime", formatValue([time]));
     this.setValue("i:iResolution", formatValue([width, height, 1]));
+  }
+
+  /** 模型模式的相机位置、光的方向，也不用问显卡。都在 1 上下，写到千分位，6e−17 这种误差不写出来 */
+  setView(camera: Vec3, light: Vec3): void {
+    if (!this.graph?.model) return;
+    const text = (v: Vec3) => formatValue(v.map((x) => Math.round(x * 1000) / 1000));
+    this.setValue("i:iCameraPos", text(camera));
+    this.setValue("i:iLightDir", text(light));
   }
 
   /** 图是不是现在的代码画的：不是的话变淡，等新的 */
@@ -986,7 +1004,7 @@ export class FormulaGraph {
   }
 
   private builtinInfo(node: GraphNode): HTMLElement {
-    const known = APP_SYMBOLS[node.label];
+    const known = this.graph?.model ? modelInput(node.label, node.param) : APP_SYMBOLS[node.label];
     const info = el("div", "graph-detail-info");
     info.append(
       el("code", "", known?.signature ?? `in vec2 ${node.label}`),

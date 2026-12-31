@@ -2,7 +2,8 @@ import "katex/dist/katex.min.css";
 
 import katex from "katex";
 
-import { MODEL_UNSUPPORTED, modelOnly, shaderMode } from "../glsl";
+import { entryOf, MODEL_UNSUPPORTED, modelOnly, shaderMode } from "../glsl";
+import { cameraPosition } from "../model/orbit";
 import type { Renderer } from "../renderer";
 import type { FormulaDetail, FormulaRect, FormulaTab } from "../settings";
 import { LatestJob } from "../latest-job";
@@ -156,7 +157,11 @@ export class FormulaView {
         // 编好了才知道正在探的量画不画得出来
         if (this.probe) this.renderProbe();
       },
-      onClock: (time, width, height) => this.panel.setClock(time, width, height),
+      onClock: (time, width, height) => {
+        this.panel.setClock(time, width, height);
+        const view = this.target.renderer.modelView;
+        this.panel.setView(cameraPosition(view), view.light);
+      },
     });
     this.previews.setRunning(true);
 
@@ -208,15 +213,21 @@ export class FormulaView {
     if (!this.visible) return;
     const source = this.target.getSource();
     if (source === this.lastRequested) return;
-    // 换到了含 mainSurface 的代码：探针画的是上一份代码，不退出会盖住它
-    if (shaderMode(source).surface && !shaderMode(this.lastRequested ?? "").surface) this.exitProbe();
+    // 平面和模型之间换：探针画的是上一份代码，不退出会盖住它。同一种之间换照旧跟着同名的变量走
+    const [next, last] = [shaderMode(source), shaderMode(this.lastRequested ?? "")];
+    if (next.model !== last.model || (next.surface && !last.surface)) this.exitProbe();
     this.lastRequested = source;
-    if (modelOnly(source)) return this.showUnsupported(source);
+    if (this.unsupported(source)) return this.showUnsupported(source);
     this.queued = source;
     this.pump();
   }
 
-  /** 模型模式的代码不解析 */
+  /** 课程模式不支持 mainSurface */
+  private unsupported(source: string): boolean {
+    return !this.target.renderer.models && modelOnly(source);
+  }
+
+  /** 看不了的代码不解析 */
   private showUnsupported(source: string): void {
     this.queued = null;
     this.exitProbe();
@@ -240,8 +251,8 @@ export class FormulaView {
     const source = this.inFlight!;
     this.inFlight = null;
     this.pump();
-    // 解析期间换成了模型模式的代码
-    if (modelOnly(this.lastRequested ?? "")) return;
+    // 解析期间换成了看不了的代码
+    if (this.unsupported(this.lastRequested ?? "")) return;
 
     if (!outcome.ok) {
       this.stale = true;
@@ -255,9 +266,10 @@ export class FormulaView {
     this.stale = false;
     this.current = { source, skeleton: outcome.skeleton };
     this.previews.setSource(outcome.skeleton && { source, skeleton: outcome.skeleton });
-    this.panel.setRows(outcome.skeleton?.rows ?? []);
-    this.panel.setGraph(outcome.skeleton?.graph ?? null, outcome.skeleton?.graphError);
-    this.panel.setStale(false, outcome.skeleton ? "" : "这份代码没有 mainImage，公式视图只解析 mainImage");
+    this.panel.setRows(outcome.skeleton?.rows ?? [], outcome.skeleton?.model);
+    const entry = entryOf(source);
+    this.panel.setGraph(outcome.skeleton?.graph ?? null, outcome.skeleton?.graphError, `没有 ${entry}，画不出依赖图`);
+    this.panel.setStale(false, outcome.skeleton ? "" : `这份代码没有 ${entry}，公式视图只解析 ${entry}`);
     this.syncHighlight();
     this.refreshProbe();
   }

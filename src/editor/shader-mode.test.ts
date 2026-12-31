@@ -3,7 +3,7 @@ import { EditorState } from "@codemirror/state";
 import { describe, expect, it } from "vitest";
 import { shaderMode } from "../glsl";
 import { glslCompletionSource } from "./completion";
-import { lookupSymbol } from "./glsl-data";
+import { lookupSymbol, modelInput } from "./glsl-data";
 import { glsl } from "./glsl-language";
 import { modelsSupported } from "./shader-mode";
 
@@ -40,6 +40,15 @@ it("vUV、iMouse 的说明跟着入口变；两种入口都有时画的是平面
     expect(doc("vUV", source)).toContain("画布 uv");
     expect(doc("iMouse", source)).toContain("鼠标像素坐标");
   }
+});
+
+it("内建输入的说明：参数按位置，不看名字；vUV、iMouse 是模型模式的", () => {
+  expect([1, 2, 3].map((i) => modelInput("x", i)!.signature)).toEqual(["in vec3 x", "in vec3 x", "in vec2 x"]);
+  expect(modelInput("x", 2)!.doc).toMatch(/外法线/);
+  expect(modelInput("vUV")!.doc).toMatch(/贴图坐标/);
+  expect(modelInput("iMouse")!.doc).toMatch(/恒为 0/);
+  expect(modelInput("gl_FrontFacing")!.signature).toBe("in bool gl_FrontFacing");
+  expect(modelInput("iTime")!.signature).toBe("uniform float iTime");
 });
 
 it("课程模式的编辑器里没有 mainSurface", () => {

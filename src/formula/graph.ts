@@ -4,6 +4,7 @@ import {
   SkeletonBuilder,
   assignedBase,
   assignmentParts,
+  findEntry,
   headerInputs,
   isProbeType,
   parseShader,
@@ -298,6 +299,8 @@ class GraphBuilder implements TexEnv {
   private readonly braceless = new Set<Node>();
   /** mainImage 的参数（fragCoord）的类型：灰标签要标，它们不在着色器头部的清单里 */
   private readonly paramTypes = new Map<string, string>();
+  /** 入口的参数，不含第一个（输出）；没写名字的是空字符串 */
+  private readonly params: string[] = [];
   private readonly keyCounts = new Map<string, number>();
   /** 正在走的声明或表达式语句：函数写的变量，探针插在这条语句后面 */
   private currentStatement: Node | null = null;
@@ -310,11 +313,11 @@ class GraphBuilder implements TexEnv {
   private bodyFrom = 0;
 
   constructor(private readonly parsed: ParsedShader) {
-    this.detail = new SkeletonBuilder(parsed.text, parsed.macros, "mainImage", { detail: true });
+    this.detail = new SkeletonBuilder(parsed.text, parsed.macros, parsed.entry, { detail: true });
     this.notes = new SourceNotes(parsed.text);
     this.functions = this.detail.functions;
     this.structs = this.detail.structs;
-    const { uniforms, varyings } = headerInputs();
+    const { uniforms, varyings } = headerInputs(parsed.entry);
     this.varyings = varyings;
     uniforms.forEach((name) => this.builtins.add(name));
     varyings.forEach((name) => {
@@ -324,6 +327,12 @@ class GraphBuilder implements TexEnv {
     // 不是注入的，但和 fragCoord 是一回事
     this.builtins.add("gl_FragCoord");
     this.coordinates.add("gl_FragCoord");
+    // 模型的内壁和外壁：看得见两边，用到它的要有图。平面上恒为真，不算输入
+    if (this.model) this.builtins.add("gl_FrontFacing");
+  }
+
+  private get model(): boolean {
+    return this.parsed.entry === "mainSurface";
   }
 
   // ------------------------------------------------------------ 打印器的环境
@@ -404,7 +413,7 @@ class GraphBuilder implements TexEnv {
   }
 
   private collectFunctions(): void {
-    const fns = this.parsed.program.filter((n) => n.type === "function" && n.prototype.header.name.identifier !== "mainImage");
+    const fns = this.parsed.program.filter((n) => n.type === "function" && n.prototype.header.name.identifier !== this.parsed.entry);
     for (const fn of fns) {
       const name: string = fn.prototype.header.name.identifier;
       const params: Node[] = fn.prototype.parameters ?? [];
@@ -529,7 +538,8 @@ class GraphBuilder implements TexEnv {
     if (!this.coordinates.has(name)) return null;
     const blocked = this.detail.probeBlocked();
     const expression = name === "gl_FragCoord" ? "gl_FragCoord.xy" : name;
-    return { key: `${name}#in`, label: name, name: expression, type: "vec2", site: blocked ? null : { at: this.bodyFrom, wrapFrom: null }, also: [], blocked };
+    const type = this.paramTypes.get(name) ?? "vec2";
+    return { key: `${name}#in`, label: name, name: expression, type, site: blocked ? null : { at: this.bodyFrom, wrapFrom: null }, also: [], blocked };
   }
 
   /** 没有版本号的探针目标，按同名的第几个来认 */
@@ -1259,8 +1269,8 @@ class GraphBuilder implements TexEnv {
     const tex: string[] = [];
     const rows: GraphRow[] = [];
     for (const fn of this.info.get(name)!.nodes) {
-      const { text, macros, program } = this.parsed;
-      const content = new SkeletonBuilder(text, macros, "mainImage", { detail: true, functionBody: true }).buildFunction(program, fn);
+      const { text, macros, entry, program } = this.parsed;
+      const content = new SkeletonBuilder(text, macros, entry, { detail: true, functionBody: true }).buildFunction(program, fn);
       notes.push(...this.freshNotes(spanOfHead(fn), seen));
       tex.push(content.tex);
       rows.push(...this.annotate(content.rows, seen));
@@ -1334,6 +1344,7 @@ class GraphBuilder implements TexEnv {
     this.scopes.push(new Map());
     const outSym = this.declare(outName, this.printer.specifierType(params[0].specifier));
     this.current.set(outSym, null);
+    this.params.push(...params.slice(1).map((p) => p.identifier?.identifier ?? ""));
     for (const p of params.slice(1)) {
       if (!p.identifier) continue;
       const sym = this.declare(p.identifier.identifier, this.printer.specifierType(p.specifier));
@@ -1425,6 +1436,7 @@ class GraphBuilder implements TexEnv {
         const type = knownType(this.paramTypes.get(name) ?? this.lookup(name));
         const layer = this.coordinates.has(name) ? 0 : -1;
         node = { id: `i:${name}`, kind: "builtin", label: name, type, notes: [], tex: [], texNotes: [], texProbes: [], where: [], whereNotes: [], whereProbes: [], probe: this.coordinateProbe(name), rows: [], deps: [], inputs: [], helpers: [], users: [], flows: [], flowProbes: [], flowTypes: [], layer };
+        if (this.model && this.params.includes(name)) node.param = this.params.indexOf(name) + 1;
         builtinNodes.set(name, node);
       }
       return node;
@@ -1459,7 +1471,7 @@ class GraphBuilder implements TexEnv {
 
     const all = [...nodes.values(), ...builtinNodes.values()];
     this.moveRight(all);
-    return { nodes: all, top: ids.get(top)! };
+    return { nodes: all, top: ids.get(top)!, ...(this.model ? { model: true } : {}) };
   }
 
   private lineAt(offset: number): number {
@@ -1482,7 +1494,7 @@ class GraphBuilder implements TexEnv {
 }
 
 export function buildGraph(parsed: ParsedShader): Graph | null {
-  const main = parsed.program.find((n) => n.type === "function" && n.prototype.header.name.identifier === "mainImage");
+  const main = findEntry(parsed.program, parsed.entry);
   return main ? new GraphBuilder(parsed).build(main) : null;
 }
 
@@ -1491,10 +1503,10 @@ export function buildFormula(source: string): ParseOutcome {
   const result = parseShader(source);
   if (!result.ok) return result;
   if (!result.parsed) return { ok: true, skeleton: null };
-  const { text, macros, program } = result.parsed;
+  const { text, macros, entry, program } = result.parsed;
   let skeleton;
   try {
-    skeleton = new SkeletonBuilder(text, macros, "mainImage").build(program);
+    skeleton = new SkeletonBuilder(text, macros, entry).build(program);
   } catch (err) {
     return { ok: false, line: 0, column: 0, message: `公式生成出错：${String(err)}` };
   }

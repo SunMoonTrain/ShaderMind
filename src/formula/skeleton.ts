@@ -38,10 +38,10 @@ export function builtinVariables(entry: Entry): Map<string, string> {
 }
 
 /** 着色器头部实际注入的 uniform 和 in 变量（vUV 这种），直接读头部，不另外写一份清单 */
-export function headerInputs(): { uniforms: Set<string>; varyings: Set<string> } {
+export function headerInputs(entry: Entry): { uniforms: Set<string>; varyings: Set<string> } {
   const uniforms = new Set<string>();
   const varyings = new Set<string>();
-  for (const m of FRAGMENT_HEADER.matchAll(/^(uniform|in)\s+\w+\s+(\w+)/gm)) {
+  for (const m of headerOf(entry).matchAll(/^(uniform|in)\s+\w+\s+(\w+)/gm)) {
     (m[1] === "uniform" ? uniforms : varyings).add(m[2]);
   }
   return { uniforms, varyings };

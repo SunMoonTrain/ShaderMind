@@ -1,5 +1,7 @@
+import { MODEL_UNSUPPORTED } from "../glsl";
 import { rowProbe, type AssignRow, type Graph, type GraphNode, type ProbeTarget, type Row } from "../formula/model";
 import type { PreviewFrame, PreviewRequest } from "../formula/previews";
+import type { Vec3 } from "../model/orbit";
 import { FORMULA_WINDOW, type FormulaDetail, type FormulaRect, type FormulaTab } from "../settings";
 import { FormulaGraph, type ShownProbe } from "./formula-graph";
 import { icon } from "./icons";
@@ -268,6 +270,11 @@ export class FormulaPanel {
     if (this.tab === "graph") this.graph.setClock(time, width, height);
   }
 
+  /** 相机的位置、光的方向：模型模式的灰标签显示它们 */
+  setView(camera: Vec3, light: Vec3): void {
+    if (this.tab === "graph") this.graph.setView(camera, light);
+  }
+
   /** 一闪而过的提示：点了灰色按钮、探针目标没了 */
   hint(text: string): void {
     clearTimeout(this.hintTimer);
@@ -276,7 +283,11 @@ export class FormulaPanel {
     this.hintTimer = window.setTimeout(() => (this.hintEl.hidden = true), HINT_MS);
   }
 
-  setRows(rows: Row[]): void {
+  /** 模型模式的探针还没放开 */
+  private model = false;
+
+  setRows(rows: Row[], model = false): void {
+    this.model = model;
     this.rowEls.clear();
     this.assignCount = rows.filter((row) => row.kind === "assign").length;
     this.list.replaceChildren(...rows.map((row) => (row.kind === "assign" ? this.assignRow(row) : this.blockRow(row))));
@@ -311,7 +322,8 @@ export class FormulaPanel {
   }
 
   /** 探针按钮：逐行页签和依赖图的内容面板是同一个 */
-  private probeButton(target: ProbeTarget, hint = "在预览里画出这个量（再点一次或按 Esc 退出）"): HTMLElement {
+  private probeButton(of: ProbeTarget, hint = "在预览里画出这个量（再点一次或按 Esc 退出）"): HTMLElement {
+    const target = this.model ? { ...of, blocked: MODEL_UNSUPPORTED } : of;
     const button = el("button", "formula-probe", "探针");
     button.dataset.key = target.key;
     button.classList.toggle("on", target.key === this.probe?.key);

@@ -676,6 +676,47 @@ describe("内建输入和输入类", () => {
   });
 });
 
+describe("模型模式", () => {
+  const surface = (body: string, params = "out vec4 fragColor, in vec3 pos, in vec3 normal, in vec2 uv") => `void mainSurface(${params}) {\n${body}\n}\n`;
+
+  it("从 mainSurface 开始；三个参数、vUV、gl_FragCoord 是坐标，图按各自的类型画", () => {
+    const graph = graphOf(surface("vec3 a = pos * 2.0;\nvec2 b = uv + vUV + gl_FragCoord.xy;\nfragColor = vec4(a * normal, b.x);"));
+    expect(graph.model).toBe(true);
+    expect(boxes(graph)).toEqual(["a", "b", "fragColor", "gl_FragCoord", "normal", "pos", "uv", "vUV"]);
+    for (const label of ["a", "b"]) expect(get(graph, label).kind).toBe("coordinate");
+    expect(["pos", "normal", "uv", "vUV", "gl_FragCoord"].map((label) => [get(graph, label).probe!.type, get(graph, label).param])).toEqual([["vec3", 1], ["vec3", 2], ["vec2", 3], ["vec2", undefined], ["vec2", undefined]]);
+    expectLayered(graph);
+  });
+
+  it("参数改了名字：按位置认", () => {
+    const graph = graphOf(surface("c = vec4(p + n, t.x);", "out vec4 c, in vec3 p, in vec3 n, in vec2 t"));
+    expect(["p", "n", "t"].map((label) => [get(graph, label).type, get(graph, label).param])).toEqual([["vec3", 1], ["vec3", 2], ["vec2", 3]]);
+  });
+
+  it("iCameraPos、iLightDir、gl_FrontFacing 是灰标签；用到它们的是盒子，有图", () => {
+    const graph = graphOf(surface("vec3 l = iLightDir;\nvec3 e = iCameraPos;\nfloat side = gl_FrontFacing ? 1.0 : 0.4;\nfragColor = vec4(l + e, side);"));
+    expect(grays(graph)).toEqual(["gl_FrontFacing", "iCameraPos", "iLightDir"]);
+    expect(get(graph, "gl_FrontFacing")).toMatchObject({ kind: "builtin", type: "bool", probe: null });
+    for (const label of ["l", "e", "side"]) expect(get(graph, label).probe?.site).toBeTruthy();
+    expect(inputsOf(graph, "side")).toEqual(["gl_FrontFacing"]);
+  });
+
+  it("另有 mainImage：照旧看 mainImage，iCameraPos、gl_FrontFacing 不算输入，结果里没有模型的标记", () => {
+    const graph = graphOf(`${surface("fragColor = vec4(1.0);")}${wrap("vec3 a = iCameraPos + fragCoord.x + float(gl_FrontFacing);\nfragColor = vec4(a, 1.0);")}`);
+    expect(grays(graph)).toEqual([]);
+    expect(boxes(graph)).toEqual(["a", "fragCoord", "fragColor"].sort());
+    expect(graph).not.toHaveProperty("model");
+    expect(get(graph, "fragCoord")).not.toHaveProperty("param");
+  });
+
+  it("用到的函数和 mainImage 里一样显示", () => {
+    const graph = graphOf(`vec3 f(vec3 p) { return p * iLightDir; }\n${surface("fragColor = vec4(f(pos), 1.0);")}`);
+    expect(helpersOf(graph, "fragColor")).toEqual(["f"]);
+    expect(inputsOf(graph, "f")).toEqual(["iLightDir"]);
+    expectRenders(graph);
+  });
+});
+
 describe("合并只被用一次的短变量（画不出图的才并）", () => {
   const expression = (ops: number) => `iFrame${" + 1".repeat(ops)}`;
 

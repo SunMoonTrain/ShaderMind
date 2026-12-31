@@ -85,6 +85,20 @@ const MODEL_SYMBOLS: Record<string, SymbolDoc> = {
   vUV: { signature: "in vec2 vUV", doc: "模型的贴图坐标，0 到 1，等于 mainSurface 的参数 uv。屏幕坐标用 gl_FragCoord。" },
 };
 
+/** mainSurface 除了输出以外的三个参数，按位置：用户可以起别的名字 */
+const SURFACE_PARAMS = [
+  { type: "vec3", doc: "表面的位置，模型空间。旋转的是相机，按它计算的图案附着在表面上。" },
+  { type: "vec3", doc: "外法线，单位长度，模型空间。背面不翻转，可用 gl_FrontFacing 判断。" },
+  { type: "vec2", doc: "模型的贴图坐标，0 到 1。屏幕坐标用 gl_FragCoord。" },
+];
+
+/** 模型模式里一个内建输入的说明。param：是 mainSurface 的第几个参数（1 到 3） */
+export function modelInput(name: string, param?: number): SymbolDoc | undefined {
+  const own = param === undefined ? undefined : SURFACE_PARAMS[param - 1];
+  if (own) return { signature: `in ${own.type} ${name}`, doc: own.doc };
+  return MODEL_SYMBOLS[name] ?? SURFACE_SYMBOLS[name] ?? APP_SYMBOLS[name] ?? BUILTIN_VARIABLES[name];
+}
+
 /** 这种代码里有哪些注入的 uniform 和输入输出 */
 export function appSymbols({ surface, model }: ShaderMode): Record<string, SymbolDoc> {
   return { ...APP_SYMBOLS, ...(surface ? SURFACE_SYMBOLS : {}), ...(model ? MODEL_SYMBOLS : {}) };

@@ -91,12 +91,15 @@ export const OUTPUT_KEY = "output";
 /**
  * 依赖图里的东西。盒子：输出、变量、坐标（只靠 fragCoord、vUV 和常量算出来的变量）、代码块；
  * 灰标签：输入类变量（整个画面都一样）、辅助函数。内建输入里 fragCoord、vUV 是盒子，其余是灰标签。
+ * 模型模式里 mainSurface 的三个参数和 vUV、gl_FragCoord 都是坐标。gl_FrontFacing 也是每个像素不一样，但它是 bool，没有图，画成灰标签。
  */
 export type GraphNodeKind = "output" | "variable" | "coordinate" | "function" | "block" | "builtin" | "inputVar";
 
 export interface GraphNode {
   id: string;
   kind: GraphNodeKind;
+  /** 模型模式：mainSurface 的第几个参数（1 是位置，2 是法线，3 是贴图坐标）。说明按它写，和用户起的名字无关 */
+  param?: number;
   /** 盒子上写的字：col⁽²⁾、sdGlass、循环 · 第 71 行 */
   label: string;
   /**
@@ -146,6 +149,8 @@ export interface Graph {
   nodes: GraphNode[];
   /** 顶层盒子，也就是输出 */
   top: string;
+  /** 模型模式：入口是 mainSurface */
+  model?: boolean;
 }
 
 export interface Skeleton {
