@@ -1,0 +1,34 @@
+{
+  "id": "specular",
+  "title": "高光",
+  "prerequisites": ["diffuse"],
+  "summary": "高光是光源在表面上的倒影，跟着眼睛走：取光的方向和视线方向正中间的那个方向，法线越贴近它越亮，再取很高的次方收成一个小亮斑。次方越高越光滑，越低越粗糙。",
+  "tags": { "target": "object", "use": ["game"] },
+  "model": "sphere",
+  "exercises": {
+    "fill-1": {
+      "hints": [
+        "从 A 指向 B 的方向是 B 减 A：这里是相机的位置减去这一点的位置。最后 normalize 成长度 1。",
+        "`vec3 view = normalize(iCameraPos - pos);`"
+      ]
+    },
+    "fill-2": {
+      "hints": [
+        "分两行写：先算 `vec3 halfway = normalize(iLightDir + view);`，再算点积和次方。",
+        "`float spec = pow(max(dot(normal, halfway), 0.0), 40.0);`"
+      ]
+    },
+    "fill-3": {
+      "hints": [
+        "step(0.0, pos.x) 在 pos.x 大于 0 时是 1，用它在 8 和 150 之间 mix。",
+        "`float shininess = mix(8.0, 150.0, step(0.0, pos.x));`"
+      ]
+    },
+    "challenge": {
+      "hints": [
+        "rubber 当开关：颜色、次方、强度都用 `mix(亮漆的, 橡胶的, rubber)` 来选。",
+        "`float spec = pow(max(dot(normal, halfway), 0.0), mix(120.0, 10.0, rubber));`，最后 `col = base * (0.2 + 0.8 * diff) + spec * mix(0.9, 0.2, rubber)`。"
+      ]
+    }
+  }
+}

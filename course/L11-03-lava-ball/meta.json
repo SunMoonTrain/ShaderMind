@@ -1,0 +1,34 @@
+{
+  "id": "lava-ball",
+  "title": "噪声变形：熔岩球",
+  "prerequisites": ["recompute-normal", "noise-3d"],
+  "summary": "拿三维噪声当高度去推球面，就有了石头的凹凸；球面上没有固定的右和上，用叉积造两个贴着表面的方向，再照样算坡度。变形以后离球心多远，就知道原来推了多少，凹处涂上发光的岩浆。",
+  "tags": { "target": "object", "use": ["game"] },
+  "model": "sphere",
+  "exercises": {
+    "fill-1": {
+      "hints": [
+        "bump 吃的是三维的位置，直接把 pos 放进去。",
+        "`float h = bump(pos);`"
+      ]
+    },
+    "fill-2": {
+      "hints": [
+        "坡度要在改 pos 之前算。往 side 挪一步是 pos + side * e，三维的位置直接加。",
+        "`float ds = (bump(pos + side * e) - h) / e;`，du 照样写；最后 `normal = normalize(normal - side * ds - up * du);`"
+      ]
+    },
+    "fill-3": {
+      "hints": [
+        "球心是原点，离球心的距离就是 length(pos)。",
+        "`float h = length(pos) - 0.5;`，`float hot = smoothstep(0.0, -0.05, h);`"
+      ]
+    },
+    "challenge": {
+      "hints": [
+        "mainVertex 和填空 2 的答案一样，先把石头的形状和明暗写对，再写 mainSurface 里的岩浆。",
+        "`vec3 lava = mix(vec3(0.9, 0.15, 0.02), vec3(1.0, 0.75, 0.2), hot) * (0.8 + 0.2 * sin(iTime * 3.0));`，`col = mix(col, lava, hot);`"
+      ]
+    }
+  }
+}

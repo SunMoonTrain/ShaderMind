@@ -79,3 +79,40 @@ vec2 rotate(vec2 p, float a) {
     float s = sin(a);
     return vec2(c * p.x - s * p.y, s * p.x + c * p.y);
 }
+
+// ---------------------------------------------------------------- 第 9 级：三维的噪声
+
+// hash13 也出自 Dave Hoskins 的 Hash without Sine，许可同 hash12
+
+// 哈希：三维格点 p → 一个 0 到 1 的随机数
+float hash13(vec3 p) {
+    vec3 p3 = fract(p * 0.1031);
+    p3 += dot(p3, p3.zyx + 31.32);
+    return fract((p3.x + p3.y) * p3.z);
+}
+
+// 三维值噪声：格子八个角的随机数，按平滑的权重依次沿 x、y、z 混起来；结果在 0 到 1 之间（第 9 级第 5 节）
+float valueNoise3(vec3 p) {
+    vec3 i = floor(p);
+    vec3 f = fract(p);
+    vec3 u = f * f * (3.0 - 2.0 * f);
+    float low = mix(
+        mix(hash13(i), hash13(i + vec3(1.0, 0.0, 0.0)), u.x),
+        mix(hash13(i + vec3(0.0, 1.0, 0.0)), hash13(i + vec3(1.0, 1.0, 0.0)), u.x), u.y);
+    float high = mix(
+        mix(hash13(i + vec3(0.0, 0.0, 1.0)), hash13(i + vec3(1.0, 0.0, 1.0)), u.x),
+        mix(hash13(i + vec3(0.0, 1.0, 1.0)), hash13(i + vec3(1.0, 1.0, 1.0)), u.x), u.y);
+    return mix(low, high, u.z);
+}
+
+// 三维分形噪声：4 层三维值噪声叠起来，每层频率翻倍、幅度减半；结果在 0 到 0.94 之间（第 9 级第 5 节）
+float fbm3(vec3 p) {
+    float value = 0.0;
+    float amplitude = 0.5;
+    for (int i = 0; i < 4; i++) {
+        value += amplitude * valueNoise3(p);
+        p *= 2.0;
+        amplitude *= 0.5;
+    }
+    return value;
+}

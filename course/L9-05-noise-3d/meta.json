@@ -1,0 +1,34 @@
+{
+  "id": "noise-3d",
+  "title": "3D 噪声",
+  "prerequisites": ["rim-light", "fbm"],
+  "summary": "按 uv 取噪声，球上会有接缝、两极会挤在一起；直接按位置 pos 取三维的噪声就都没有了，像从一整块石头里切出来的。三维值噪声就是二维的再多一层：前后两层各混一次，再沿 z 混起来。",
+  "tags": { "target": "object", "use": ["game"] },
+  "model": "sphere",
+  "exercises": {
+    "fill-1": {
+      "hints": [
+        "把 low 那三行抄下来，四个 hash13 里的偏移，z 都从 0.0 改成 1.0；第一个 hash13(i) 写成 hash13(i + vec3(0.0, 0.0, 1.0))。",
+        "`mix(mix(hash13(i + vec3(0.0, 0.0, 1.0)), hash13(i + vec3(1.0, 0.0, 1.0)), u.x), mix(hash13(i + vec3(0.0, 1.0, 1.0)), hash13(i + vec3(1.0, 1.0, 1.0)), u.x), u.y)`"
+      ]
+    },
+    "fill-2": {
+      "hints": [
+        "和第 5 级的 fbm 一样，只是 valueNoise 换成 valueNoise3。要写三行。",
+        "`value += amplitude * valueNoise3(p);`，`p *= 2.0;`，`amplitude *= 0.5;`"
+      ]
+    },
+    "fill-3": {
+      "hints": [
+        "噪声加在 sin 的括号里面，推的是条纹的位置。",
+        "`float vein = sin(pos.y * 25.0 + fbm3(pos * 4.0) * 12.0);`"
+      ]
+    },
+    "challenge": {
+      "hints": [
+        "先不管光，把 vein、gold 和颜色写对，看纹路和目标一不一样，再加漫反射和高光。",
+        "`float vein = abs(sin(pos.x * 6.0 + pos.y * 4.0 + fbm3(pos * 4.0) * 9.0));`，`float gold = smoothstep(0.25, 0.02, vein);`，最后 `col = col * (0.25 + 0.75 * diff) + spec * 0.5;`"
+      ]
+    }
+  }
+}

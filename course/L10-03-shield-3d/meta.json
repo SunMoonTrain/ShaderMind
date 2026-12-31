@@ -1,0 +1,34 @@
+{
+  "id": "shield-3d",
+  "title": "立体护盾",
+  "prerequisites": ["model-dissolve"],
+  "summary": "fragColor 的第四个分量是不透明度：护盾中间几乎透明，越靠轮廓越实。背面也会透出来，画淡一点就有了厚度。挨打的波纹是按三维距离算的圆环，贴着球面荡开。",
+  "tags": { "target": "object", "use": ["game"] },
+  "model": "sphere",
+  "exercises": {
+    "fill-1": {
+      "hints": [
+        "中间 rim 是 0，剩 0.08；轮廓上 rim 是 1，就是 0.88。",
+        "`float a = 0.08 + 0.8 * rim;`"
+      ]
+    },
+    "fill-2": {
+      "hints": [
+        "条件 ? 成立时的值 : 不成立时的值。条件就是 gl_FrontFacing。",
+        "`vec3 n = gl_FrontFacing ? normal : -normal;`"
+      ]
+    },
+    "fill-3": {
+      "hints": [
+        "分两行：先 `float dist = length(pos - hit);`，再用 abs 和倒过来写的 smoothstep 画一个环。",
+        "`float ring = smoothstep(0.05, 0.0, abs(dist - since * 0.6));`"
+      ]
+    },
+    "challenge": {
+      "hints": [
+        "一样一样加：先轮廓，再纹路，再波纹。每加一样，和目标比一比。",
+        "不透明度 `float a = 0.08 + 0.7 * rim + 0.2 * flow + ring;`，然后 `if (!gl_FrontFacing) a *= 0.4;`，最后 `fragColor = vec4(col, a);`"
+      ]
+    }
+  }
+}

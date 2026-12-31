@@ -1,0 +1,34 @@
+{
+  "id": "toon",
+  "title": "卡通渲染",
+  "prerequisites": ["rim-light"],
+  "summary": "卡通画的明暗是一块一块的，不是慢慢变的：把漫反射切成几段，每段涂一个颜色；高光和边缘光也用很窄的 smoothstep 切成硬边。暗面换一个颜色，比单纯变暗好看。",
+  "tags": { "target": "object", "use": ["game"] },
+  "model": "sphere",
+  "exercises": {
+    "fill-1": {
+      "hints": [
+        "smoothstep 的前两个数就是过渡从哪开始、到哪结束。",
+        "`float lit = smoothstep(0.1, 0.12, d);`"
+      ]
+    },
+    "fill-2": {
+      "hints": [
+        "先乘 3.0，再 ceil，再除以 3.0。写成小数，整数和小数不能混着算。",
+        "`float level = ceil(diff * 3.0) / 3.0;`"
+      ]
+    },
+    "fill-3": {
+      "hints": [
+        "和切明暗是同一个办法，换成对 spec 切。",
+        "`float spot = smoothstep(0.5, 0.55, spec);`"
+      ]
+    },
+    "challenge": {
+      "hints": [
+        "一层一层往上盖：暗面、中间、亮面、高光、勾边，每一层都是 `col = mix(col, 这一层的颜色, 切出来的 0 到 1)`。",
+        "`col = mix(col, vec3(1.0, 0.75, 0.5), smoothstep(0.45, 0.47, d));`，勾边是 `col = mix(col, vec3(0.1, 0.06, 0.15), smoothstep(0.32, 0.28, facing));`"
+      ]
+    }
+  }
+}

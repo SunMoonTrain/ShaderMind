@@ -2,7 +2,7 @@
 
 ## 代码
 
-### Hash without Sine（common.glsl 的 hash12、hash22，以及抄进各节的副本）
+### Hash without Sine（common.glsl 的 hash12、hash22、hash13，以及抄进各节的副本）
 
 来自 Dave Hoskins 的 Shadertoy「Hash without Sine」：https://www.shadertoy.com/view/4djSRW ，按 MIT 许可使用。课程里只改了排版（缩进、常数写成 `0.1031` 这样），算法和常数没改。
 

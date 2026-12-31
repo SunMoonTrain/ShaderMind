@@ -7,6 +7,9 @@
     { "title": "噪声", "lessons": ["hash", "value-noise", "gradient-noise", "fbm", "clouds-fire"] },
     { "title": "合成", "lessons": ["mask", "blend-modes", "alpha", "layers"] },
     { "title": "2D 游戏常用招式", "lessons": ["hit-flash", "sprite-outline", "sprite-dissolve", "energy-shield", "vignette-scanlines", "aberration-blur"] },
-    { "title": "进阶花样", "lessons": ["polar-radar", "swirl-portal", "repeat", "kaleidoscope", "normal-light"] }
+    { "title": "进阶花样", "lessons": ["polar-radar", "swirl-portal", "repeat", "kaleidoscope", "normal-light"] },
+    { "title": "模型表面", "lessons": ["surface-inputs", "diffuse", "specular", "rim-light", "noise-3d"] },
+    { "title": "3D 常用招式", "lessons": ["toon", "model-dissolve", "shield-3d", "hologram", "triplanar"] },
+    { "title": "顶点变形", "lessons": ["vertex-wave", "recompute-normal", "lava-ball"] }
   ]
 }

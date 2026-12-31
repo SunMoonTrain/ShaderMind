@@ -1,0 +1,34 @@
+{
+  "id": "surface-inputs",
+  "title": "位置、法线和 uv",
+  "prerequisites": ["mix-color"],
+  "summary": "画 3D 模型时，每个像素问的是「我在表面的哪里」：pos 是位置，normal 是这里朝哪个方向，uv 是贴图坐标。位置和方向有负数，看成颜色之前先挪到 0 到 1。",
+  "tags": { "target": "object", "use": ["game"] },
+  "model": "sphere",
+  "exercises": {
+    "fill-1": {
+      "hints": [
+        "每个分量都加 0.5：向量加一个数，就是三个分量各加一次。",
+        "`vec3 col = pos + 0.5;`"
+      ]
+    },
+    "fill-2": {
+      "hints": [
+        "−1 乘 0.5 是 −0.5，再加 0.5 是 0；1 乘 0.5 再加 0.5 是 1。",
+        "`vec3 col = normal * 0.5 + 0.5;`"
+      ]
+    },
+    "fill-3": {
+      "hints": [
+        "除以 2 的余数：偶数是 0，奇数是 1。GLSL 里写 mod(a, 2.0)。",
+        "`float v = mod(cell.x + cell.y, 2.0);`"
+      ]
+    },
+    "challenge": {
+      "hints": [
+        "按题面从上往下写：先有底色，乘上明暗，再混积雪，最后混细线。",
+        "`col = mix(col, vec3(0.95, 0.97, 1.0), smoothstep(0.35, 0.5, normal.y));` 细线也这样混，权重换成 `smoothstep(0.02, 0.015, abs(pos.y))`。"
+      ]
+    }
+  }
+}

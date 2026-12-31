@@ -1,0 +1,42 @@
+{
+  "id": "triplanar",
+  "title": "三平面贴图",
+  "prerequisites": ["noise-3d", "texture-uv"],
+  "summary": "没有好用的 uv 时，就从 x、y、z 三个方向各投一次图，再按法线朝向哪边混起来：朝哪边，就主要用从哪边投的那张。贴图按位置取，大小处处一样，也没有接缝。",
+  "tags": { "target": "object", "use": ["game"] },
+  "model": "torus",
+  "textures": {
+    "iChannel0": {
+      "file": "wall.png",
+      "wrap": "repeat",
+      "filter": "linear",
+      "source": "GoldenThumbs《PBR Bricks (512x512)》里的 brick_pbr_albedo.png（原样），OpenGameArt：https://opengameart.org/content/pbr-bricks-512x512（CC0）"
+    }
+  },
+  "exercises": {
+    "fill-1": {
+      "hints": [
+        "从左右看过去，看到的是 z 和 y。向量可以这样挑分量：p.zy。",
+        "`vec3 side = texture(iChannel0, p.zy).rgb;`"
+      ]
+    },
+    "fill-2": {
+      "hints": [
+        "pow 的两个数类型要一样：第一个是 vec3，次方也写成 vec3(4.0)。",
+        "`vec3 w = pow(abs(normal), vec3(4.0));` 然后 `w /= w.x + w.y + w.z;`"
+      ]
+    },
+    "fill-3": {
+      "hints": [
+        "每张图乘上自己的权重，三项相加。",
+        "`vec3 col = side * w.x + top * w.y + front * w.z;`"
+      ]
+    },
+    "challenge": {
+      "hints": [
+        "先把三平面贴图写出来，和填空 3 一样，只是 p 乘的是 2.5；再混青苔，最后乘光。",
+        "`col = mix(col, vec3(0.22, 0.36, 0.1) * (0.6 + 0.8 * fbm3(pos * 30.0)), moss);`"
+      ]
+    }
+  }
+}

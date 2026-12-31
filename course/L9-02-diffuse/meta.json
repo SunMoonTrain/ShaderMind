@@ -1,0 +1,34 @@
+{
+  "id": "diffuse",
+  "title": "漫反射",
+  "prerequisites": ["surface-inputs"],
+  "summary": "表面越正对着光越亮：亮度是法线和光的方向的点积，背光的地方取 0。再加一点环境光，暗面就不是死黑；想要柔和，就把点积从 −1 到 1 挪到 0 到 1 再平方（半兰伯特）。",
+  "tags": { "target": "object", "use": ["game"] },
+  "model": "sphere",
+  "exercises": {
+    "fill-1": {
+      "hints": [
+        "点积用 dot(a, b)，再用 max 和 0.0 比，取大的。",
+        "`float diff = max(dot(normal, iLightDir), 0.0);`"
+      ]
+    },
+    "fill-2": {
+      "hints": [
+        "diff 是 0 时要得到 0.2，是 1 时要得到 1。写成 mix(0.2, 1.0, diff) 也一样。",
+        "`float light = 0.2 + 0.8 * diff;`"
+      ]
+    },
+    "fill-3": {
+      "hints": [
+        "先把 −1 到 1 挪到 0 到 1，和上一节把法线当颜色时一样，再用 pow(…, 2.0)。",
+        "`float light = pow(d * 0.5 + 0.5, 2.0);`"
+      ]
+    },
+    "challenge": {
+      "hints": [
+        "主光和环境光都是颜色（vec3），先各算各的，再加起来，最后乘石膏的颜色。",
+        "`vec3 ambient = mix(vec3(0.13, 0.10, 0.08), vec3(0.20, 0.27, 0.38), normal.y * 0.5 + 0.5);` 然后 `col = vec3(0.9, 0.87, 0.82) * (主光 + ambient)`。"
+      ]
+    }
+  }
+}

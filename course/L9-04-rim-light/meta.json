@@ -1,0 +1,34 @@
+{
+  "id": "rim-light",
+  "title": "边缘光",
+  "prerequisites": ["specular"],
+  "summary": "法线和视线越垂直，就越靠近轮廓：1 减去两者的点积，再取几次方，得到一圈贴着轮廓的光。次方越高越窄；加在原来的颜色上，角色就从背景里跳出来。",
+  "tags": { "target": "object", "use": ["game"] },
+  "model": "torus",
+  "exercises": {
+    "fill-1": {
+      "hints": [
+        "从里往外写：先是 dot(normal, view)，再 max，再用 1 去减，最后 pow。",
+        "`float rim = pow(1.0 - max(dot(normal, view), 0.0), 2.0);`"
+      ]
+    },
+    "fill-2": {
+      "hints": [
+        "光的颜色乘上它的强弱，再加到 col 上。",
+        "`col += vec3(1.0, 0.5, 0.15) * rim;`"
+      ]
+    },
+    "fill-3": {
+      "hints": [
+        "点积不用 max：−0.2 到 0.6 这一段里包含了负数。",
+        "`float lit = smoothstep(-0.2, 0.6, dot(normal, iLightDir));`"
+      ]
+    },
+    "challenge": {
+      "hints": [
+        "底色、边缘光、呼吸三样分开算，最后一行加起来。",
+        "`col += vec3(1.0, 0.75, 0.25) * rim * pulse * 1.4;`，其中 `float pulse = 0.65 + 0.35 * sin(iTime * 4.0);`"
+      ]
+    }
+  }
+}

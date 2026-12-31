@@ -1,0 +1,34 @@
+{
+  "id": "model-dissolve",
+  "title": "模型溶解",
+  "prerequisites": ["noise-3d"],
+  "summary": "噪声比进度小的地方用 discard 整个丢掉，露出后面的内壁；快要被丢掉的那一圈发亮，就是烧着的边。内壁用 gl_FrontFacing 认出来，画暗一点，才看得出模型是空心的。",
+  "tags": { "target": "object", "use": ["game"] },
+  "model": "sphere",
+  "exercises": {
+    "fill-1": {
+      "hints": [
+        "写一个 if，条件成立时只有一个词：discard，后面加分号。",
+        "`if (d < 0.0) discard;`"
+      ]
+    },
+    "fill-2": {
+      "hints": [
+        "smoothstep 的前两个数可以倒过来写，大的在前，就是从 1 降到 0。",
+        "`float edge = smoothstep(0.07, 0.0, d);`"
+      ]
+    },
+    "fill-3": {
+      "hints": [
+        "gl_FrontFacing 在正面是 true。前面加感叹号就是「不是」：!gl_FrontFacing。",
+        "`if (!gl_FrontFacing) col *= 0.25;`"
+      ]
+    },
+    "challenge": {
+      "hints": [
+        "先写 field、progress、d 和 discard，看洞的形状对不对，再加光和边。",
+        "`vec3 facingNormal = gl_FrontFacing ? normal : -normal;` 拿它算 diff；背面 `if (!gl_FrontFacing) col *= 0.3;`；最后 `col = mix(col, vec3(1.0, 0.6, 0.2), smoothstep(0.05, 0.0, d));`"
+      ]
+    }
+  }
+}

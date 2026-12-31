@@ -1,0 +1,34 @@
+{
+  "id": "vertex-wave",
+  "title": "顶点波动",
+  "prerequisites": ["diffuse", "pulse"],
+  "summary": "mainVertex 在画之前先挪动模型的顶点，改的是形状本身。沿法线推就是鼓起来、瘪下去；推多少按位置和时间变，就有了波；绕着轴转，转多少按高度变，就拧起来了。",
+  "tags": { "target": "object", "use": ["game"] },
+  "model": "torus",
+  "exercises": {
+    "fill-1": {
+      "hints": [
+        "normal 是方向，乘上要走多远，再加到 pos 上。",
+        "`pos += normal * 0.05 * sin(iTime * 3.0);`"
+      ]
+    },
+    "fill-2": {
+      "hints": [
+        "第 3 级的 sin 动画，把 uv 换成高度 pos.y。",
+        "`float push = 0.04 * sin(pos.y * 30.0 - iTime * 4.0);`"
+      ]
+    },
+    "fill-3": {
+      "hints": [
+        "高度、最大的角度、来回的 sin，三个乘在一起。",
+        "`float a = pos.y * 2.5 * sin(iTime);`"
+      ]
+    },
+    "challenge": {
+      "hints": [
+        "推顶点写在 mainVertex 里，上颜色写在 mainSurface 里，和填空的分工一样。",
+        "`pos += normal * (breathe + wave);`，`fragColor = vec4(vec3(1.0, 0.55, 0.4) * (0.25 + 0.75 * diff), 1.0);`"
+      ]
+    }
+  }
+}

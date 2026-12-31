@@ -1,0 +1,34 @@
+{
+  "id": "recompute-normal",
+  "title": "重算法线",
+  "prerequisites": ["vertex-wave", "specular"],
+  "summary": "挪了顶点，法线不会自己跟着变，光照还是旧形状的。往旁边挪一小步，看高度变了多少，就是坡度；法线往下坡的方向倒，坡越陡倒得越多：n − 右方向 × 横坡 − 上方向 × 竖坡。",
+  "tags": { "target": "object", "use": ["game"] },
+  "model": "plane",
+  "exercises": {
+    "fill-1": {
+      "hints": [
+        "往右挪一步的位置是 pos.xy + vec2(e, 0.0)，把它放进 height 里。",
+        "`float dx = (height(pos.xy + vec2(e, 0.0)) - h) / e;`"
+      ]
+    },
+    "fill-2": {
+      "hints": [
+        "和 dx 一样，只是 e 放在第二个分量上：vec2(0.0, e)。",
+        "`float dy = (height(pos.xy + vec2(0.0, e)) - h) / e;`"
+      ]
+    },
+    "fill-3": {
+      "hints": [
+        "上坡的方向要减掉，法线才会往下坡倒。",
+        "`normal = normalize(normal - right * dx - up * dy);`"
+      ]
+    },
+    "challenge": {
+      "hints": [
+        "分三块写：height 函数、mainVertex（算坡度、挪顶点、倒法线）、mainSurface（漫反射加高光）。mainVertex 和示例几乎一样。",
+        "`normal = normalize(normal - vec3(1.0, 0.0, 0.0) * dx - vec3(0.0, 1.0, 0.0) * dy);`，上颜色时先 `vec3 n = gl_FrontFacing ? normal : -normal;`"
+      ]
+    }
+  }
+}
