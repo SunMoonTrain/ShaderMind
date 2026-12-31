@@ -3,6 +3,8 @@
  * 用的是和预览同一套拼接头部、uniform 和纹理，所以和屏幕上看到的一致。
  */
 import { CHECKER_CELL, CHECKER_COLORS, type AlphaMode, type ShaderDiagnostic } from "../glsl";
+import type { Shape } from "../model/mesh";
+import { DEFAULT_VIEW, lightFrom, type ModelView } from "../model/orbit";
 import { CHANNEL_COUNT, Renderer } from "../renderer";
 import type { LoadedTexture } from "./loader";
 import { compareFrames, prepare, type Comparison, type Tolerance } from "./metric";
@@ -23,6 +25,18 @@ export function bindTextures(renderer: Renderer, textures: readonly LoadedTextur
 /** 判定的四个时间点（秒）：避开整秒和半秒，周期效果常在这些时刻回到起点 */
 export const JUDGE_TIMES = [0.37, 1.23, 2.71, 4.19];
 
+/**
+ * 画模型的节，四个时间点各从一边看：只看一面的话，图案没附着在表面、背面写错都查不出来。
+ * 光都在相机的右上前方，跟着相机走。和学员在预览里转到哪没关系。
+ */
+const JUDGE_ANGLES = [
+  { yaw: 30, pitch: 20 },
+  { yaw: 125, pitch: -15 },
+  { yaw: -150, pitch: 45 },
+  { yaw: -60, pitch: -40 },
+];
+export const judgeViews = (shape: Shape): ModelView[] => JUDGE_ANGLES.map((angles) => ({ ...DEFAULT_VIEW, ...angles, shape, light: lightFrom(angles) }));
+
 /** 画不出来：代码编译不过（errors），或者显卡上下文丢了（lost：不是代码的问题，这次不判，恢复后再画） */
 export type RenderFailure = { ok: false; lost: false; errors: ShaderDiagnostic[] } | { ok: false; lost: true };
 export type RenderOutcome = { ok: true; frames: Uint8Array[] } | RenderFailure;
@@ -32,6 +46,8 @@ export class OffscreenShader {
   private readonly renderer: Renderer;
   /** 这一节保不保留透明度（meta.json 的 alpha） */
   private keepAlpha = false;
+  /** 这一节画在哪个模型上（meta.json 的 model）；画平面的节是 null */
+  private shape: Shape | null = null;
 
   /** onContextChange：离屏画布的显卡上下文丢了（true）或恢复了（false），见 Renderer.onContextChange */
   constructor(onContextChange?: (lost: boolean) => void) {
@@ -56,6 +72,12 @@ export class OffscreenShader {
     this.keepAlpha = keep;
   }
 
+  /** 这一节画在哪个模型上；null 是画平面，这时不认 mainSurface */
+  setModel(shape: Shape | null): void {
+    this.shape = shape;
+    this.renderer.models = shape !== null;
+  }
+
   /** 课程模式拆掉时调用：把离屏画布的上下文还回去，之后不能再用 */
   dispose(): void {
     this.renderer.dispose();
@@ -63,13 +85,13 @@ export class OffscreenShader {
 
   /**
    * 按 times 里的每个时间点各画一帧；编译不过时返回报错（编译失败不会换掉上一份代码，所以一定要看报错）。
-   * 显卡上下文丢了时返回 lost，不给半截的帧，也不给编译报错
+   * 显卡上下文丢了时返回 lost，不给半截的帧，也不给编译报错。画模型的节，第几个时间点就用 judgeViews 的第几个视角
    */
   render(source: string, width: number, height: number, times: readonly number[]): RenderOutcome {
-    return this.draw(source, width, height, times, this.keepAlpha ? "keep" : "opaque");
+    return this.draw(source, width, height, times, this.keepAlpha ? "keep" : "opaque", this.shape ? judgeViews(this.shape) : []);
   }
 
-  private draw(source: string, width: number, height: number, times: readonly number[], alpha: AlphaMode): RenderOutcome {
+  private draw(source: string, width: number, height: number, times: readonly number[], alpha: AlphaMode, views: ModelView[]): RenderOutcome {
     if (this.renderer.isContextLost()) return CONTEXT_LOST;
     this.renderer.setAlphaMode(alpha);
     const errors = this.renderer.compile(source).filter((d) => d.severity === "error");
@@ -77,18 +99,18 @@ export class OffscreenShader {
     if (this.renderer.isContextLost()) return CONTEXT_LOST;
     if (errors.length) return { ok: false, lost: false, errors };
     const frames: Uint8Array[] = [];
-    for (const time of times) {
+    for (const [i, time] of times.entries()) {
       // 刚编译成功，画不出来只会是画的时候显卡上下文丢了（isContextLost 可能还没变过来）
-      const pixels = this.renderer.renderToPixels(width, height, time);
+      const pixels = this.renderer.renderToPixels(width, height, time, undefined, views[i]);
       if (!pixels) return CONTEXT_LOST;
       frames.push(pixels);
     }
     return { ok: true, frames };
   }
 
-  /** 讲解里的示意图：画一帧，转成 PNG 的 data URL */
+  /** 讲解里的示意图：画一帧，转成 PNG 的 data URL。写 mainSurface 的画这一节的模型，默认视角 */
   figure(source: string, width: number, height: number, time: number): { ok: true; url: string } | RenderFailure {
-    const outcome = this.draw(source, width, height, [time], this.keepAlpha ? "checker" : "opaque");
+    const outcome = this.draw(source, width, height, [time], this.keepAlpha ? "checker" : "opaque", this.shape ? [{ ...DEFAULT_VIEW, shape: this.shape }] : []);
     if (!outcome.ok) return outcome;
     return { ok: true, url: pixelsToCanvas(outcome.frames[0], width, height).toDataURL("image/png") };
   }

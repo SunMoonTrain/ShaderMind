@@ -61,7 +61,7 @@ describe("仓库里的课程内容", () => {
         if (/TODO 开始|TODO 结束|从零挑战|锁定不能改|THIRD-PARTY/.test(code)) failures.push(`${where}：带出去的代码里还有写给课页的说明`);
         const parsed = parseShader(code);
         if (!parsed.ok) failures.push(`${where}：带出去的代码第 ${parsed.line} 行解析不了：${parsed.message}`);
-        if (/\b(?:float|vec2)\s+hash(?:12|22)\s*\(/.test(code) && !hashNotice(code).length) failures.push(`${where}：定义了哈希却没带上许可`);
+        if (/\b(?:float|vec2)\s+hash(?:12|22|13)\s*\(/.test(code) && !hashNotice(code).length) failures.push(`${where}：定义了哈希却没带上许可`);
       }
     }
     expect(failures).toEqual([]);

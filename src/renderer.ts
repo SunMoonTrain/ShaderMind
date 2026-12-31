@@ -272,12 +272,12 @@ export class Renderer {
 
   /**
    * clock：和别的渲染器共用的时钟（课程模式的预览和目标窗口）；不给就自己建一个。
-   * models：支不支持 mainSurface，课程模式不支持
+   * models：支不支持 mainSurface。课程模式按节改：没写用哪个模型的节不支持，改完下一次编译起生效
    */
   constructor(
     private readonly canvas: HTMLCanvasElement,
     clock?: Clock,
-    readonly models = true,
+    public models = true,
   ) {
     this.clock = clock ?? new Clock();
     // 建不了时浏览器会说原因（比如显卡重置过以后这一页不让再用 WebGL），写进报错
@@ -1196,9 +1196,9 @@ export class Renderer {
    * 第一行是画面最下面一行（和 gl_FragCoord 一样）。没有能画的着色器时返回 null；不碰画布和探针。
    * 显卡上下文丢了（之前就丢了，或者画的时候丢了）也返回 null，不会把没画出来的缓冲当成画面。
    * mouse：鼠标按在画面的哪里（0..1，左下角是原点）；不给就当作没点过（判定都不给）。
-   * 画模型时固定用球和默认视角，鼠标不起作用。
+   * 画模型时鼠标不起作用；view 是用哪个模型、从哪边看，不给就是球和默认视角。
    */
-  renderToPixels(width: number, height: number, time: number, mouse?: readonly [number, number]): Uint8Array | null {
+  renderToPixels(width: number, height: number, time: number, mouse?: readonly [number, number], view: ModelView = DEFAULT_VIEW): Uint8Array | null {
     const gl = this.gl;
     if (!this.program || gl.isContextLost()) return null;
     const texture = gl.createTexture();
@@ -1213,7 +1213,7 @@ export class Renderer {
     gl.viewport(0, 0, width, height);
 
     let pixels: Uint8Array | null = null;
-    if (this.render(width, height, 0, { fixedTime: time, fixedMouse: mouse, asShown: false, view: DEFAULT_VIEW, target: framebuffer })) {
+    if (this.render(width, height, 0, { fixedTime: time, fixedMouse: mouse, asShown: false, view, target: framebuffer })) {
       pixels = new Uint8Array(width * height * 4);
       // 先填上 0、1、2……255 循环的图样：画的时候上下文丢了、isContextLost 还没变过来时，readPixels 一个字节也不写，
       // 读回的还是这个图样，着色器画不出它

@@ -13,7 +13,10 @@ import { createEditor, type CursorInfo, type EditorHandle } from "../editor";
 import { lockedEditing } from "../editor/locks";
 import type { FormulaTarget } from "../formula/view";
 import { peekWith } from "../peek";
-import { HEADER_LINES, type AlphaMode, type ShaderDiagnostic } from "../glsl";
+import { type AlphaMode, type ShaderDiagnostic } from "../glsl";
+import { shapeName } from "../model/mesh";
+import { DEFAULT_VIEW, describeView, type ModelView } from "../model/orbit";
+import { turnWithPointer } from "../model/turning";
 import { CHANNEL_COUNT, Clock, Renderer } from "../renderer";
 import type { EditorSettings } from "../settings";
 import { gpuLostHint } from "../ui/gpu-lost";
@@ -31,6 +34,7 @@ import {
   bindTextures,
   heatmapCanvas,
   judgeFrames,
+  judgeViews,
   pixelsToCanvas,
   type Verdict,
 } from "./judge";
@@ -205,7 +209,7 @@ export class CourseView {
   private toastTimer = 0;
   /** 正在加载课或题时不响应编辑器的改动（load 不触发 onChange，这里是保险） */
   private loading = false;
-  /** 课程地图上第 7、8 级的筛选，只在这次打开期间记着 */
+  /** 课程地图上第 7 级起的筛选，只在这次打开期间记着 */
   private filterUse: "all" | LessonTags["use"][number] = "all";
   private filterTarget: "all" | LessonTags["target"] = "all";
   /** 「翻译成 Unity」的浮层：一节一个，换了节再打开时换新的 */
@@ -313,6 +317,9 @@ export class CourseView {
     this.preview = new Renderer(previewView.canvas, this.clock, false);
     this.target = new Renderer(targetView.canvas, this.clock, false);
     this.preview.onStats = (stats) => this.previewHead.setStats(stats);
+    // 画模型的节：转哪一边，两边都跟着转
+    turnWithPointer(previewView.canvas, this.preview, (view) => this.setModelView(view));
+    turnWithPointer(targetView.canvas, this.target, (view) => this.setModelView(view));
     // 显卡上下文丢了：盖一层提示。恢复后渲染器照丢之前的代码接着画，这里按现在的代码和这道题的答案再编一遍
     this.preview.onContextChange = (lost) => {
       previewView.lost.hidden = !lost;
@@ -330,7 +337,8 @@ export class CourseView {
       onChange: (source, live) => this.onEdit(source, live !== null),
       onCursor: (info) => host.onCursor(info),
       peek: peekWith(this.preview, () => this.togglePause()),
-      models: false,
+      peekStays: (target) => this.preview.showsModel && [previewView, targetView].some(({ canvas }) => canvas.contains(target)),
+      models: () => this.preview.models,
     });
 
     // 公式视图只看编辑器里的代码，探针画在预览上；「检查」判的还是编辑器里的代码，不受探针影响
@@ -426,6 +434,11 @@ export class CourseView {
     }
     if (this.lesson && this.tab === "challenge") this.renderToolbar();
     if (this.visible && this.currentSourceKey() !== this.sourceKey) void this.reload();
+  }
+
+  private setModelView(view: ModelView): void {
+    this.preview.setModelView(view);
+    this.target.setModelView(view);
   }
 
   // ------------------------------------------------------------ 时间
@@ -559,7 +572,7 @@ export class CourseView {
 
     let filterShown = false;
     this.map.levels.forEach((level, li) => {
-      // 筛选只作用于有标签的节（第 7、8 级），放在第一个有标签的级前面
+      // 筛选只作用于有标签的节（第 7 级起），放在第一个有标签的级前面
       if (!filterShown && level.lessons.some((entry) => entry.meta.tags)) {
         scroll.append(this.mapFilter());
         filterShown = true;
@@ -583,10 +596,10 @@ export class CourseView {
     return (this.filterUse === "all" || tags.use.includes(this.filterUse)) && (this.filterTarget === "all" || tags.target === this.filterTarget);
   }
 
-  /** 第 7、8 级的筛选：用途（游戏 / 界面）和类型（贴物体 / 全屏）各选一个，「全部」是不筛 */
+  /** 第 7 级起的筛选：用途（游戏 / 界面）和类型（贴物体 / 全屏）各选一个，「全部」是不筛 */
   private mapFilter(): HTMLElement {
     const bar = h("div", "course-filter");
-    bar.append(h("span", "course-filter-label", "筛选第 7、8 级"));
+    bar.append(h("span", "course-filter-label", "筛选第 7 级起"));
     const group = <T extends string>(name: string, options: [T, string][], current: T, choose: (value: T) => void) => {
       const segmented = h("div", "segmented course-filter-options");
       for (const [value, label] of options) {
@@ -672,6 +685,12 @@ export class CourseView {
     this.preview.setAlphaMode(alphaMode);
     this.target.setAlphaMode(alphaMode);
     this.offscreen?.setAlpha(entry.meta.alpha);
+    // 写了 model 的节画在那个模型上；别的节照旧不认 mainSurface
+    const { model } = entry.meta;
+    this.preview.models = this.target.models = model !== null;
+    this.offscreen?.setModel(model);
+    this.setModelView({ ...DEFAULT_VIEW, shape: model ?? DEFAULT_VIEW.shape });
+    for (const wrap of this.canvasWraps) wrap.classList.toggle("model", model !== null);
     this.targetFrames.clear();
     this.renderFigures(rendered.figures);
     await this.selectTab("example");
@@ -717,6 +736,7 @@ export class CourseView {
     if (this.lesson) {
       this.offscreen.setTextures(this.lesson.content.textures);
       this.offscreen.setAlpha(this.lesson.entry.meta.alpha);
+      this.offscreen.setModel(this.lesson.entry.meta.model);
     }
     return this.offscreen;
   }
@@ -921,6 +941,12 @@ export class CourseView {
         .map((t) => `iChannel${t.channel} 是 ${t.file}（${t.role ? `${TEXTURE_ROLE_LABELS[t.role]}，` : ""}${t.data ? "存数据，" : ""}${t.wrap}、${t.filter}）`)
         .join("；");
       this.task.append(h("p", "lesson-task-note", `纹理：${list}`));
+    }
+    const { model } = this.lesson.entry.meta;
+    if (model) {
+      this.task.append(
+        h("p", "lesson-task-note", `画在${shapeName(model)}上。左键拖动旋转，右键拖动移光，滚轮缩放，双击复位。${this.tab === "example" ? "" : "预览和目标一起动。「检查」从四个固定的角度看，和现在转到哪没关系。"}`),
+      );
     }
     if (this.lesson.entry.meta.alpha) {
       this.task.append(
@@ -1316,7 +1342,7 @@ export class CourseView {
         upgrade,
         gpuLost: () => this.preview.isContextLost(),
         // 按编辑器里的代码编译，报错的行号和编辑器一致（去掉的只是整行的注释，能不能编译不受影响）
-        compileErrors: () => formatCompileErrors(this.compilePreview(), editorCode, HEADER_LINES),
+        compileErrors: () => formatCompileErrors(this.compilePreview(), editorCode),
         stopped: () =>
           this.destroyed ? "课程模式已关闭，后面的请求没有发" : this.host.settings().aiEnabled ? null : "AI 助手已关闭，后面的请求没有发",
         onBusy: (busy) => {
@@ -1368,11 +1394,13 @@ export class CourseView {
       figure("学员结果", pixelsToCanvas(frame.student, verdict.width, verdict.height, checker));
       figure("目标", pixelsToCanvas(frame.target, verdict.width, verdict.height, checker));
       figure("差异热力图", heatmapCanvas(frame.comparison, tolerance), true);
+      const { model } = this.lesson!.entry.meta;
+      const from = model ? `（${describeView(judgeViews(model)[i]).split("，").slice(1, 2)}）` : "";
       const bad = frame.comparison.blocks.filter((b) => !b.pass);
       const scale = this.tab === "challenge" ? `（挑战先缩小到 1/${tolerance.downscale} 再模糊后比，热力图是缩小后的）` : "";
       note.textContent = bad.length
-        ? `第 ${frame.time} 秒：${bad.length} 块没过（黄框，每块 16×16 像素）${scale}。越红差得越多，满红是差超过 ${tolerance.threshold}/255 的像素；一块里这样的像素超过 ${tolerance.maxOver} 个，或者平均差超过 ${tolerance.mean}，这块就不过。`
-        : `第 ${frame.time} 秒这一帧过了${scale}。`;
+        ? `第 ${frame.time} 秒${from}：${bad.length} 块没过（黄框，每块 16×16 像素）${scale}。越红差得越多，满红是差超过 ${tolerance.threshold}/255 的像素；一块里这样的像素超过 ${tolerance.maxOver} 个，或者平均差超过 ${tolerance.mean}，这块就不过。`
+        : `第 ${frame.time} 秒${from}这一帧过了${scale}。`;
     };
     verdict.frames.forEach((frame, i) => {
       const b = h("button", "", `${frame.time} 秒 ${frame.comparison.pass ? "✓" : "✗"}`);

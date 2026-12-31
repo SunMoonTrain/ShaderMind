@@ -22,7 +22,7 @@ function entry(meta: Partial<LessonMeta> = {}): LessonEntry {
     folder: "L7-03-sprite-dissolve",
     level: 7,
     index: 3,
-    meta: { id: "sprite-dissolve", title: "精灵溶解", prerequisites: [], summary: "", tags: null, textures: [], alpha: false, exercises: {}, ...meta },
+    meta: { id: "sprite-dissolve", title: "精灵溶解", prerequisites: [], summary: "", tags: null, textures: [], alpha: false, model: null, exercises: {}, ...meta },
   };
 }
 

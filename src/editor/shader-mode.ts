@@ -2,7 +2,7 @@ import { Facet, type EditorState } from "@codemirror/state";
 import { EditorView } from "@codemirror/view";
 import { shaderMode, type ShaderMode } from "../glsl";
 
-/** 这个编辑器支不支持 mainSurface：课程模式不支持，补全、悬停、着色都当作没有 */
+/** 这个编辑器支不支持 mainSurface：课程模式里没用 3D 模型的节不支持，补全、悬停、着色都当作没有 */
 export const modelsSupported = Facet.define<boolean, boolean>({ combine: (values) => values[0] ?? true });
 
 /** 编辑器里现在的代码是哪种模式 */

@@ -795,8 +795,8 @@ button.explorer-row.active:hover { background: color-mix(in srgb, var(--accent) 
 /* 固定比例时画布不再铺满，加一圈细边框标出面片范围 */
 .canvas-wrap.fixed-aspect #gl { box-shadow: 0 0 0 1px var(--border); }
 /* 画面是 3D 模型：拖动转视角 */
-.canvas-wrap.model #gl { cursor: grab; }
-.canvas-wrap.model #gl:active { cursor: grabbing; }
+.canvas-wrap.model #gl, .lesson-canvas-wrap.model canvas { cursor: grab; }
+.canvas-wrap.model #gl:active, .lesson-canvas-wrap.model canvas:active { cursor: grabbing; }
 
 /* 画布比例：标题后面的一个小下拉框 */
 .aspect-control {

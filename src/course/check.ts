@@ -25,7 +25,7 @@ export type CourseAssets = Record<string, number>;
 /** 一张图最大多少字节 */
 export const MAX_ASSET_BYTES = 600 * 1024;
 
-/** 从这一级起（第 7、8 级的招式课）要写 tags，iChannel0 才能写 role */
+/** 从这一级起（招式课和 3D 模型的课）要写 tags，iChannel0 才能写 role */
 const TAGGED_FROM_LEVEL = 7;
 
 export interface GlslFunction {
@@ -150,21 +150,26 @@ export function checkCourse(files: CourseFiles, assets: CourseAssets = {}): stri
     }
   }
 
-  // ---------------------------------------------------------------- 第 7、8 级的标签、role 和透明度（翻译成 Unity 时按它们选模板）
+  // ---------------------------------------------------------------- 第 7 级起的标签、role 和透明度（翻译成 Unity 时按它们选模板）
   for (const { folder, meta } of byId.values()) {
     const level = levelOf.get(meta.id);
     if (level === undefined) continue;
     const at = `${folder}/meta.json`;
     const tagged = level >= TAGGED_FROM_LEVEL;
-    if (tagged && !meta.tags) problems.push(`${at}：第 7、8 级的节要写 tags（贴物体还是全屏、用在游戏还是界面）`);
+    if (tagged && !meta.tags) problems.push(`${at}：第 7 级起的节要写 tags（贴物体还是全屏、用在游戏还是界面）`);
     if (!tagged && meta.tags) problems.push(`${at}：第 1 到 6 级不写 tags`);
     for (const texture of meta.textures) {
       if (!texture.role) continue;
-      if (!tagged) problems.push(`${at}：role 只用在第 7、8 级`);
+      if (!tagged) problems.push(`${at}：role 只用在第 7 级起`);
       else if (meta.tags && (texture.role === "sprite") !== (meta.tags.target === "object")) {
         problems.push(`${at}：role "${texture.role}" 要配 target "${texture.role === "sprite" ? "object" : "fullscreen"}"`);
       }
       if (texture.role === "sprite" && !meta.alpha) problems.push(`${at}：用了精灵（role "sprite"）的节要写 "alpha": true`);
+    }
+    if (meta.model) {
+      if (meta.tags && meta.tags.target !== "object") problems.push(`${at}：写了 model 的节 target 要是 "object"`);
+      if (meta.alpha) problems.push(`${at}：写了 model 的节不写 alpha（模型的 alpha 就是不透明度）`);
+      if (meta.textures.some((t) => t.role)) problems.push(`${at}：写了 model 的节，图不写 role`);
     }
     if (meta.tags?.target === "fullscreen" && meta.alpha) {
       problems.push(`${at}：全屏的节不写 alpha（翻译成全屏照旧输出 1；要和画面混合，就读屏幕 iChannel0 自己混）`);
@@ -193,6 +198,15 @@ export function checkCourse(files: CourseFiles, assets: CourseAssets = {}): stri
     }
     for (const key of EXERCISE_KEYS) {
       if (meta.exercises[key] && !exercises.includes(key)) problems.push(`${folder}/meta.json 写了 ${key} 的配置，但没有这道题`);
+    }
+
+    // 入口：写了 model 的节画模型，别的节画平面。讲解里的示意图两种都行
+    for (const [path, text] of Object.entries(files)) {
+      if (!path.startsWith(`${folder}/`) || !path.endsWith(".glsl")) continue;
+      const names = topLevelFunctions(text).map((f) => f.name);
+      const [entry, other] = meta.model ? ["mainSurface", "mainImage"] : ["mainImage", "mainSurface"];
+      if (names.includes(other)) problems.push(`${path} 的入口是 ${other}，这一节${meta.model ? "写了" : "没写"} model，要用 ${entry}`);
+      else if (meta.model && !names.includes(entry)) problems.push(`${path} 里没有 ${entry}`);
     }
 
     // 填空：题目和答案在 TODO 区外逐字一致

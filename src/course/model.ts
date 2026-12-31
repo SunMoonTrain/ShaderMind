@@ -3,6 +3,7 @@
  * 格式见 docs/course-plan.md「course.json 和 meta.json」。解析时把能用的部分收下来，不对的地方记成问题，
  * 课程地图和校验脚本都显示这些问题。
  */
+import { SHAPES, type Shape } from "../model/mesh";
 import type { FilterMode, WrapMode } from "../renderer";
 import { BLOCK, CHALLENGE_TOLERANCE, FILL_TOLERANCE, type Tolerance } from "./metric";
 
@@ -16,7 +17,7 @@ export const DEFAULT_SIZE: [number, number] = [256, 256];
 export const SIZE_STEP = 64;
 
 export interface CourseIndex {
-  /** 顺序就是第 1 到 8 级 */
+  /** 顺序就是第 1 级、第 2 级…… */
   levels: { title: string; lessons: string[] }[];
 }
 
@@ -73,12 +74,14 @@ export interface LessonMeta {
   title: string;
   prerequisites: string[];
   summary: string;
-  /** 只有第 7、8 级有 */
+  /** 第 7 级起才有 */
   tags: LessonTags | null;
   /** 按纹理槽排好；没有图就是空数组 */
   textures: LessonTexture[];
   /** 保留 mainImage 写出的 alpha：预览铺在棋盘格上，判定按预乘后的颜色比（docs/course-plan.md「透明度」） */
   alpha: boolean;
+  /** 这一节画在哪个 3D 模型上，代码写 mainSurface；画平面的节是 null */
+  model: Shape | null;
   exercises: Partial<Record<ExerciseKey, ExerciseConfig>>;
 }
 
@@ -234,6 +237,9 @@ export function parseLessonMeta(text: string, where: string): { meta: LessonMeta
   if ("level" in raw) problems.push(`${where} 里不写 level：节属于哪一级只看 course.json`);
   if (raw.alpha !== undefined && typeof raw.alpha !== "boolean") problems.push(`${where} 的 alpha 要写 true 或 false`);
 
+  const model = SHAPES.find((s) => s.id === raw.model)?.id ?? null;
+  if (raw.model !== undefined && !model) problems.push(`${where} 的 model 要是 ${SHAPES.map((s) => `"${s.id}"`).join("、")}`);
+
   let tags: LessonTags | null = null;
   if (raw.tags !== undefined) {
     const t = raw.tags;
@@ -290,6 +296,7 @@ export function parseLessonMeta(text: string, where: string): { meta: LessonMeta
       tags,
       textures: parseTextures(raw.textures, where, problems),
       alpha: raw.alpha === true,
+      model,
       exercises,
     },
     problems,

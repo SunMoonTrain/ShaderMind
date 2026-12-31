@@ -135,6 +135,13 @@ describe("meta.json", () => {
     expect(meta({ id: "x", title: "t", summary: "s", alpha: "yes" }).problems.join("\n")).toMatch(/alpha 要写 true 或 false/);
   });
 
+  it("model：不写是 null，写了要是四种模型之一", () => {
+    const parse = (model: unknown) => parseLessonMeta(JSON.stringify({ id: "a", title: "a", summary: "a", model }), "a/meta.json");
+    expect(parse(undefined).meta!.model).toBeNull();
+    expect(parse("torus")).toMatchObject({ meta: { model: "torus" }, problems: [] });
+    expect(parse("cat")).toMatchObject({ meta: { model: null }, problems: [expect.stringContaining('"sphere"')] });
+  });
+
   it("文件夹名是 L级-两位序号-id", () => {
     expect(folderName(2, 3, "outline")).toBe("L2-03-outline");
   });

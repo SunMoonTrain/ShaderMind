@@ -1,5 +1,5 @@
 /**
- * 课页的「翻译成 Unity」浮层：选目标（第 1 到 6 级二选一、默认贴物体，第 7、8 级按这一节的 tags.target 定死），
+ * 课页的「翻译成 Unity」浮层：选目标（第 1 到 6 级二选一、默认贴物体，第 7 级起按这一节的 tags.target 定死），
  * 点「开始翻译」才调用模型。过程和结果用 AI 面板的同一套条目显示（复制、保存为 .shader、用大模型再试）。
  * 关掉浮层不打断进行中的翻译，同一节再打开时结果还在。见 docs/course-plan.md「存进 shader 库和翻译成 Unity」。
  */
@@ -10,7 +10,7 @@ import { icon } from "../ui/icons";
 export interface TranslateDialogOptions {
   /** 这一节的 id：换了节就换一个浮层 */
   lessonId: string;
-  /** 第 7、8 级按 tags.target 定死；第 1 到 6 级为 null，二选一 */
+  /** 第 7 级起按 tags.target 定死；第 1 到 6 级为 null，二选一 */
   fixedTarget: UnityTarget | null;
   /** 这一节保留透明度：选了全屏时提醒透明度没了 */
   alpha: boolean;
@@ -62,7 +62,7 @@ export class TranslateDialog {
     const bar = h("div", "lesson-translate-bar");
     bar.append(h("span", "", "目标"));
     if (options.fixedTarget) {
-      bar.append(h("span", "lesson-translate-fixed", `${UNITY_TARGET_LABELS[options.fixedTarget]}（第 7、8 级按这一节的标签定）`));
+      bar.append(h("span", "lesson-translate-fixed", `${UNITY_TARGET_LABELS[options.fixedTarget]}（按这一节的标签定）`));
     } else {
       const segmented = h("div", "segmented lesson-translate-target");
       for (const target of ["object", "fullscreen"] as const) {

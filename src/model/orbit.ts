@@ -61,13 +61,15 @@ function axesOf({ yaw, pitch }: Pick<ModelView, "yaw" | "pitch">): Axes {
 
 const DEFAULT_ANGLES = { yaw: 30, pitch: 20 };
 
+/** 从这个角度看时的右上前方：默认的光 */
+export const lightFrom = (angles: { yaw: number; pitch: number }): Vec3 => normalize(combine(axesOf(angles), 0.6, 0.6, 0.55));
+
 /** 缩略图、Claude 拍照固定用它；双击预览回到它（模型不变） */
 export const DEFAULT_VIEW: Readonly<ModelView> = {
   shape: "sphere",
   ...DEFAULT_ANGLES,
   zoom: 1,
-  // 默认视角下的右上前方
-  light: normalize(combine(axesOf(DEFAULT_ANGLES), 0.6, 0.6, 0.55)),
+  light: lightFrom(DEFAULT_ANGLES),
 };
 
 /** 视角、缩放、光回到默认，模型不变 */

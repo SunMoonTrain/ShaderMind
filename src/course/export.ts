@@ -4,6 +4,7 @@
  */
 import { stripComments } from "../ai/diff";
 import { usesChannel, type CourseTranslation } from "../ai/unity";
+import { shapeName } from "../model/mesh";
 import type { LessonEntry } from "./loader";
 import type { LessonTexture } from "./model";
 
@@ -30,7 +31,7 @@ export function exportedCode(code: string, template: string): string {
   return lines.join("\n");
 }
 
-/** common.glsl 的 hash12、hash22 的许可全文（和 course/THIRD-PARTY.md 里的一字不差，测试会比） */
+/** common.glsl 的 hash12、hash22、hash13 的许可全文（和 course/THIRD-PARTY.md 里的一字不差，测试会比） */
 export const HASH_LICENSE = `Copyright (c)2014 David Hoskins.
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
@@ -52,12 +53,12 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.`;
 
 /**
- * 代码里定义了 hash12 或 hash22（valueNoise、gradientNoise、fbm 都会带上 hash12）时，文件开头要加的出处、版权行和
+ * 代码里定义了 hash12、hash22 或 hash13（各种噪声都会带上其中一个）时，文件开头要加的出处、版权行和
  * MIT 许可全文（MIT 要求随代码附上），每行带 //；没有定义时是空的
  */
 export function hashNotice(code: string): string[] {
   const plain = stripComments(code);
-  const names = ["hash12", "hash22"].filter((name) => new RegExp(`\\b(?:float|vec2)\\s+${name}\\s*\\(`).test(plain));
+  const names = ["hash12", "hash22", "hash13"].filter((name) => new RegExp(`\\b(?:float|vec2)\\s+${name}\\s*\\(`).test(plain));
   if (!names.length) return [];
   return [
     "//",
@@ -88,6 +89,7 @@ export function libraryHeader(entry: LessonEntry, levelTitle: string, name: stri
     lines.push(`// 用到的图复制在旁边的「${name}」文件夹里。自由模式打开这份代码时不会自动装图，要自己把图拖进纹理槽：`);
     for (const t of textures) lines.push(`//   iChannel${t.channel}：${t.file}（${t.wrap}、${t.filter}）`);
   }
+  if (entry.meta.model) lines.push(`// 课里画在${shapeName(entry.meta.model)}上，打开后可以在预览标题栏换别的模型`);
   if (entry.meta.alpha) lines.push("// 这一节保留透明度：自由模式里 alpha 固定成 1，透明的地方显示的是算出的颜色");
   return [...lines, ...hashNotice(code)];
 }

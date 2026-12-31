@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FAIL_MARK, FakeCanvas } from "../fake-gl";
-import { OffscreenShader } from "./judge";
+import { cameraPosition } from "../model/orbit";
+import { JUDGE_TIMES, OffscreenShader, judgeViews } from "./judge";
 
 const GOOD = "void mainImage(out vec4 c, in vec2 p) { c = vec4(1.0); }";
 const BAD = `${GOOD}\n${FAIL_MARK}`;
@@ -20,6 +21,32 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.unstubAllGlobals();
+});
+
+describe("画模型的节", () => {
+  const MODEL = "void mainSurface(out vec4 c, in vec3 p, in vec3 n, in vec2 uv) { c = vec4(1.0); }";
+
+  it("写了 model 才认 mainSurface，按那个模型画；换到别的节又不认了", () => {
+    const shader = new OffscreenShader();
+    const { gl } = canvases[0];
+    shader.setModel("cube");
+    expect(shader.render(MODEL, 4, 4, JUDGE_TIMES).ok).toBe(true);
+    // 每帧先画背面、再画正面
+    expect(gl.modelDraws).toHaveLength(8);
+    shader.setModel(null);
+    shader.render(MODEL, 4, 4, [0.37]);
+    expect(gl.modelDraws).toHaveLength(8);
+    expect(gl.misuse).toEqual([]);
+  });
+
+  it("四个时间点从四面看：左右前后、上下都看得到", () => {
+    const eyes = judgeViews("sphere").map((view) => cameraPosition(view));
+    expect(eyes).toHaveLength(JUDGE_TIMES.length);
+    for (const axis of [0, 1, 2]) {
+      expect(Math.min(...eyes.map((eye) => eye[axis]))).toBeLessThan(-0.4);
+      expect(Math.max(...eyes.map((eye) => eye[axis]))).toBeGreaterThan(0.4);
+    }
+  });
 });
 
 describe("判定用的离屏画布丢了显卡上下文", () => {

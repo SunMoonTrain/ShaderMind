@@ -72,7 +72,7 @@ export async function translateToUnity(job: TranslateJob, view: TranslateView): 
   const aiModel = job.upgrade ? retryModelFor(settings) : settings.aiModel;
   if (job.upgrade) view.note(`用 ${aiModel} 再试`);
   if (!source.trim()) return view.fail("编辑器是空的，没有可以翻译的代码");
-  const model = !course && shaderMode(source).model;
+  const { model } = shaderMode(source);
   if (model && target === "fullscreen") return view.fail("模型着色器只能翻译成「贴物体」，请换成贴物体再翻译");
   // 编译不过的代码翻译出来也跑不了，先不花这次调用；显卡重置了编译不了，照常翻译
   if (job.gpuLost()) {

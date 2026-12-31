@@ -150,12 +150,22 @@ describe("课程内容的校验", () => {
     };
     const sprite = (m: Record<string, unknown>) => (m.textures = { iChannel0: { ...fish, role: "sprite" } });
     expect(run(7, (m) => (sprite(m), (m.tags = { target: "object", use: ["game"] }), (m.alpha = true)))).toBe("");
-    expect(run(7, (m) => sprite(m))).toMatch(/第 7、8 级的节要写 tags/);
+    expect(run(7, (m) => sprite(m))).toMatch(/第 7 级起的节要写 tags/);
     expect(run(7, (m) => (sprite(m), (m.tags = { target: "fullscreen", use: ["game"] }), (m.alpha = true)))).toMatch(/role "sprite" 要配 target "object"/);
     expect(run(7, (m) => (sprite(m), (m.tags = { target: "object", use: ["game"] })))).toMatch(/用了精灵（role "sprite"）的节要写 "alpha": true/);
     expect(run(7, (m) => ((m.tags = { target: "fullscreen", use: ["ui"] }), (m.alpha = true)))).toMatch(/全屏的节不写 alpha/);
     expect(run(1, (m) => (m.tags = { target: "object", use: ["game"] }))).toMatch(/第 1 到 6 级不写 tags/);
-    expect(run(1, (m) => (m.textures = { iChannel0: { ...fish, role: "screen" } }))).toMatch(/role 只用在第 7、8 级/);
+    expect(run(1, (m) => (m.textures = { iChannel0: { ...fish, role: "screen" } }))).toMatch(/role 只用在第 7 级起/);
+  });
+
+  it("写了 model 的节入口用 mainSurface，没写的用 mainImage；写了 model 就不写 alpha", () => {
+    const meta = (extra: object) => JSON.stringify({ id: "second", title: "第二节", summary: "……", prerequisites: ["circle"], ...extra });
+    const surface = "void mainSurface(out vec4 fragColor, in vec3 pos, in vec3 normal, in vec2 uv) {}";
+    expect(problemsAfter((f) => (f["L1-02-second/example.glsl"] = surface))).toMatch(/入口是 mainSurface，这一节没写 model，要用 mainImage/);
+    const model = problemsAfter((f) => (f["L1-02-second/meta.json"] = meta({ model: "cube", alpha: true })));
+    expect(model).toMatch(/example\.glsl 的入口是 mainImage，这一节写了 model，要用 mainSurface/);
+    expect(model).toMatch(/fill-1\.glsl 里没有 mainSurface/);
+    expect(model).toMatch(/写了 model 的节不写 alpha/);
   });
 
   it("填空要连着编号；#define 里用的 iChannel 也算；示意图那一行写错要报", () => {

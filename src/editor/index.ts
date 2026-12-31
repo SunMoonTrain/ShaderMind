@@ -456,8 +456,8 @@ export interface EditorOptions {
   peek?: PeekProvider;
   /** 在哪些东西上操作时悬浮窗不关 */
   peekStays?: PeekStays;
-  /** 支不支持 mainSurface；课程模式不支持 */
-  models?: boolean;
+  /** 支不支持 mainSurface，不给就支持。load 时重新问一次：课程模式有的节支持，有的不支持 */
+  models?: () => boolean;
 }
 
 export function cursorInfo(state: EditorState): CursorInfo {
@@ -537,7 +537,7 @@ export function createEditor(options: EditorOptions): EditorHandle {
         scrollPastEnd(),
         glsl(),
         glslHover,
-        modelsSupported.of(options.models ?? true),
+        modelsSupported.of(options.models?.() ?? true),
         surfaceClass,
         options.peek ? variablePeek(options.peek, options.peekStays) : [],
         numberScrub,
