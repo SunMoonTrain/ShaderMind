@@ -2,10 +2,10 @@ import type { PeekProvider } from "./editor/peek";
 import { MODEL_UNSUPPORTED, modelOnly } from "./glsl";
 import type { Renderer } from "./renderer";
 
-/** 双击变量的悬浮窗：第一次双击时才加载解析器。renderer 是这个编辑器对应的大预览，时间、鼠标、纹理都跟着它；togglePause 是它的暂停 / 继续 */
+/** 双击变量的悬浮窗：第一次双击时才加载解析器。renderer 是这个编辑器对应的大预览，时间、鼠标、纹理都跟着它；togglePause 是它的暂停 / 继续。课程模式不支持 mainSurface，写明原因 */
 export function peekWith(renderer: Renderer, togglePause: () => void): PeekProvider {
   return (host, word) => {
-    if (modelOnly(word.source)) {
+    if (!renderer.models && modelOnly(word.source)) {
       const reason = document.createElement("div");
       reason.className = "sm-peek-reason";
       reason.textContent = MODEL_UNSUPPORTED;

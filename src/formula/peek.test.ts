@@ -170,6 +170,34 @@ describe("循环里的", () => {
   });
 });
 
+describe("模型模式", () => {
+  const surface = (body: string, params = "out vec4 c, in vec3 p, in vec3 n, in vec2 t", before = "") => `${before}\nvoid mainSurface(${params}) {\n${body}\n}\n`;
+
+  it("看 mainSurface 里的变量；参数改了名字也认得", () => {
+    expect(info(surface("vec3 ‸v = normalize(iCameraPos - p);\nc = vec4(v, 1.0);"))).toEqual({ type: "vec3", declared: 3, when: "第 3 行算完的值" });
+    expect(info(surface("c = vec4(‸n, 1.0);"))).toEqual({ type: "vec3", declared: 2, when: "第 3 行用到的值" });
+    expect(info(surface("c = vec4(t, 0.0, 1.0);", "out vec4 c, in vec3 p, in vec3 n, in vec2 ‸t"))).toEqual({ type: "vec2", declared: 2, when: "传进来的值" });
+    expect(around(surface("float a = 0.0;\nfor (int i = 0; i < 3; i++) { ‸a += p.x; }\nc = vec4(a);"))).toContain("_fvN++;");
+  });
+
+  it("iCameraPos、iLightDir 是内建输入；gl_FrontFacing 是 bool，没有图", () => {
+    expect(info(surface("vec3 l = ‸iLightDir;"))).toEqual({ type: "vec3", declared: null, when: "内建输入现在的值" });
+    expect(reason(surface("float s = ‸gl_FrontFacing ? 1.0 : 0.0;"))).toMatch(/bool 类型没有图/);
+  });
+
+  it("提示里写的是 mainSurface", () => {
+    expect(reason(surface("c = vec4(1.0);", undefined, "float f(float x) { float ‸d = x; return d; }"))).toMatch(/只能看 mainSurface 里的变量/);
+    expect(info(surface("c = vec4(1.0);", undefined, "float ‸g = 1.0;"))?.when).toBe("mainSurface 开始时的值");
+  });
+
+  it("另有 mainImage：看 mainImage 的，iCameraPos 不是内建输入", () => {
+    const both = (body: string) => surface("c = vec4(1.0);") + main(body);
+    expect(info(both("float ‸a = fragCoord.x;"))?.when).toMatch(/算完的值/);
+    expect(reason(both("vec3 a = ‸iCameraPos;"))).toBe("none");
+    expect(reason(surface("float ‸a = p.x;") + main(""))).toMatch(/只能看 mainImage 里的变量/);
+  });
+});
+
 describe("看不了的写明原因", () => {
   it.each([
     ["函数里", main("", "float f(float p) { float ‸d = p; return d; }"), /mainImage/],

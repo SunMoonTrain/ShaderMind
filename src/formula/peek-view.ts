@@ -3,7 +3,7 @@ import type { Renderer } from "../renderer";
 import { icon } from "../ui/icons";
 import type { PeekOutcome } from "./peek";
 import type { PeekRequest } from "./peek-worker";
-import { longestRange, sameText, type PreviewType } from "./paint";
+import { longestRange, overlayText, type PreviewType } from "./paint";
 import { createPassSlider } from "./pass-slider";
 import { fitInside, Previews, type PreviewFrame } from "./previews";
 import { createScale, linesBelow } from "./value-scale";
@@ -126,10 +126,10 @@ export function showPeek(host: HTMLElement, word: PeekWord, renderer: Renderer, 
     canvas.width = frame.image.width;
     canvas.height = frame.image.height;
     canvas.getContext("2d")!.putImageData(frame.image, 0, 0);
-    const same = frame.stats.reached ? sameText(frame.stats, frame.paint) : "没走到";
-    note.textContent = same ?? "";
-    note.style.fontSize = same ? `${Math.min(28, (width - 12) / (same.length * 0.62))}px` : "";
-    note.classList.toggle("number", same !== null);
+    const over = overlayText(frame.stats, frame.paint, frame.model);
+    note.textContent = over ?? "";
+    note.style.fontSize = over ? `${Math.min(28, (width - 12) / (over.length * 0.62))}px` : "";
+    note.classList.toggle("number", over !== null);
     scale.update(frame);
     if (frame.passes !== null) slider.setTotal(frame.passes);
     const lines = linesBelow(frame);
@@ -138,6 +138,8 @@ export function showPeek(host: HTMLElement, word: PeekWord, renderer: Renderer, 
       range.dataset.text = lines.join();
       reserve(lines.length);
       range.replaceChildren(...lines.map((line) => div("", line)));
+      // 「可见表面均为 (…)」可能折成两行：折过一次就一直占着
+      if (frame.model) reserve(Math.round(range.offsetHeight / parseFloat(getComputedStyle(range).lineHeight)));
     }
   };
 
@@ -151,9 +153,11 @@ export function showPeek(host: HTMLElement, word: PeekWord, renderer: Renderer, 
     // 色带、范围那几行先占着地方（高度和最长时的宽度），数出来、数值变长变短的时候窗口都不跳
     if (target.type === "float") picture.after(scale.root);
     if (target.loop) head.before(slider.root);
-    // 循环里换一圈，常常只有一部分像素走到：「执行到该语句的像素：50%」那一行也先占着
-    reserve((target.type === "vec2" ? 2 : 0) + (target.loop ? 1 : 0));
-    range.dataset.longest = longestRange(target.type as PreviewType);
+    // 循环里换一圈、转动模型，常常只有一部分像素走到：「执行到该语句的像素：50%」那一行也先占着
+    const model = skeleton.model ?? false;
+    reserve((target.type === "vec2" ? 2 : model && target.type === "vec3" ? 1 : 0) + (target.loop || model ? 1 : 0));
+    range.classList.toggle("model", model);
+    range.dataset.longest = longestRange(target.type as PreviewType, model);
     parsed = true;
     if (late) compiling();
     const ratio = window.devicePixelRatio || 1;

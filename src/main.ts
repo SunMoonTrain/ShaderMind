@@ -373,6 +373,7 @@ async function main(): Promise<void> {
       formula?.cursorMoved();
     },
     peek: peekWith(renderer, togglePause),
+    peekStays: (target) => renderer.showsModel && (el.canvas.contains(target) || el.modelSelect.contains(target)),
   });
 
   tabs = restoredTabs.map((t) => ({ id: nextTabId++, path: t.path, dirty: t.dirty, state: editor.createState(t.source, t.cursor), claude: t.claude }));

@@ -1,4 +1,4 @@
-import { colorScale, describe, formatNumber, isSame, zeroPosition } from "./paint";
+import { colorScale, describe, describeSurface, formatNumber, isSame, zeroPosition } from "./paint";
 import type { PreviewFrame } from "./previews";
 
 /** 色带横着多少个像素，拉伸到要占的宽度 */
@@ -57,7 +57,8 @@ export function createScale() {
       root.style.visibility = "hidden";
     },
     /** 要在看得见的时候调用：得量两头的数有多宽 */
-    update({ key: next, stats, paint, type }: PreviewFrame) {
+    update(frame: PreviewFrame) {
+      const { key: next, stats, paint, type } = frame;
       if (next !== key) {
         key = next;
         shown = null;
@@ -69,7 +70,7 @@ export function createScale() {
       const at = ranged ? zeroPosition(stats, paint) : null;
       bar.style.opacity = ranged ? "" : "0";
       tick.style.display = zero.style.display = at === null ? "none" : "";
-      write(low, ranged ? formatNumber(stats.min[0]) : describe(stats, type)[0]);
+      write(low, ranged ? formatNumber(stats.min[0]) : linesOf(frame)[0]);
       write(high, ranged ? formatNumber(stats.max[0]) : "");
       if (!ranged) return;
       canvas.getContext("2d")!.putImageData(new ImageData(colorScale(stats.min[0], stats.max[0], paint, STEPS), STEPS, 1), 0, 0);
@@ -88,5 +89,7 @@ export function createScale() {
   };
 }
 
+const linesOf = ({ stats, type, paint, model }: PreviewFrame): string[] => (model ? describeSurface(stats, type, paint) : describe(stats, type));
+
 /** 色带下面还要写的几行：float 的范围（第一行）色带已经写了 */
-export const linesBelow = ({ stats, type }: PreviewFrame): string[] => describe(stats, type).slice(type === "float" ? 1 : 0);
+export const linesBelow = (frame: PreviewFrame): string[] => linesOf(frame).slice(frame.type === "float" ? 1 : 0);

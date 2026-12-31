@@ -1,5 +1,5 @@
 import { describe as group, expect, it } from "vitest";
-import { colorize, colorScale, describe, formatNumber, formatValue, longestRange, measure, RangeTracker, sameText, STRIPE_COLORS, zeroPosition, type PreviewType } from "./paint";
+import { colorize, colorScale, describe, describeSurface, formatNumber, formatValue, longestRange, measure, overlayText, paintUniform, RangeTracker, sameText, STRIPE_COLORS, zeroPosition, type PreviewType } from "./paint";
 
 /** null 表示没走到 */
 type Pixel = number[] | null;
@@ -20,6 +20,68 @@ function paintOnce(type: PreviewType, values: Float32Array, width = values.lengt
   const at = (i: number) => [...pixels.slice(i * 4, i * 4 + 3)];
   return { paint: tracker.paint, stats, at };
 }
+
+group("模型模式", () => {
+  /** null 是没执行，"背景" 是模型没盖住 */
+  const surface = (pixels: (Pixel | "背景")[]) => {
+    const values = frame(pixels.map((pixel) => (pixel === "背景" ? null : pixel)));
+    pixels.forEach((pixel, i) => pixel === "背景" && (values[i * 4 + 3] = -1e6));
+    return values;
+  };
+  const draw = (type: PreviewType, pixels: (Pixel | "背景")[]) => {
+    const values = surface(pixels);
+    const tracker = new RangeTracker(type, true);
+    const stats = measure(values, type);
+    tracker.update(stats, 0);
+    const out = new Uint8ClampedArray(values.length);
+    colorize(values, pixels.length, 1, type, tracker.paint, out);
+    return { paint: tracker.paint, text: describeSurface(stats, type, tracker.paint), over: overlayText(stats, tracker.paint, true), at: (i: number) => [...out.slice(i * 4, i * 4 + 3)] };
+  };
+
+  it("背景画背景色，不算进统计；执行到的占多少按模型盖住的算", () => {
+    const { text, at } = draw("float", ["背景", [-1], [1], null, null, "背景", "背景"]);
+    expect(text).toEqual(["范围 −1 到 1", "执行到该语句的像素：50%"]);
+    expect(at(0)).toEqual([28, 28, 31]);
+    expect(at(2)).toEqual([255, 140, 26]);
+    expect(at(3)).toEqual([92, 92, 92]);
+  });
+
+  it("文字只说可见表面", () => {
+    expect(draw("float", [[32], [32], "背景"])).toMatchObject({ text: ["可见表面均为 32"], over: "32" });
+    expect(draw("float", [[32], null, "背景"])).toMatchObject({ text: ["已执行的可见表面均为 32", "执行到该语句的像素：50%"], over: "32" });
+    expect(draw("vec2", [[1, 2], [1, 2]]).text).toEqual(["可见表面均为 (1, 2)"]);
+    expect(draw("float", [null, "背景"])).toMatchObject({ text: ["可见表面未执行"], over: "未执行" });
+    expect(draw("float", ["背景", "背景"])).toMatchObject({ text: ["模型无可见像素"], over: null });
+    expect(draw("vec3", [[0.362, 0.742, -0.565], [0.362, 0.742, -0.565]])).toMatchObject({ text: ["可见表面均为 (0.362, 0.742, −0.565)"], over: null });
+  });
+
+  it("vec3 有负数：中灰为 0；负得不到 5% 的仍当颜色", () => {
+    const { paint, text, at } = draw("vec3", [[0.5, 0, -0.5], [0, 0.25, 0], [NaN, 0, 0]]);
+    expect(paint).toEqual({ mode: "signed", a: 0.5, b: 0 });
+    expect(paintUniform(paint)).toEqual([6, 0.5, 0]);
+    expect(text).toEqual(["中灰为 0，满幅 ±0.5"]);
+    expect([at(0), at(1), at(2)]).toEqual([[255, 128, 0], [128, 191, 128], [255, 0, 255]]);
+    expect(draw("vec3", [[1, 0.5, -0.04], [0, 0, 0]])).toMatchObject({ paint: { mode: "color" }, text: [] });
+    expect(draw("vec4", [[1, 0.5, -1], [0, 0, 0]])).toMatchObject({ paint: { mode: "color" }, text: [] });
+  });
+
+  it("中灰的比例：变大立刻跟上，变小慢慢收，负数没了也不换回去", () => {
+    const tracker = new RangeTracker("vec3", true);
+    const update = (pixels: number[][], t: number) => (tracker.update(measure(frame(pixels), "vec3"), t), tracker.paint);
+    update([[1, 0, -1], [0, 0, 0]], 0);
+    expect(update([[4, 0, 0], [0, 0, 0]], 0.1)).toEqual({ mode: "signed", a: 4, b: 0 });
+    const half = update([[1, 0, 0], [0, 0, 0]], 0.2).a;
+    expect(half).toBeGreaterThan(3);
+    expect(update([[1, 0, 0], [0, 0, 0]], 5).a).toBeCloseTo(1, 3);
+    // 模型无可见像素：不动
+    tracker.update(measure(surface(["背景"]), "vec3"), 6);
+    expect(tracker.paint.a).toBeCloseTo(1, 3);
+  });
+
+  it("平面的 vec3 不变", () => {
+    expect(paintOnce("vec3", frame([[1, 0, -1], [0, 0, 0]])).paint.mode).toBe("color");
+  });
+});
 
 group("画法", () => {
   it("float 整个画面同一个数：显示数字", () => {

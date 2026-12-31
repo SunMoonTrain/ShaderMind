@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { buildFormula } from "./graph";
 import liquidGlass from "./liquid-glass.fixture.glsl?raw";
 import { findProbe, probeTargets, rowLabel, rowProbe, type AssignRow, type ProbeTarget } from "./model";
+import { findPeek } from "./peek";
 import { buildPreviewSource, buildProbeSource, takePasses, targetLines } from "./probe";
 
 function setup(source: string) {
@@ -153,6 +154,45 @@ it("takePasses：总圈数取绝对值最大的，a 还原成 1 和 0", () => {
   const values = new Float32Array([5, 0, 0, 3, 6, 0, 0, -7, 7, 0, 0, 0]);
   expect(takePasses(values)).toBe(7);
   expect([...values]).toEqual([5, 0, 0, 1, 6, 0, 0, 0, 7, 0, 0, 0]);
+});
+
+it("takePasses：模型模式里背景不是圈数，留着", () => {
+  const values = new Float32Array([0, 0, 0, -1e6, 1, 0, 0, 7, 0, 0, 0, -3]);
+  expect(takePasses(values, true)).toBe(7);
+  expect([values[3], values[7], values[11]]).toEqual([-1e6, 1, 0]);
+});
+
+describe("模型模式的预览版", () => {
+  const source = "vec2 at() { return gl_FragCoord.xy; }\nvoid mainSurface(out vec4 fragColor, in vec3 pos, in vec3 normal, in vec2 uv) {\nfloat a = at().x;\nfor (int i = 0; i < 3; i++) { a += pos.x; }\nfragColor = vec4(a);\n}\n";
+  const target = (word: string): ProbeTarget => {
+    const out = findPeek(source, "a", source.indexOf(word));
+    if (out.kind !== "value") throw new Error(JSON.stringify(out));
+    return out.target;
+  };
+  const build = (word: string) => {
+    const out = findPeek(source, "a", source.indexOf(word));
+    if (out.kind !== "value") throw new Error("找不到");
+    return buildPreviewSource(source, out.skeleton, [target(word)], "opaque");
+  };
+
+  it("从 mainSurface 进去，写明是模型；屏幕坐标按小图的位置换算，行号不变", () => {
+    const { code, model } = build("a = at");
+    expect(model).toBe(true);
+    expect(code).toContain("mainSurface(color, sm_position, normalize(sm_normal), vUV);");
+    expect(code).toContain("return vec4((floor((gl_FragCoord.xy - sm_cell.xy) / sm_cell.zw * iResolution.xy) + 0.5), gl_FragCoord.zw).xy;");
+    expect(code.split("\n")[2]).toBe("float a = at().x; _fvR(0, a);");
+    expect(code).toContain("fragColor = clamp(color, 0.0, 1.0);");
+    expect(build("a += pos").code).toContain("-min(float(_fvN), 99999.0)");
+  });
+
+  it("平面的不带 model", () => {
+    expect(glassPreview()).not.toHaveProperty("model");
+  });
+  const glassPreview = () => {
+    const outcome = buildFormula(liquidGlass);
+    if (!outcome.ok) throw new Error("解析失败");
+    return buildPreviewSource(liquidGlass, outcome.skeleton!, [], "opaque");
+  };
 });
 
 describe("循环外的变量：生成的代码逐字锁定", () => {

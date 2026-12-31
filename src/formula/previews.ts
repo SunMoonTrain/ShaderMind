@@ -1,6 +1,6 @@
-import type { PreviewSlot, PreviewTicket, Renderer } from "../renderer";
+import type { PreviewJob, PreviewSlot, PreviewTicket, Renderer } from "../renderer";
 import { OUTPUT_KEY, probeTargets, type ProbeTarget, type Skeleton } from "./model";
-import { colorize, measure, RangeTracker, type FrameStats, type Paint, type PreviewType } from "./paint";
+import { colorize, isBackdrop, measure, RangeTracker, type FrameStats, type Paint, type PreviewType } from "./paint";
 import { Pace } from "./pace";
 import { alphaIndex, buildPreviewSource, OUTPUT_INDEX, takePasses, targetLines } from "./probe";
 
@@ -56,6 +56,8 @@ export interface PreviewFrame {
   value: number[] | null;
   /** 这一帧里循环最多转了几圈；不是循环里的量是 null */
   passes: number | null;
+  /** 画的是 3D 模型：图里有背景，说明文字也不一样 */
+  model: boolean;
 }
 
 export interface PreviewsOptions {
@@ -120,7 +122,7 @@ export class Previews {
   /** 编不出来的代码：不反复试 */
   private failed: { source: string; problem: string } | null = null;
   /** 正在用的程序：每个量的编号和类型 */
-  private program: { source: string; looped: boolean; targets: Map<string, { index: number; type: PreviewType }> } | null = null;
+  private program: { source: string; looped: boolean; model: boolean; targets: Map<string, { index: number; type: PreviewType }> } | null = null;
 
   private readonly states = new Map<string, State>();
   private batches: Batch[] = [];
@@ -259,10 +261,12 @@ export class Previews {
     const { single } = this.options;
     let targets = single ? [single] : probeTargets(skeleton);
     let looped = false;
+    let model = false;
     for (let round = 1; ; round++) {
       const code = buildPreviewSource(source, skeleton, targets, renderer.compiled?.alpha ?? "opaque");
-      const diagnostics = await renderer.compilePreview(this.slot, code.code, code.uniform, code.pass);
+      const diagnostics = await renderer.compilePreview(this.slot, code.code, code.uniform, code.pass, code.model);
       looped = code.pass !== undefined;
+      model = code.model ?? false;
       if (this.compiling !== job) return;
       // 显卡上下文丢了：恢复后重来
       if (!diagnostics) return void (this.compiling = null);
@@ -278,6 +282,7 @@ export class Previews {
     this.program = {
       source,
       looped,
+      model,
       targets: new Map([
         [OUTPUT_KEY, { index: OUTPUT_INDEX, type: "output" as const }],
         ...targets.map((target, index) => [target.key, { index, type: target.type as PreviewType }] as const),
@@ -319,7 +324,7 @@ export class Previews {
     for (const request of requests) {
       const { type } = program.targets.get(request.key)!;
       let state = this.states.get(request.key);
-      if (!state) this.states.set(request.key, (state = { tracker: new RangeTracker(type), type, drawnAt: 0, inputs: "", inFlight: 0, settling: false }));
+      if (!state) this.states.set(request.key, (state = { tracker: new RangeTracker(type, program.model), type, drawnAt: 0, inputs: "", inFlight: 0, settling: false }));
       if (state.inFlight >= MAX_SAME[roomy] || (state.drawnAt && !this.pace.due(now - state.drawnAt, !!request.focus))) continue;
       const signature = `${request.width}x${request.height} ${inputs}`;
       if (!request.redraw && state.inputs === signature && !state.settling && state.drawnAt > this.inputsChangedAt + RANGE_SETTLE_MS) continue;
@@ -329,7 +334,7 @@ export class Previews {
     const first = requests[0]?.key;
     due.sort((a, b) => Number(b.request.key === first) - Number(a.request.key === first) || a.state.drawnAt - b.state.drawnAt);
 
-    const jobs: { index: number; width: number; height: number }[] = [];
+    const jobs: PreviewJob[] = [];
     const batch: Omit<Batch, "ticket"> = { items: [], jobs: [], done: 0 };
     for (const { request, state, signature } of due) {
       if (this.tokens <= 0) break;
@@ -337,7 +342,7 @@ export class Previews {
       const { index } = program.targets.get(request.key)!;
       batch.jobs.push(jobs.length);
       batch.items.push({ key: request.key, state, width: w, height: h, value: !!request.value });
-      jobs.push({ index, width: w, height: h });
+      jobs.push({ index, width: w, height: h, ...(state.type === "output" ? { output: true } : {}) });
       if (request.value && state.type === "vec4") jobs.push({ index: alphaIndex(index), width: w, height: h });
       this.tokens -= Math.max(w * h, MIN_COST);
       state.drawnAt = now;
@@ -364,7 +369,8 @@ export class Previews {
         batch.done++;
         item.state.inFlight--;
         const { tracker, type } = item.state;
-        const passes = this.program?.looped ? takePasses(values) : null;
+        const model = this.program?.model ?? false;
+        const passes = this.program?.looped ? takePasses(values, model) : null;
         const stats = measure(values, type);
         let value: number[] | null = null;
         let image: ImageData | null = null;
@@ -381,7 +387,7 @@ export class Previews {
           image = new ImageData(item.width, item.height);
           colorize(values, item.width, item.height, type, tracker.paint, image.data);
         }
-        this.options.onFrame({ key: item.key, type, stats, paint: tracker.paint, image, value, passes });
+        this.options.onFrame({ key: item.key, type, stats, paint: tracker.paint, image, value, passes, model });
       }
       for (const { state } of batch.items.slice(batch.done)) state.inFlight--;
       this.batches.shift();
@@ -397,7 +403,7 @@ function moved(from: Paint, to: Paint): boolean {
 
 /** 第一个走到了的像素从哪开始；没有是 -1 */
 function firstReached(values: Float32Array): number {
-  for (let i = 0; i < values.length; i += 4) if (values[i + 3] !== 0) return i;
+  for (let i = 0; i < values.length; i += 4) if (values[i + 3] !== 0 && !isBackdrop(values[i + 3])) return i;
   return -1;
 }
 

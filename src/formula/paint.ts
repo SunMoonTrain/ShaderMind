@@ -3,6 +3,8 @@
  * 大预览的探针在着色器里画，两边用同一个 Paint。规则见技术方案「节点预览」。
  */
 
+import { BACKDROP_LIMIT, BACKGROUND } from "../model/painter";
+
 /** 能画的类型。output 是原画面，不上色 */
 export type PreviewType = "float" | "vec2" | "vec3" | "vec4" | "output";
 
@@ -20,6 +22,8 @@ export const POSITIVE_COLOR: [number, number, number] = [1, 0.55, 0.1];
 /** 尺度用的分位数，免得被个别极端值带偏 */
 const LOW_QUANTILE = 0.02;
 const HIGH_QUANTILE = 0.98;
+/** 模型模式的 vec3：有分量比「最大绝对值的这么多倍」还负，就换成中灰为 0 的画法 */
+const SIGNED_SHARE = 0.05;
 /** 相差不到这么多（相对值）算同一个数、算没有负数：normalize 之类的结果在最后几位上会抖 */
 const SAME = 2e-6;
 /** 范围变小时慢慢收：每过这么多秒，剩下的差距变成 1/e。大约 1 秒收完 */
@@ -27,6 +31,7 @@ const SHRINK_SECONDS = 0.35;
 
 /** 一帧数值的统计。只看走到了、而且不是 NaN 和无穷大的像素 */
 export interface FrameStats {
+  /** 一共多少像素；模型模式只算模型盖住的，一个也没有时是 0 */
   pixels: number;
   /** 走到了的像素（NaN 也算走到了） */
   reached: number;
@@ -41,9 +46,9 @@ export interface FrameStats {
   longest: number;
 }
 
-/** 怎么上色。a、b：gray 是黑和白对应的值；diverging 的 a 是满色的绝对值；positive 是两个分量的满值；direction 的 a 是满亮度的长度 */
+/** 怎么上色。a、b：gray 是黑和白对应的值；diverging 的 a 是满色的绝对值；positive 是两个分量的满值；direction 的 a 是满亮度的长度；signed 的 a 是黑、白对应的绝对值，中灰为 0 */
 export interface Paint {
-  mode: "number" | "gray" | "diverging" | "positive" | "direction" | "color";
+  mode: "number" | "gray" | "diverging" | "positive" | "direction" | "color" | "signed";
   a: number;
   b: number;
 }
@@ -80,9 +85,12 @@ function lengthOf(x: number, y: number): number {
 
 let scratch = new Float32Array(0);
 
-/** values：RGBA 浮点像素，a 不为 0 表示走到了 */
+/** 模型模式里模型没盖住的像素。别的地方 a 是 1（走到了）或 0（没走到） */
+export const isBackdrop = (alpha: number): boolean => alpha < BACKDROP_LIMIT;
+
+/** values：RGBA 浮点像素，a 不为 0 表示走到了；背景（见 isBackdrop）不算 */
 export function measure(values: Float32Array, type: PreviewType): FrameStats {
-  const pixels = values.length / 4;
+  let pixels = values.length / 4;
   const size = type === "float" ? 1 : type === "vec2" ? 2 : 3;
   const min = Array<number>(size).fill(Infinity);
   const max = Array<number>(size).fill(-Infinity);
@@ -92,6 +100,10 @@ export function measure(values: Float32Array, type: PreviewType): FrameStats {
   let longest = 0;
   for (let p = 0; p < values.length; p += 4) {
     if (values[p + 3] === 0) continue;
+    if (isBackdrop(values[p + 3])) {
+      pixels--;
+      continue;
+    }
     reached++;
     let ok = true;
     for (let c = 0; c < size; c++) if (!Number.isFinite(values[p + c])) ok = false;
@@ -120,6 +132,7 @@ export function isSame(stats: FrameStats): boolean {
 /**
  * 一个量的画法和范围，随着一帧帧的数值更新。画法只往一个方向换（数字 → 图，没有负数 → 有负数），改了代码才重来：
  * 不然动画里会一会儿红绿一会儿彩虹。范围变大立刻跟上，变小慢慢收。
+ * model：模型模式。这时 vec3 有负数的话换成中灰为 0 的画法，不然 pos、normal 大半是黑的。
  */
 export class RangeTracker {
   paint: Paint;
@@ -128,14 +141,25 @@ export class RangeTracker {
   private highest = -Infinity;
   private lastTime: number | null = null;
 
-  constructor(private readonly type: PreviewType) {
+  constructor(
+    private readonly type: PreviewType,
+    private readonly model = false,
+  ) {
     this.paint = { mode: type === "float" || type === "vec2" ? "number" : "color", a: 0, b: 1 };
   }
 
   /** seconds：现在的时刻（秒），只用来算离上次多久 */
   update(stats: FrameStats, seconds: number): void {
-    if (this.paint.mode === "color" || !stats.finite) return;
+    if (!stats.finite) return;
     const same = isSame(stats);
+    if (this.paint.mode === "color") {
+      const scale = magnitude(stats);
+      if (!this.model || this.type !== "vec3" || Math.min(...stats.min) >= -SIGNED_SHARE * scale) return;
+      this.paint = { mode: "signed", a: scale, b: 0 };
+      this.drawn = true;
+      this.lastTime = seconds;
+      return;
+    }
     // 按大多数像素的大小算：被个别极端值带大的话，真的负数会被当成误差
     const typical = Math.max(Math.abs(stats.low), Math.abs(stats.high));
     const slack = (typical || magnitude(stats)) * SAME;
@@ -161,6 +185,7 @@ export class RangeTracker {
 
   /** 只看这一帧的话该怎么画 */
   private targetOf(stats: FrameStats): Paint {
+    if (this.type === "vec3") return { mode: "signed", a: magnitude(stats), b: 0 };
     if (this.type === "vec2") {
       if (this.lowest < 0) return { mode: "direction", a: stats.longest, b: 0 };
       return { mode: "positive", a: Math.max(stats.max[0], 1), b: Math.max(stats.max[1], 1) };
@@ -195,10 +220,14 @@ export function colorize(values: Float32Array, width: number, height: number, ty
         [red, green, blue] = [unit(v), unit(w), unit(values[p + 2])];
       } else if (values[p + 3] === 0) {
         red = green = blue = stripe(x, y);
-      } else if (!Number.isFinite(v) || (type !== "float" && !Number.isFinite(w)) || (mode === "color" && !Number.isFinite(values[p + 2]))) {
+      } else if (isBackdrop(values[p + 3])) {
+        [red, green, blue] = BACKGROUND;
+      } else if (!Number.isFinite(v) || (type !== "float" && !Number.isFinite(w)) || ((mode === "color" || mode === "signed") && !Number.isFinite(values[p + 2]))) {
         [red, green, blue] = BAD_COLOR;
       } else if (mode === "color") {
         [red, green, blue] = [unit(v), unit(w), unit(values[p + 2])];
+      } else if (mode === "signed") {
+        [red, green, blue] = [unit(0.5 + (0.5 * v) / a), unit(0.5 + (0.5 * w) / a), unit(0.5 + (0.5 * values[p + 2]) / a)];
       } else if (mode === "number") {
         [red, green, blue] = NUMBER_COLOR;
       } else if (mode === "gray") {
@@ -242,7 +271,7 @@ export function zeroPosition(stats: FrameStats, paint: Paint): number | null {
 
 // ---------------------------------------------------------------- 大预览（着色器）
 
-const PAINT_CODES: Record<Paint["mode"], number> = { number: 0, gray: 1, diverging: 2, positive: 3, direction: 4, color: 5 };
+const PAINT_CODES: Record<Paint["mode"], number> = { number: 0, gray: 1, diverging: 2, positive: 3, direction: 4, color: 5, signed: 6 };
 
 /** 传给 paintSource 里那个 uniform 的三个数 */
 export const paintUniform = (paint: Paint): [number, number, number] => [PAINT_CODES[paint.mode], paint.a, paint.b];
@@ -254,9 +283,9 @@ const rgb = (color: number[]) => `vec3(${color.map(glsl).join(", ")})`;
  * 大预览的探针：和 colorize 同一套画法。value 是记下的值（a 为 0 表示没走到），uniform 是 paintUniform，结果写进 out。
  * 局部变量都带 prefix，免得撞上用户代码里的宏。
  *
- * vec2 长度为 0 时 atan(0, 0) 没有定义，先单独画成黑色。
+ * vec2 长度为 0 时 atan(0, 0) 没有定义，先单独画成黑色。model：模型模式，vec3 可能换成 signed 的画法。
  */
-export function paintSource(type: PreviewType, prefix: string, value: string, uniform: string, out: string): string {
+export function paintSource(type: PreviewType, prefix: string, value: string, uniform: string, out: string, model = false): string {
   const [v, m, a, b, c] = ["v", "m", "a", "b", "c"].map((name) => `${prefix}_${name}`);
   const parts = type === "float" ? "x" : type === "vec2" ? "xy" : "xyz";
   const bad = [...parts].map((part) => `(floatBitsToUint(${v}.${part}) & 0x7f800000u) == 0x7f800000u`).join(" || ");
@@ -274,6 +303,7 @@ export function paintSource(type: PreviewType, prefix: string, value: string, un
     );
   } else {
     byMode[0] = `${c} = clamp(${v}.xyz, 0.0, 1.0);`;
+    if (model && type === "vec3") byMode[0] = `${c} = clamp(${m} > 5.5 ? 0.5 + 0.5 * ${v}.xyz / ${a} : ${v}.xyz, 0.0, 1.0);`;
   }
   return [
     `vec4 ${v} = ${value};`,
@@ -309,11 +339,26 @@ export function sameText(stats: FrameStats, paint: Paint): string | null {
   return paint.mode === "number" && stats.finite > 0 ? formatValue(stats.max) : null;
 }
 
+/** 图上面叠的字：没走到，或者整幅同一个数时的数字；没有是 null。model：模型模式 */
+export function overlayText(stats: FrameStats, paint: Paint, model: boolean): string | null {
+  if (stats.reached) return sameText(stats, paint);
+  if (!model) return "没走到";
+  return stats.pixels ? NOT_EXECUTED : null;
+}
+
+/** 模型模式的灰标签、图上面写的：模型看得见，但没有像素走到 */
+export const NOT_EXECUTED = "未执行";
+
 const coverage = (share: string) => `执行到该语句的像素：${share}`;
+const percentOf = ({ reached, pixels }: FrameStats) => {
+  const percent = (reached / pixels) * 100;
+  return percent < 1 ? "不足 1%" : `${Math.min(Math.round(percent), 99)}%`;
+};
 
 /** describe 的几行最长能有多长，一行一条：双击变量的悬浮窗按它留宽度，数值变了窗口不变宽、图不挪 */
-export function longestRange(type: PreviewType): string {
+export function longestRange(type: PreviewType, model = false): string {
   const range = `范围 ${longestValue(1)} 到 ${longestValue(1)}`;
+  if (model) return [...(type === "float" ? [range, `已执行的可见表面均为 ${longestValue(1)}`] : type === "vec2" ? [`x ${range}`] : type === "vec3" ? [signedLine("−1.23e−10"), "可见表面均为 (−0.123, −0.123, −0.123)"] : []), coverage("不足 1%")].join("\n");
   return [...(type === "float" ? [range] : type === "vec2" ? [`x ${range}`] : []), coverage("不足 1%")].join("\n");
 }
 
@@ -329,9 +374,27 @@ export function describe(stats: FrameStats, type: PreviewType): string[] {
     else if (type === "float") lines.push(range(0));
     else lines.push(`x ${range(0)}`, `y ${range(1)}`);
   }
-  if (stats.reached < stats.pixels) {
-    const percent = (stats.reached / stats.pixels) * 100;
-    lines.push(coverage(percent < 1 ? "不足 1%" : `${Math.min(Math.round(percent), 99)}%`));
+  if (stats.reached < stats.pixels) lines.push(coverage(percentOf(stats)));
+  return lines;
+}
+
+const signedLine = (scale: string) => `中灰为 0，满幅 ±${scale}`;
+
+/** 模型模式的说明。图里只有离相机最近的表面，所以只说「可见表面」；执行到的占多少，按模型盖住的像素算 */
+export function describeSurface(stats: FrameStats, type: PreviewType, paint: Paint): string[] {
+  if (type === "output") return [];
+  if (!stats.pixels) return ["模型无可见像素"];
+  if (!stats.reached) return ["可见表面未执行"];
+  const lines: string[] = [];
+  const partial = stats.reached < stats.pixels;
+  const range = (c: number) => `范围 ${formatNumber(stats.min[c])} 到 ${formatNumber(stats.max[c])}`;
+  if (type !== "vec4") {
+    if (!stats.finite) lines.push("全是 NaN 或无穷大");
+    else if (isSame(stats)) lines.push(`${partial ? "已执行的可见表面" : "可见表面"}均为 ${formatValue(stats.max)}`);
+    else if (type === "float") lines.push(range(0));
+    else if (type === "vec2") lines.push(`x ${range(0)}`, `y ${range(1)}`);
+    else if (paint.mode === "signed") lines.push(signedLine(formatNumber(paint.a)));
   }
+  if (partial) lines.push(coverage(percentOf(stats)));
   return lines;
 }

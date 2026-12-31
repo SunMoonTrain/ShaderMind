@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FRAGMENT_HEADER, HEADER_LINES, SURFACE_HEADER, buildFragmentSource, headerLines, modelOnly, shaderMode } from "./glsl";
+import { FRAGMENT_HEADER, HEADER_LINES, MODEL_MODE, SURFACE_HEADER, buildFragmentSource, entryOf, headerLines, modelOnly, shaderMode } from "./glsl";
 
 describe("拼完整的片段着色器", () => {
   const user = "void mainImage(out vec4 fragColor, in vec2 fragCoord) { fragColor = vec4(1.0, 0.0, 0.0, 0.5); }";
@@ -59,6 +59,19 @@ describe("mainSurface", () => {
     expect(modelOnly(half)).toBe(true);
     expect(modelOnly(`${image}\n${surface}`)).toBe(false);
     expect(modelOnly(image)).toBe(false);
+  });
+
+  it("公式视图生成的代码自带 main()：照样用模型的头部，要的输入不多占行数", () => {
+    const code = `${surface}\nvoid main() {}\n`;
+    const source = buildFragmentSource(code, "opaque", MODEL_MODE);
+    expect(source.endsWith(`\n${code}`)).toBe(true);
+    expect(source.split("\n").length - code.split("\n").length).toBe(headerLines(MODEL_MODE));
+    expect(source).toMatch(/in vec3 sm_normal;.*sm_cell/);
+    expect(buildFragmentSource(surface)).not.toContain("sm_cell");
+  });
+
+  it("从哪个函数开始看", () => {
+    expect([surface, image, `${image}\n${surface}`, "void mainSurface"].map(entryOf)).toEqual(["mainSurface", "mainImage", "mainImage", "mainImage"]);
   });
 
   it("课程模式不支持：当作没有入口", () => {

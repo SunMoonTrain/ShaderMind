@@ -25,6 +25,9 @@ export interface PeekWord {
   dismiss(): void;
 }
 
+/** 在这个东西上操作时悬浮窗不关：画面是 3D 模型时的预览画布和模型下拉框 */
+export type PeekStays = (target: Node) => boolean;
+
 /** 往 host 里画内容，返回拆掉它的函数 */
 export type PeekProvider = (host: HTMLElement, word: PeekWord) => () => void;
 
@@ -75,7 +78,7 @@ export function peekWordAt(state: EditorView["state"], pos: number): { name: str
   return { name, from: line.from + from, to: line.from + to };
 }
 
-export function variablePeek(provider: PeekProvider): Extension {
+export function variablePeek(provider: PeekProvider, stays: PeekStays = () => false): Extension {
   const open = (view: EditorView, word: { name: string; from: number; to: number }) => {
     const create = (): ReturnType<Tooltip["create"]> => {
       const dom = document.createElement("div");
@@ -116,13 +119,24 @@ export function variablePeek(provider: PeekProvider): Extension {
       // 编辑器里的点击会动光标，自然就关了；别的按钮很多不抢焦点，要另外管
       const outside = (event: PointerEvent) => {
         const target = event.target as Node;
-        if (!dom.contains(target) && !view.contentDOM.contains(target)) view.dispatch({ effects: closePeek.of(null) });
+        if (!dom.contains(target) && !view.contentDOM.contains(target) && !stays(target)) view.dispatch({ effects: closePeek.of(null) });
       };
       document.addEventListener("pointerdown", outside, true);
+      // 在画布上转模型，编辑器不失去焦点；下拉框要焦点才打得开，选完再还回来
+      const hold = (event: MouseEvent) => {
+        if (stays(event.target as Node) && !(event.target instanceof HTMLSelectElement)) event.preventDefault();
+      };
+      const giveBack = (event: Event) => {
+        if (stays(event.target as Node)) view.focus();
+      };
+      document.addEventListener("mousedown", hold, true);
+      document.addEventListener("change", giveBack);
       return {
         dom,
         destroy: () => {
           document.removeEventListener("pointerdown", outside, true);
+          document.removeEventListener("mousedown", hold, true);
+          document.removeEventListener("change", giveBack);
           resized.disconnect();
           stop();
         },
@@ -147,7 +161,8 @@ export function variablePeek(provider: PeekProvider): Extension {
         // 切到别的程序再回来，还留着
         if (!document.hasFocus()) return false;
         setTimeout(() => {
-          if (peekShown(view.state) && !view.hasFocus) view.dispatch({ effects: closePeek.of(null) });
+          const focused = document.activeElement;
+          if (peekShown(view.state) && !view.hasFocus && !(focused && stays(focused))) view.dispatch({ effects: closePeek.of(null) });
         });
         return false;
       },

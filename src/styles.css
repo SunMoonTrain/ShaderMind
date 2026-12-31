@@ -2140,6 +2140,8 @@ button.sb-item:hover { background: var(--bg-hover); color: var(--text-primary); 
 .sm-peek-range { line-height: 1.5; font-variant-numeric: tabular-nums; }
 /* 看不见的几行，把宽度撑到最长时的样子：数值位数变了，窗口不变宽、图不挪 */
 .sm-peek-range::before { content: attr(data-longest); display: block; height: 0; overflow: hidden; visibility: hidden; white-space: pre; }
+/* 模型模式的说明长短差得多：宽度只看上面那一行，放不下就折行 */
+.sm-peek-range.model > div { width: 0; min-width: 100%; }
 .sm-peek .sm-info { margin-top: var(--space-6); padding: var(--space-6) var(--space-8) var(--space-8); border-top: 1px solid var(--border); }
 .sm-sig { font-size: var(--fs-body); line-height: 1.55; color: var(--text-primary); white-space: pre-wrap; }
 .sm-tok-fn { color: var(--syn-function); }

@@ -1,6 +1,6 @@
 import { definesMain } from "../glsl";
 import { versionLabel, type AssignRow, type LoopBody, type ProbeSite, type ProbeTarget, type Skeleton } from "./model";
-import { assignedBase, assignmentParts, builtinVariables, isProbeType, parseShader, SkeletonBuilder, statementEnd, type ParsedShader } from "./skeleton";
+import { assignedBase, assignmentParts, builtinVariables, findEntry, isProbeType, parseShader, SkeletonBuilder, statementEnd, type ParsedShader } from "./skeleton";
 import type { Node } from "./tex";
 
 /**
@@ -37,7 +37,7 @@ interface Context {
   hoist: Node | null;
 }
 
-const IN_FUNCTION = "只能看 mainImage 里的变量：函数可能被调用好几次，不知道该看哪一次";
+const inFunction = (entry: string) => `只能看 ${entry} 里的变量：函数可能被调用好几次，不知道该看哪一次`;
 const IN_LOOP_HEAD = "位于循环头，请双击循环体内的变量";
 const NO_VALUE = "这里只是声明，还没有赋值";
 const NO_SITE = "写在条件或 return 里的赋值看不了";
@@ -58,7 +58,7 @@ function walk(node: unknown, visit: (node: Node, path: Node[]) => boolean, path:
 
 class Finder {
   private readonly globals = new Map<string, Variable>();
-  private readonly builtins = builtinVariables();
+  private readonly builtins: Map<string, string>;
   private scopes: Map<string, Variable>[] = [];
   /** 正在找的地方在哪个循环体里，最内层的那个 */
   private loopBody: LoopBody | null = null;
@@ -70,7 +70,8 @@ class Finder {
     private readonly name: string,
     private readonly pos: number,
   ) {
-    this.skeleton = new SkeletonBuilder(parsed.text, parsed.macros).build(parsed.program)!;
+    this.builtins = builtinVariables(parsed.entry);
+    this.skeleton = new SkeletonBuilder(parsed.text, parsed.macros, parsed.entry).build(parsed.program)!;
     for (const node of parsed.program) {
       if (node.type !== "declaration_statement" || node.declaration.type !== "declarator_list") continue;
       const fixed = /"(const|uniform)"/.test(JSON.stringify(node.declaration.specified_type.qualifiers ?? []));
@@ -82,7 +83,8 @@ class Finder {
     for (const node of this.parsed.program) {
       if (!contains(node, this.pos)) continue;
       if (node === this.main) return this.inMain();
-      if (node.type === "function") return this.declaredIn(node) ? this.blocked(this.localOf(node), IN_FUNCTION) : this.global(IN_FUNCTION);
+      const reason = inFunction(this.parsed.entry);
+      if (node.type === "function") return this.declaredIn(node) ? this.blocked(this.localOf(node), reason) : this.global(reason);
       return this.global(null);
     }
     return { kind: "none" };
@@ -160,7 +162,7 @@ class Finder {
     const variable = this.resolve();
     if (!variable) return { kind: "none" };
     if (!variable.fixed && mutableReason) return this.blocked(variable, mutableReason);
-    const when = variable.at === null ? "内建输入现在的值" : variable.fixed ? "常量，到处都是这个值" : "mainImage 开始时的值";
+    const when = variable.at === null ? "内建输入现在的值" : variable.fixed ? "常量，到处都是这个值" : `${this.parsed.entry} 开始时的值`;
     return this.value(variable, { at: this.skeleton.bodyFrom, wrapFrom: null }, when);
   }
 
@@ -311,8 +313,8 @@ export function findPeek(source: string, name: string, pos: number): PeekOutcome
   if (!result.ok) return { kind: "blocked", info: null, reason: `代码有语法错误${result.line ? `（第 ${result.line} 行）` : ""}，改好以后再双击` };
   const { parsed } = result;
   if (!parsed) return { kind: "none" };
-  const main = parsed.program.find((node) => node.type === "function" && node.prototype.header.name.identifier === "mainImage");
-  if (!main) return { kind: "blocked", info: null, reason: definesMain(source) ? "写的是 main()，只能看 mainImage 里的变量" : "没有 mainImage，画不出来" };
+  const main = findEntry(parsed.program, parsed.entry);
+  if (!main) return { kind: "blocked", info: null, reason: definesMain(source) ? "写的是 main()，只能看 mainImage 里的变量" : `没有 ${parsed.entry}，画不出来` };
   try {
     return new Finder(parsed, main, name, pos).find();
   } catch (err) {

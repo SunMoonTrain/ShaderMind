@@ -32,8 +32,10 @@ class StubRenderer {
   isContextLost = () => this.lost;
   getTime = () => 1;
   previewInputs = () => this.inputs;
-  async compilePreview(slot: PreviewSlot, code: string) {
+  readonly models: (boolean | undefined)[] = [];
+  async compilePreview(slot: PreviewSlot, code: string, _index: string, _pass?: string, model?: boolean) {
     this.slots.push(slot);
+    this.models.push(model);
     this.codes.push(code);
     if (this.broken && code.includes(this.broken.text)) return [{ severity: "error", line: this.broken.line, message: "坏了", raw: "" }];
     this.ready = true;
@@ -289,6 +291,40 @@ describe("画哪些、多久画一次", () => {
     await run(700);
     expect(other.codes).toHaveLength(1);
     expect(other.drawn.length).toBeGreaterThan(0);
+  });
+});
+
+describe("模型模式", () => {
+  const MODEL = "void mainSurface(out vec4 fragColor, in vec3 pos, in vec3 normal, in vec2 uv) {\nfloat k = 32.0;\nfor (int i = 0; i < 8; i++) { k += pos.x; }\nfragColor = vec4(k);\n}\n";
+  const start = (word: string, value = false) => {
+    const out = findPeek(MODEL, "k", MODEL.indexOf(word));
+    if (out.kind !== "value") throw new Error("找不到");
+    const all = setup([{ key: out.target.key, width: 40, height: 40, value }], out.target);
+    all.previews.setSource({ source: MODEL, skeleton: out.skeleton });
+    return all;
+  };
+
+  it("写明是模型再编译；全是背景时没有像素，也没有值", async () => {
+    const { renderer, frames } = start("k = 32", true);
+    renderer.alpha = -1e6;
+    await run(200);
+    expect(renderer.models).toEqual([true]);
+    expect(frames[0]).toMatchObject({ model: true, value: null, stats: { pixels: 0, reached: 0 } });
+    renderer.alpha = 1;
+    renderer.inputs = "2";
+    await run(200);
+    expect(frames.at(-1)!.value).toEqual([1]);
+  });
+
+  it("背景不算圈数", async () => {
+    const { renderer, frames } = start("k += pos");
+    renderer.alpha = -1e6;
+    await run(200);
+    expect(frames[0]).toMatchObject({ passes: 0, stats: { pixels: 0 } });
+    renderer.alpha = 8;
+    renderer.inputs = "2";
+    await run(200);
+    expect(frames.at(-1)).toMatchObject({ passes: 8 });
   });
 });
 

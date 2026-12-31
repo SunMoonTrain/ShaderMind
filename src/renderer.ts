@@ -1,4 +1,5 @@
 import {
+  MODEL_MODE,
   MODEL_VERTEX_SHADER,
   VERTEX_SHADER,
   buildFragmentSource,
@@ -11,7 +12,7 @@ import {
 } from "./glsl";
 import { KNOB_UNIFORM } from "./knob";
 import { DEFAULT_VIEW, cameraPosition, viewProjection, type ModelView } from "./model/orbit";
-import { ModelPainter } from "./model/painter";
+import { BACKGROUND, ModelPainter } from "./model/painter";
 
 export type WrapMode = "repeat" | "clamp";
 export type FilterMode = "linear" | "nearest";
@@ -52,10 +53,13 @@ interface Uniforms {
   iDate: WebGLUniformLocation | null;
   iSampleRate: WebGLUniformLocation | null;
   iChannel: (WebGLUniformLocation | null)[];
-  /** 下面三个只有代码里出现 mainSurface 时才有 */
+  /** 从这里起只有代码里出现 mainSurface 时才有 */
   iCameraPos: WebGLUniformLocation | null;
   iLightDir: WebGLUniformLocation | null;
   viewProjection: WebGLUniformLocation | null;
+  /** 只有模型的小图有，见 glsl.ts 的 GENERATED_INPUTS */
+  cell: WebGLUniformLocation | null;
+  backdrop: WebGLUniformLocation | null;
 }
 
 interface LinkedProgram {
@@ -81,6 +85,8 @@ interface ProgramSource {
   alpha: AlphaMode;
   /** 公式视图在代码里加的 uniform 叫什么：探针是配色（vec3），节点预览是「画第几个」（int） */
   extra?: string;
+  /** 模型模式的探针：代码自带 main()，看代码会当成平面，所以由用户原来的代码判定，记在这里 */
+  model?: boolean;
 }
 
 interface RenderOptions {
@@ -107,17 +113,21 @@ interface PreviewState {
   texture: WebGLTexture | null;
   framebuffer: WebGLFramebuffer | null;
   size: [number, number];
+  /** 画模型才有的深度缓冲，和纹理一样大 */
+  depth: WebGLRenderbuffer | null;
   /** 用完了、下一批还能用的读回缓冲 */
   buffers: WebGLBuffer[];
 }
 
-const newPreviewState = (generation = 0): PreviewState => ({ program: null, pass: null, generation, texture: null, framebuffer: null, size: [0, 0], buffers: [] });
+const newPreviewState = (generation = 0): PreviewState => ({ program: null, pass: null, generation, texture: null, framebuffer: null, size: [0, 0], depth: null, buffers: [] });
 
 /** 节点预览要画的一张小图：画第几个量，多大 */
 export interface PreviewJob {
   index: number;
   width: number;
   height: number;
+  /** 画的是原画面（不是某个量） */
+  output?: boolean;
 }
 
 /** 已经画了、像素还在从显卡往回传的一批小图 */
@@ -261,7 +271,7 @@ export class Renderer {
   constructor(
     private readonly canvas: HTMLCanvasElement,
     clock?: Clock,
-    private readonly models = true,
+    readonly models = true,
   ) {
     this.clock = clock ?? new Clock();
     // 建不了时浏览器会说原因（比如显卡重置过以后这一页不让再用 WebGL），写进报错
@@ -356,7 +366,7 @@ export class Renderer {
     // 内置顶点着色器编不过，或者又丢了：提示留着
     if (!this.vertexShader) return;
     const user = this.programSource && this.link(this.programSource.source, this.programSource.alpha);
-    const probe = this.probeSource && this.link(this.probeSource.source, this.probeSource.alpha, this.probeSource.extra);
+    const probe = this.probeSource && this.link(this.probeSource.source, this.probeSource.alpha, this.probeSource.extra, this.probeSource.model);
     // 编到一半又丢了：记下的代码留着，等下一次恢复
     if (this.gl.isContextLost()) return;
     if (user && !Array.isArray(user)) this.program = user;
@@ -473,26 +483,26 @@ export class Renderer {
 
   /**
    * 在后台编译探针版代码，编好就让预览显示它；用户的 program 不动，编好之前显示的内容不变。编不过返回诊断，显示的内容也不变。
-   * paintUniform：代码里管配色的 uniform 叫什么，值由 setProbePaint 给。
+   * paintUniform：代码里管配色的 uniform 叫什么，值由 setProbePaint 给。model：用户的代码是模型模式。
    * 编完之前又编过别的探针、clearProbe 过，或者渲染器拆了，返回 null，调用方什么也别做。
    * 显卡上下文丢了时先记下、返回空数组，恢复后再编（编不过就不显示探针）。
    */
-  async compileProbe(probeSource: string, paintUniform?: string): Promise<ShaderDiagnostic[] | null> {
+  async compileProbe(probeSource: string, paintUniform?: string, model = false): Promise<ShaderDiagnostic[] | null> {
     const generation = ++this.probeGeneration;
     const epoch = this.contextEpoch;
     const alpha = this.alphaMode;
-    const pending = this.startLink(probeSource, alpha);
+    const pending = this.startLink(probeSource, alpha, model);
     if (pending && !(await this.whenLinked(pending, () => generation === this.probeGeneration && epoch === this.contextEpoch))) {
       if (generation !== this.probeGeneration || this.disposed) return null;
       // 编到一半上下文丢了：重来一遍，还没恢复的话就只记下代码
-      return this.compileProbe(probeSource, paintUniform);
+      return this.compileProbe(probeSource, paintUniform, model);
     }
     const linked = pending && this.finishLink(pending, paintUniform);
     if (Array.isArray(linked)) return linked;
     this.clearProbe();
     // linked 为 null 是上下文丢了：只记下代码
     this.probe = linked;
-    this.probeSource = { source: probeSource, alpha, extra: paintUniform };
+    this.probeSource = { source: probeSource, alpha, extra: paintUniform, model };
     return [];
   }
 
@@ -545,19 +555,19 @@ export class Renderer {
   }
 
   /** 编译、链接一份用户代码。编不过返回诊断；显卡上下文丢了（之前就丢了，或者编到一半丢了）返回 null */
-  private link(userSource: string, alpha: AlphaMode, extra?: string): LinkedProgram | ShaderDiagnostic[] | null {
-    const pending = this.startLink(userSource, alpha);
+  private link(userSource: string, alpha: AlphaMode, extra?: string, model = false): LinkedProgram | ShaderDiagnostic[] | null {
+    const pending = this.startLink(userSource, alpha, model);
     return pending && this.finishLink(pending, extra);
   }
 
   /**
    * 发起编译和链接，不等结果：中间不查任何状态，开着 KHR_parallel_shader_compile 时驱动就能在后台编。
-   * 显卡上下文丢了返回 null。
+   * 显卡上下文丢了返回 null。model：一定画成模型，不看代码（公式视图生成的代码，见 ProgramSource.model）。
    */
-  private startLink(userSource: string, alpha: AlphaMode): PendingLink | null {
+  private startLink(userSource: string, alpha: AlphaMode, model = false): PendingLink | null {
     const gl = this.gl;
     if (!this.vertexShader || gl.isContextLost()) return null;
-    const mode = shaderMode(userSource, this.models);
+    const mode = model ? MODEL_MODE : shaderMode(userSource, this.models);
     const vertexShader = mode.model ? this.modelVertices() : this.vertexShader;
     if (!vertexShader) return null;
     const stage = gl.createShader(gl.FRAGMENT_SHADER);
@@ -639,6 +649,8 @@ export class Renderer {
       iCameraPos: mode.surface ? gl.getUniformLocation(program, "iCameraPos") : null,
       iLightDir: mode.surface ? gl.getUniformLocation(program, "iLightDir") : null,
       viewProjection: mode.model ? gl.getUniformLocation(program, "sm_viewProjection") : null,
+      cell: mode.model ? gl.getUniformLocation(program, "sm_cell") : null,
+      backdrop: mode.model ? gl.getUniformLocation(program, "sm_backdrop") : null,
     };
     return { program, uniforms, model: mode.model, extra: extra ? gl.getUniformLocation(program, extra) : null };
   }
@@ -667,11 +679,11 @@ export class Renderer {
 
   /**
    * 在后台编译节点预览用的代码（见 formula/probe.ts 的 buildPreviewSource），编好就换上。返回诊断，空的是成功；
-   * 编完之前又发起一次、clearPreview 过或者显卡上下文丢了，返回 null。passUniform：选看循环第几圈的 uniform
+   * 编完之前又发起一次、clearPreview 过或者显卡上下文丢了，返回 null。passUniform：选看循环第几圈的 uniform。model：用户的代码是模型模式
    */
-  async compilePreview(slot: PreviewSlot, source: string, indexUniform: string, passUniform?: string): Promise<ShaderDiagnostic[] | null> {
+  async compilePreview(slot: PreviewSlot, source: string, indexUniform: string, passUniform?: string, model = false): Promise<ShaderDiagnostic[] | null> {
     const generation = ++this.previews[slot].generation;
-    const pending = this.startLink(source, "opaque");
+    const pending = this.startLink(source, "opaque", model);
     if (!pending || !(await this.whenLinked(pending, () => generation === this.previews[slot].generation))) return null;
     const linked = this.finishLink(pending, indexUniform);
     if (!linked || Array.isArray(linked)) return linked;
@@ -685,10 +697,11 @@ export class Renderer {
   /** 不要节点预览了：程序、纹理、缓冲都还给显卡 */
   clearPreview(slot: PreviewSlot): void {
     const gl = this.gl;
-    const { program, framebuffer, texture, buffers, generation } = this.previews[slot];
+    const { program, framebuffer, texture, depth, buffers, generation } = this.previews[slot];
     if (program) gl.deleteProgram(program.program);
     gl.deleteFramebuffer(framebuffer);
     gl.deleteTexture(texture);
+    gl.deleteRenderbuffer(depth);
     for (const buffer of buffers) gl.deleteBuffer(buffer);
     this.previews[slot] = newPreviewState(generation + 1);
   }
@@ -697,8 +710,10 @@ export class Renderer {
    * 节点预览用到的输入现在是什么样：没变就不用重画。只看代码真的用到的，不随时间变的 shader 播放时也不会白画
    */
   previewInputs(slot: PreviewSlot): string {
-    const u = this.previews[slot].program?.uniforms;
-    if (!u) return "";
+    const program = this.previews[slot].program;
+    if (!program) return "";
+    const u = program.uniforms;
+    const { shape, yaw, pitch, zoom, light } = this.view;
     const { elapsed, frameIndex, paused } = this.clock;
     return [
       this.canvas.width,
@@ -709,13 +724,14 @@ export class Renderer {
       (u.iTimeDelta || u.iFrameRate) && !paused ? elapsed : 0,
       u.iMouse ? [...this.mouse, this.mouseDown] : 0,
       u.iDate ? Date.now() : 0,
+      ...(program.model ? [shape, yaw, pitch, zoom, u.iLightDir ? light : 0] : []),
     ].join();
   }
 
   /**
    * 按大预览现在的尺寸、时间、鼠标、纹理画一批小图，发起读回，不等显卡。没编译好、画不了时返回 null。
    * 小图从上到下叠在一张浮点纹理里，一次读回：Direct3D 上一个缓冲里分几次读，后一次会等前一次读完。
-   * pass：看循环第几圈，0 是末次
+   * pass：看循环第几圈，0 是末次。代码是模型模式时，每张都是现在视角下的模型
    */
   drawPreviews(slot: PreviewSlot, jobs: PreviewJob[], pass = 0): PreviewTicket | null {
     const gl = this.gl;
@@ -724,20 +740,25 @@ export class Renderer {
     if (!program || !jobs.length || gl.isContextLost()) return null;
     const width = Math.max(...jobs.map((job) => job.width));
     const height = jobs.reduce((sum, job) => sum + job.height, 0);
-    if (!this.previewReserve(preview, width, height)) return null;
+    if (!this.previewReserve(preview, width, height, program.model)) return null;
 
     gl.bindFramebuffer(gl.FRAMEBUFFER, preview.framebuffer);
-    gl.clearColor(0, 0, 0, 0);
-    gl.clear(gl.COLOR_BUFFER_BIT);
+    if (!program.model) {
+      gl.clearColor(0, 0, 0, 0);
+      gl.clear(gl.COLOR_BUFFER_BIT);
+    }
     gl.useProgram(program.program);
     this.bindInputs(program, this.canvas.width, this.canvas.height, this.lastDt);
     if (preview.pass) gl.uniform1i(preview.pass, pass);
-    let y = 0;
-    for (const job of jobs) {
-      gl.viewport(0, y, job.width, job.height);
-      gl.uniform1i(program.extra, job.index);
-      gl.drawArrays(gl.TRIANGLES, 0, 3);
-      y += job.height;
+    if (program.model) this.drawModelCells(program, jobs);
+    else {
+      let y = 0;
+      for (const job of jobs) {
+        gl.viewport(0, y, job.width, job.height);
+        gl.uniform1i(program.extra, job.index);
+        gl.drawArrays(gl.TRIANGLES, 0, 3);
+        y += job.height;
+      }
     }
 
     const buffer = preview.buffers.pop() ?? gl.createBuffer();
@@ -751,11 +772,30 @@ export class Renderer {
     return this.previewTicket(preview, jobs, width, height, buffer, fence);
   }
 
-  /** 准备好至少这么大的浮点纹理 */
-  private previewReserve(preview: PreviewState, width: number, height: number): boolean {
+  /** 模型的小图，从下到上叠在一起 */
+  private drawModelCells({ uniforms: u, extra }: LinkedProgram, jobs: PreviewJob[]): void {
+    const gl = this.gl;
+    const blend = gl.getExtension("EXT_float_blend") !== null;
+    let y = 0;
+    const cells = jobs.map(({ width, height, output = false }) => {
+      const cell = { x: 0, y, width, height, output };
+      y += height;
+      return cell;
+    });
+    gl.uniform4f(u.backdrop, ...BACKGROUND, blend ? 0 : 1);
+    const prepare = (i: number) => {
+      gl.uniform1i(extra, jobs[i].index);
+      gl.uniform4f(u.cell, 0, cells[i].y, cells[i].width, cells[i].height);
+    };
+    this.painter ??= new ModelPainter(gl);
+    this.painter.drawCells(this.view.shape, cells, blend, prepare, this.flatVertices);
+  }
+
+  /** 准备好至少这么大的浮点纹理；画模型时再带上一样大的深度缓冲 */
+  private previewReserve(preview: PreviewState, width: number, height: number, model: boolean): boolean {
     const gl = this.gl;
     const [w, h] = preview.size;
-    if (preview.framebuffer && w >= width && h >= height) return true;
+    if (preview.framebuffer && w >= width && h >= height && (preview.depth || !model)) return true;
     if (!gl.getExtension("EXT_color_buffer_float")) return false;
     gl.deleteTexture(preview.texture);
     preview.framebuffer ??= gl.createFramebuffer();
@@ -766,6 +806,15 @@ export class Renderer {
     gl.bindTexture(gl.TEXTURE_2D, null);
     gl.bindFramebuffer(gl.FRAMEBUFFER, preview.framebuffer);
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, preview.texture, 0);
+    if (preview.depth || model) {
+      // 小的那张不能还挂着：能画的范围按最小的那个附件算
+      gl.deleteRenderbuffer(preview.depth);
+      preview.depth = gl.createRenderbuffer();
+      gl.bindRenderbuffer(gl.RENDERBUFFER, preview.depth);
+      gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, ...preview.size);
+      gl.bindRenderbuffer(gl.RENDERBUFFER, null);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, preview.depth);
+    }
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     return true;
   }

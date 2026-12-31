@@ -32,7 +32,7 @@ import { fontStack, type EditorSettings } from "../settings";
 import { glslCompletionSource, glslHover } from "./completion";
 import { bracketColors, colorSwatches, fullHeightSelection, numberScrub, wrapIndent } from "./decorations";
 import { glsl } from "./glsl-language";
-import { variablePeek, type PeekProvider } from "./peek";
+import { variablePeek, type PeekProvider, type PeekStays } from "./peek";
 import { openedSlider, valueSliders } from "./sliders";
 import { definitionNavigation } from "./definition";
 import { modelsSupported, surfaceClass } from "./shader-mode";
@@ -454,6 +454,8 @@ export interface EditorOptions {
   onCursor(info: CursorInfo): void;
   /** 双击变量弹出的悬浮窗里画什么（见 peek.ts）；不给就没有这个功能 */
   peek?: PeekProvider;
+  /** 在哪些东西上操作时悬浮窗不关 */
+  peekStays?: PeekStays;
   /** 支不支持 mainSurface；课程模式不支持 */
   models?: boolean;
 }
@@ -537,7 +539,7 @@ export function createEditor(options: EditorOptions): EditorHandle {
         glslHover,
         modelsSupported.of(options.models ?? true),
         surfaceClass,
-        options.peek ? variablePeek(options.peek) : [],
+        options.peek ? variablePeek(options.peek, options.peekStays) : [],
         numberScrub,
         definitionNavigation,
         signatureHelp,

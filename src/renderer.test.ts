@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FAIL_MARK, FakeCanvas } from "./fake-gl";
+import { DEFAULT_VIEW } from "./model/orbit";
 import { Renderer } from "./renderer";
 
 /** 一段能编译的 mainImage；名字写在注释里，看 draws 就知道画的是哪段 */
@@ -569,6 +570,91 @@ describe("模型模式", () => {
     expect(renderer.showsModel).toBe(true);
     expect(renderer.modelView).toEqual(view);
     expect(gl.misuse).toEqual([]);
+  });
+
+  describe("小图和探针", () => {
+    // 自带 main()，看代码会当成平面
+    const GENERATED = `uniform int _fvI; ${MODEL}\nvoid main() {}`;
+    const jobs = [
+      { index: 0, width: 4, height: 2 },
+      { index: -1, width: 2, height: 2, output: true },
+    ];
+
+    it("写明是模型就画模型：普通的画一遍，原画面混合着画两遍；状态都恢复，接着画平面正常", async () => {
+      const { gl, renderer } = setup();
+      renderer.compile(A);
+      expect(await renderer.compilePreview("peek", GENERATED, "_fvI", undefined, true)).toEqual([]);
+      const ticket = renderer.drawPreviews("peek", jobs)!;
+      expect(gl.modelDraws).toHaveLength(3);
+      expect(gl.modelDraws[0]).toContain("sm_cell");
+      gl.signaled = true;
+      expect(ticket.read()!.map((cell) => cell.length)).toEqual([32, 16]);
+      renderer.start();
+      nextFrame(16);
+      expect(gl.draws.at(-1)).toContain("shader-a");
+      expect(gl.misuse).toEqual([]);
+    });
+
+    it("显卡不能往浮点纹理里混合：原画面也只画一遍，由着色器混到背景上", async () => {
+      const { gl, renderer } = setup();
+      gl.floatBlend = false;
+      const sent = vi.spyOn(gl, "uniform4f");
+      await renderer.compilePreview("peek", GENERATED, "_fvI", undefined, true);
+      renderer.drawPreviews("peek", jobs);
+      expect(gl.modelDraws).toHaveLength(2);
+      const backdrop = (sent.mock.calls as [{ name: string }, ...number[]][]).find(([at]) => at.name === "sm_backdrop")!;
+      expect(backdrop.slice(1)).toEqual([0.11, 0.11, 0.12, 1]);
+    });
+
+    it("同一处先画平面、再画模型、再画更大的平面；清掉以后一个对象都不留", async () => {
+      const { gl, renderer } = setup();
+      renderer.compile(MODEL);
+      renderer.start();
+      nextFrame(16);
+      gl.signaled = true;
+      const alive = () => gl.objects.filter((object) => !object.deleted).length;
+      const before = alive();
+      const flat = "uniform int _fvI; void main() {}";
+      for (const [model, size] of [[false, 4], [true, 4], [true, 8], [false, 16]] as const) {
+        await renderer.compilePreview("graph", model ? GENERATED : flat, "_fvI", undefined, model);
+        renderer.drawPreviews("graph", [{ index: 0, width: size, height: size }])!.read();
+      }
+      renderer.clearPreview("graph");
+      expect(alive()).toBe(before);
+      expect(gl.misuse).toEqual([]);
+    });
+
+    it("暂停时换模型、视角、缩放、光：小图的输入都算变了；平面的不受影响", async () => {
+      const { renderer } = setup();
+      renderer.setPaused(true);
+      vi.spyOn(Date, "now").mockReturnValue(0);
+      const changes = [{ yaw: 1 }, { pitch: 1 }, { zoom: 2 }, { shape: "cube" }, { light: [1, 0, 0] }] as Partial<typeof renderer.modelView>[];
+      for (const model of [true, false]) {
+        await renderer.compilePreview("peek", model ? GENERATED : "void main() {}", "_fvI", undefined, model);
+        for (const change of changes) {
+          const before = renderer.previewInputs("peek");
+          renderer.setModelView({ ...renderer.modelView, ...change });
+          expect(renderer.previewInputs("peek") !== before).toBe(model);
+          renderer.setModelView({ ...DEFAULT_VIEW });
+        }
+      }
+      vi.restoreAllMocks();
+    });
+
+    it("探针：画成模型；显卡上下文恢复后重新编译的还是模型", async () => {
+      const { gl, renderer } = setup();
+      renderer.compile(MODEL);
+      expect(await renderer.compileProbe(`// probe\n${GENERATED}`, "_fvP", true)).toEqual([]);
+      renderer.start();
+      nextFrame(16);
+      expect(gl.modelDraws.at(-1)).toContain("// probe");
+      gl.loseContext();
+      gl.restoreContext();
+      nextFrame(32);
+      expect(gl.modelDraws.at(-1)).toContain("// probe");
+      expect(renderer.showsModel).toBe(true);
+      expect(gl.misuse).toEqual([]);
+    });
   });
 
   it("课程模式的渲染器不画模型", () => {

@@ -2,9 +2,23 @@
 import { buildMesh, VERTEX_FLOATS, type Shape } from "./mesh";
 
 /** 背景 */
-const BACKGROUND = [0.11, 0.11, 0.12] as const;
+export const BACKGROUND = [0.11, 0.11, 0.12] as const;
 /** 抗锯齿：每个像素采样几次。WebGL2 保证至少支持 4 */
 const SAMPLES = 4;
+
+/** 读回的小图里，a 小于 BACKDROP_LIMIT 的是背景：模型没盖住的像素。循环变量的 a 是圈数，离它很远 */
+const BACKDROP_ALPHA = -1_000_000;
+export const BACKDROP_LIMIT = -100_000;
+
+/** 小图图集里的一格 */
+export interface Cell {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  /** 画原画面：先填背景色，再把颜色混上去；别的只留最近的表面，值原样写进去 */
+  output: boolean;
+}
 
 interface Buffers {
   vao: WebGLVertexArrayObject | null;
@@ -37,24 +51,11 @@ export class ModelPainter {
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.framebuffer);
     gl.viewport(0, 0, width, height);
     gl.enable(gl.DEPTH_TEST);
-    gl.enable(gl.CULL_FACE);
-    gl.enable(gl.BLEND);
-    // 背景的 alpha 是 1，一直留着：画布不透明
-    gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
     gl.clearColor(...BACKGROUND, 1);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.bindVertexArray(mesh.vao);
-    // 半透明要从远到近：先画背面，再画正面
-    for (const hidden of [gl.FRONT, gl.BACK]) {
-      gl.cullFace(hidden);
-      gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_SHORT, 0);
-    }
-
-    // 画平面、读回小图都当这些没动过
-    gl.bindVertexArray(vao);
-    gl.disable(gl.BLEND);
-    gl.disable(gl.CULL_FACE);
-    gl.disable(gl.DEPTH_TEST);
+    this.blended(mesh);
+    this.restore(vao);
     const copy = (from: WebGLFramebuffer | null, to: WebGLFramebuffer | null) => {
       gl.bindFramebuffer(gl.READ_FRAMEBUFFER, from);
       gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, to);
@@ -63,6 +64,57 @@ export class ModelPainter {
     copy(this.framebuffer, this.resolved);
     copy(this.resolved, target);
     gl.bindFramebuffer(gl.FRAMEBUFFER, target);
+  }
+
+  /**
+   * 把一批小图画进现在绑着的浮点图集（要带深度缓冲）。program 和公用的 uniform 已经设好了，prepare 设第 i 张自己的。
+   * blend：显卡能不能往浮点纹理里混合；不能时原画面也只留最近的表面，由着色器混到背景上
+   */
+  drawCells(shape: Shape, cells: Cell[], blend: boolean, prepare: (i: number) => void, vao: WebGLVertexArrayObject | null): void {
+    const gl = this.gl;
+    const mesh = this.meshOf(shape);
+    gl.clearBufferfv(gl.COLOR, 0, [0, 0, 0, BACKDROP_ALPHA]);
+    gl.clearBufferfv(gl.DEPTH, 0, [1]);
+    gl.enable(gl.DEPTH_TEST);
+    gl.bindVertexArray(mesh.vao);
+    cells.forEach(({ x, y, width, height, output }, i) => {
+      gl.viewport(x, y, width, height);
+      prepare(i);
+      if (output) {
+        gl.enable(gl.SCISSOR_TEST);
+        gl.scissor(x, y, width, height);
+        gl.clearBufferfv(gl.COLOR, 0, [...BACKGROUND, 1]);
+        gl.disable(gl.SCISSOR_TEST);
+      }
+      if (output && blend) {
+        this.blended(mesh);
+        gl.disable(gl.BLEND);
+        gl.disable(gl.CULL_FACE);
+      } else gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_SHORT, 0);
+    });
+    this.restore(vao);
+  }
+
+  /** 混合着画：半透明要从远到近，先画背面，再画正面 */
+  private blended(mesh: Buffers): void {
+    const gl = this.gl;
+    gl.enable(gl.CULL_FACE);
+    gl.enable(gl.BLEND);
+    // 背景的 alpha 是 1，一直留着：画布不透明
+    gl.blendFuncSeparate(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA, gl.ZERO, gl.ONE);
+    for (const hidden of [gl.FRONT, gl.BACK]) {
+      gl.cullFace(hidden);
+      gl.drawElements(gl.TRIANGLES, mesh.count, gl.UNSIGNED_SHORT, 0);
+    }
+  }
+
+  /** 画平面、读回小图都当这些没动过 */
+  private restore(vao: WebGLVertexArrayObject | null): void {
+    const gl = this.gl;
+    gl.bindVertexArray(vao);
+    gl.disable(gl.BLEND);
+    gl.disable(gl.CULL_FACE);
+    gl.disable(gl.DEPTH_TEST);
   }
 
   /** 不画模型了：和画布一样大的缓冲还给显卡，顶点留着 */

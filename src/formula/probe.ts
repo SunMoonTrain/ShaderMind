@@ -1,6 +1,6 @@
-import { definesMain, showColor, type AlphaMode } from "../glsl";
+import { definesMain, entryOf, showColor, type AlphaMode } from "../glsl";
 import type { ProbeSite, ProbeTarget, Skeleton } from "./model";
-import { paintSource, type PreviewType } from "./paint";
+import { isBackdrop, paintSource, type PreviewType } from "./paint";
 
 /**
  * 看中间量的办法：在要看的语句后面插一句「把数值记到一个全局变量里，并标记走到了」，程序照常往下跑完，
@@ -16,6 +16,8 @@ export interface ProbeSource {
   uniform: string;
   /** 目标在循环里时才有：看第几圈的值（int），0 是末次 */
   pass?: string;
+  /** 用户的代码是模型模式：编译时要写明，这份代码自带 main()，看它自己会当成平面 */
+  model?: true;
 }
 
 /** 用户代码里已经有这个前缀时换一个，免得莫名其妙编译不过 */
@@ -96,6 +98,7 @@ export const OUTPUT_INDEX = -1;
 
 /** 用户自己写了 main()：改个名字当普通函数调 */
 function entry(code: string, source: string, prefix: string, coord: string): { code: string; run: string } {
+  if (entryOf(source) === "mainSurface") return { code, run: "mainSurface(color, sm_position, normalize(sm_normal), vUV);" };
   if (definesMain(source)) return { code: code.replace(/\bvoid(\s+)main(\s*)\(/g, `void$1${prefix}Main$2(`), run: `${prefix}Main(); color = fragColor;` };
   return { code, run: `mainImage(color, ${coord});` };
 }
@@ -104,34 +107,44 @@ function entry(code: string, source: string, prefix: string, coord: string): { c
  * 节点预览：一份代码装下所有目标，uniform 说画第几个，输出记下的数值（a 为 0 表示没走到）；OUTPUT_INDEX 画原画面。
  * 目标在循环里时，a 里还带着循环转了几圈：记到了是正的，没走到是负的，读回后用 takePasses 取出来。
  * 小图只有一百多像素宽，坐标按大预览算：iResolution 传大预览的尺寸，这里把小图的位置换算成大预览里的像素坐标。
+ *
+ * 模型模式的 vUV 是贴图坐标，屏幕坐标改用小图在图集里的位置（sm_cell）换算；原画面的颜色先截断到 0 到 1，混合出来才和大预览一样。
  */
 export function buildPreviewSource(source: string, skeleton: Skeleton, targets: ProbeTarget[], alpha: AlphaMode): ProbeSource {
   const prefix = freePrefix(source);
   const uniform = `${prefix}I`;
   const { pass, count } = passNames(prefix);
   const looped = targets.some((target) => target.loop);
-  const value = looped ? `vec4(${prefix}V.rgb, ${prefix}V.a > 0.0 ? float(${count}) : -float(${count}))` : `${prefix}V`;
-  const coord = "(floor(vUV * iResolution.xy) + 0.5)";
+  const model = entryOf(source) === "mainSurface";
+  // 模型模式里很大的负数表示背景，圈数再多也不能碰到它
+  const missed = model ? `-min(float(${count}), 99999.0)` : `-float(${count})`;
+  const value = looped ? `vec4(${prefix}V.rgb, ${prefix}V.a > 0.0 ? float(${count}) : ${missed})` : `${prefix}V`;
+  const coord = model ? "(floor((gl_FragCoord.xy - sm_cell.xy) / sm_cell.zw * iResolution.xy) + 0.5)" : "(floor(vUV * iResolution.xy) + 0.5)";
+  const output = model
+    ? "fragColor = clamp(color, 0.0, 1.0);\n  if (sm_backdrop.a > 0.0) fragColor = vec4(mix(sm_backdrop.rgb, fragColor.rgb, fragColor.a), 1.0);"
+    : showColor(alpha, coord);
   const probed = assemble(source, skeleton, targets, prefix, `int ${uniform}`, uniform);
   const { code, run } = entry(probed.replace(/\bgl_FragCoord\b/g, `vec4(${coord}, gl_FragCoord.zw)`), source, prefix, coord);
   return {
     uniform,
     ...(looped ? { pass } : {}),
+    ...(model ? { model } : {}),
     code: `${code}
 void main() {
   vec4 color = vec4(0.0, 0.0, 0.0, 1.0);
   ${run}
   if (${uniform} != ${OUTPUT_INDEX}) { fragColor = ${value}; return; }
-  ${showColor(alpha, coord)}
+  ${output}
 }
 `,
   };
 }
 
-/** 取出一帧里循环最多转了几圈，再把 a 还原成 1（记到了）和 0（没走到）。一帧只能取一次 */
-export function takePasses(values: Float32Array): number {
+/** 取出一帧里循环最多转了几圈，再把 a 还原成 1（记到了）和 0（没走到）。一帧只能取一次。model：模型模式，背景不是圈数，跳过 */
+export function takePasses(values: Float32Array, model = false): number {
   let passes = 0;
   for (let i = 3; i < values.length; i += 4) {
+    if (model && isBackdrop(values[i])) continue;
     passes = Math.max(passes, Math.abs(values[i]));
     values[i] = values[i] > 0 ? 1 : 0;
   }

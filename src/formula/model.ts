@@ -159,6 +159,8 @@ export interface Skeleton {
   /** 依赖图；建图出错时是 null，这时看 graphError，逐行页签不受影响 */
   graph?: Graph | null;
   graphError?: string;
+  /** 模型模式：上面说的 mainImage 都是 mainSurface */
+  model?: boolean;
 }
 
 export type ParseOutcome =

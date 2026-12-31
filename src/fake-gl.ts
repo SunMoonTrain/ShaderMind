@@ -66,6 +66,9 @@ export class FakeGL {
   readonly DEPTH_TEST = 0x0b71;
   readonly CULL_FACE = 0x0b44;
   readonly BLEND = 0x0be2;
+  readonly SCISSOR_TEST = 0x0c11;
+  readonly COLOR = 0x1800;
+  readonly DEPTH = 0x1801;
   readonly FRONT = 0x0404;
   readonly BACK = 0x0405;
   readonly ZERO = 0;
@@ -113,6 +116,8 @@ export class FakeGL {
   vao: FakeObject | null = null;
   /** 有没有 EXT_color_buffer_float */
   floatBuffers = true;
+  /** 有没有 EXT_float_blend */
+  floatBlend = true;
   /** 显卡画完了没有：fenceSync 的状态 */
   signaled = false;
   /** 建过的缓冲、帧缓冲、fence、program，查有没有漏删 */
@@ -164,6 +169,7 @@ export class FakeGL {
     if (this.lost) return null;
     if (name === "KHR_parallel_shader_compile") return this.parallel ? { COMPLETION_STATUS_KHR: this.COMPLETION_STATUS_KHR } : null;
     if (name === "EXT_color_buffer_float") return this.floatBuffers ? {} : null;
+    if (name === "EXT_float_blend") return this.floatBlend ? {} : null;
     if (name !== "WEBGL_lose_context") return null;
     return { loseContext: () => this.loseContext(), restoreContext: () => this.restoreContext() };
   }
@@ -259,7 +265,7 @@ export class FakeGL {
   uniform1f(): void {}
   uniform1i(): void {}
   uniform3f(): void {}
-  uniform4f(): void {}
+  uniform4f(..._args: unknown[]): void {}
   uniform1fv(): void {}
   uniform3fv(): void {}
   uniformMatrix4fv(): void {}
@@ -384,6 +390,8 @@ export class FakeGL {
   viewport(): void {}
   clearColor(): void {}
   clear(): void {}
+  clearBufferfv(): void {}
+  scissor(): void {}
 
   drawArrays(): void {
     if (this.lost) return;
@@ -414,6 +422,7 @@ export class FakeGL {
   }
 
   renderbufferStorageMultisample(): void {}
+  renderbufferStorage(): void {}
 
   framebufferRenderbuffer(_target: number, _attachment: number, _kind: number, buffer: FakeObject | null): void {
     if (buffer !== null) this.usable(buffer, "framebufferRenderbuffer", true);

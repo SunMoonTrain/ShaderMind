@@ -1,6 +1,6 @@
 import { generate, parse } from "@shaderfrog/glsl-parser";
 
-import { FRAGMENT_HEADER } from "../glsl";
+import { entryOf, FRAGMENT_HEADER, SURFACE_HEADER, type Entry } from "../glsl";
 import type { AssignRow, BlockRow, ParseOutcome, ProbeSite, Row, Skeleton } from "./model";
 import { TexPrinter, UNKNOWN, isTypeName, nameTex, postfixChain, type Node, type TexEnv } from "./tex";
 
@@ -20,15 +20,18 @@ export const isProbeType = (type: string) => PROBE_TYPES.has(type);
 /** 预处理指令：换行续接的算同一条 */
 const DIRECTIVE = /^[ \t]*#(?:[^\n\\]|\\[\s\S])*/gm;
 
+/** 着色器头部：模型模式多两个 uniform */
+const headerOf = (entry: Entry) => (entry === "mainSurface" ? FRAGMENT_HEADER + SURFACE_HEADER : FRAGMENT_HEADER);
+
 /** 着色器头部的 uniform，加上 GLSL 自带的片段着色器变量 */
-export function builtinVariables(): Map<string, string> {
+export function builtinVariables(entry: Entry): Map<string, string> {
   const vars = new Map<string, string>([
     ["gl_FragCoord", "vec4"],
     ["gl_FrontFacing", "bool"],
     ["gl_PointCoord", "vec2"],
     ["gl_FragDepth", "float"],
   ]);
-  for (const m of FRAGMENT_HEADER.matchAll(/^(?:uniform|in|out)\s+(\w+)\s+(\w+)(\[\d+\])?;/gm)) {
+  for (const m of headerOf(entry).matchAll(/^(?:uniform|in|out)\s+(\w+)\s+(\w+)(\[\d+\])?;/gm)) {
     vars.set(m[2], m[3] ? `${m[1]}[]` : m[1]);
   }
   return vars;
@@ -200,6 +203,10 @@ export interface BuilderOptions {
   functionBody?: boolean;
 }
 
+/** 从哪个函数开始；不给就是 mainImage */
+export const findEntry = (program: Node[], entry: Entry): Node | undefined =>
+  program.find((node) => node.type === "function" && node.prototype.header.name.identifier === entry);
+
 interface Context {
   depth: number;
   inLoop: boolean;
@@ -217,7 +224,7 @@ export class SkeletonBuilder implements TexEnv {
   readonly rowOf = new Map<Node, AssignRow>();
   /** 逐行页签的公式不变；依赖图的内容面板窄，长公式要能折行 */
   readonly graphStyle: boolean;
-  private readonly scopes: Map<string, string>[] = [builtinVariables(), new Map()];
+  private readonly scopes: Map<string, string>[];
   private readonly printer = new TexPrinter(this);
   private readonly pending: PendingRow[] = [];
   private readonly macroTypes = new Map<string, string>();
@@ -228,8 +235,10 @@ export class SkeletonBuilder implements TexEnv {
   constructor(
     private readonly text: string,
     private readonly macros: Map<string, string>,
+    private readonly entry: Entry,
     private readonly options: BuilderOptions = {},
   ) {
+    this.scopes = [builtinVariables(entry), new Map()];
     this.graphStyle = !!options.detail;
   }
 
@@ -361,7 +370,7 @@ export class SkeletonBuilder implements TexEnv {
   private blockedReason(context: Context, site: ProbeSite | null): string | null {
     if (context.inLoop) return "循环内的变量，请双击代码查看";
     if (!site) return "这条赋值写在条件表达式里，探针不支持";
-    if (!this.outParamOk) return "mainImage 的第一个参数不是 vec4，探针不知道写到哪里";
+    if (!this.outParamOk) return `${this.entry} 的第一个参数不是 vec4，探针不知道写到哪里`;
     return null;
   }
 
@@ -603,7 +612,7 @@ export class SkeletonBuilder implements TexEnv {
 
   build(program: Node[]): Skeleton | null {
     this.collectGlobals(program);
-    const main = program.find((n) => n.type === "function" && n.prototype.header.name.identifier === "mainImage");
+    const main = findEntry(program, this.entry);
     if (!main) return null;
 
     const params: Node[] = main.prototype.parameters ?? [];
@@ -620,7 +629,7 @@ export class SkeletonBuilder implements TexEnv {
     }
     this.scopes.pop();
 
-    return { rows: this.finish(), mainFrom: start(main), bodyFrom: start(main.body.lb) + 1, outParam };
+    return { rows: this.finish(), mainFrom: start(main), bodyFrom: start(main.body.lb) + 1, outParam, ...(this.entry === "mainSurface" ? { model: true } : {}) };
   }
 
   /**
@@ -689,6 +698,8 @@ export class SkeletonBuilder implements TexEnv {
 /** 解析结果：骨架和依赖图都从这里开始 */
 export interface ParsedShader {
   text: string;
+  /** 画的是哪个函数：骨架、依赖图、双击变量看的都是它 */
+  entry: Entry;
   macros: Map<string, string>;
   /** 所有宏的内容（带参数的也在）：查它们依赖了什么 */
   macroBodies: Map<string, string>;
@@ -704,7 +715,7 @@ export function parseShader(source: string): ParseResult {
   // 只有注释和空白：解析器会报错，但这不算写错了
   if (!text.replace(/\/\*[\s\S]*?\*\/|\/\/.*/g, "").trim()) return { ok: true, parsed: null };
   try {
-    return { ok: true, parsed: { text, macros, macroBodies, conditionals, program: parse(text, PARSE_OPTIONS).program as Node[] } };
+    return { ok: true, parsed: { text, entry: entryOf(source), macros, macroBodies, conditionals, program: parse(text, PARSE_OPTIONS).program as Node[] } };
   } catch (err) {
     const e = err as { message?: string; location?: { start: { line: number; column: number } } };
     return {
@@ -716,14 +727,14 @@ export function parseShader(source: string): ParseResult {
   }
 }
 
-/** 解析一份着色器，生成 mainImage 的骨架。任何失败都不抛异常，由调用方沿用上一次的结果 */
+/** 解析一份着色器，生成 mainImage（模型模式是 mainSurface）的骨架。任何失败都不抛异常，由调用方沿用上一次的结果 */
 export function buildSkeleton(source: string): ParseOutcome {
   const result = parseShader(source);
   if (!result.ok) return result;
   if (!result.parsed) return { ok: true, skeleton: null };
-  const { text, macros, program } = result.parsed;
+  const { text, entry, macros, program } = result.parsed;
   try {
-    return { ok: true, skeleton: new SkeletonBuilder(text, macros).build(program) };
+    return { ok: true, skeleton: new SkeletonBuilder(text, macros, entry).build(program) };
   } catch (err) {
     return { ok: false, line: 0, column: 0, message: `公式生成出错：${String(err)}` };
   }

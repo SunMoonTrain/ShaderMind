@@ -310,7 +310,7 @@ class GraphBuilder implements TexEnv {
   private bodyFrom = 0;
 
   constructor(private readonly parsed: ParsedShader) {
-    this.detail = new SkeletonBuilder(parsed.text, parsed.macros, { detail: true });
+    this.detail = new SkeletonBuilder(parsed.text, parsed.macros, "mainImage", { detail: true });
     this.notes = new SourceNotes(parsed.text);
     this.functions = this.detail.functions;
     this.structs = this.detail.structs;
@@ -1260,7 +1260,7 @@ class GraphBuilder implements TexEnv {
     const rows: GraphRow[] = [];
     for (const fn of this.info.get(name)!.nodes) {
       const { text, macros, program } = this.parsed;
-      const content = new SkeletonBuilder(text, macros, { detail: true, functionBody: true }).buildFunction(program, fn);
+      const content = new SkeletonBuilder(text, macros, "mainImage", { detail: true, functionBody: true }).buildFunction(program, fn);
       notes.push(...this.freshNotes(spanOfHead(fn), seen));
       tex.push(content.tex);
       rows.push(...this.annotate(content.rows, seen));
@@ -1494,7 +1494,7 @@ export function buildFormula(source: string): ParseOutcome {
   const { text, macros, program } = result.parsed;
   let skeleton;
   try {
-    skeleton = new SkeletonBuilder(text, macros).build(program);
+    skeleton = new SkeletonBuilder(text, macros, "mainImage").build(program);
   } catch (err) {
     return { ok: false, line: 0, column: 0, message: `公式生成出错：${String(err)}` };
   }
