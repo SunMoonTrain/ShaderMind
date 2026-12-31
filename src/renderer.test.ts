@@ -572,6 +572,28 @@ describe("模型模式", () => {
     expect(gl.misuse).toEqual([]);
   });
 
+  it("写了 mainVertex：用自己的顶点着色器；只有它编不过时也报错；用完都删掉", async () => {
+    const { gl, renderer } = setup();
+    const VERTEX = "void mainVertex(inout vec3 p, inout vec3 n, in vec2 uv) { p *= 1.1; }";
+    renderer.compile(MODEL);
+    renderer.start();
+    nextFrame(16);
+    const shaders = () => gl.objects.filter((object) => "source" in object && !object.deleted).length;
+    const before = shaders();
+    expect(renderer.compile(`${VERTEX}\n${MODEL}`)).toEqual([]);
+    nextFrame(32);
+    expect(renderer.showsModel).toBe(true);
+    // 只在顶点着色器里才有的那句编不过
+    const compile = gl.compileShader.bind(gl);
+    vi.spyOn(gl, "compileShader").mockImplementation((shader) => {
+      compile(shader);
+      if (shader?.source.includes("mainVertex(position")) shader.compiled = false;
+    });
+    expect(renderer.compile(`${VERTEX}\n${MODEL}`)).toMatchObject([{ severity: "error", message: expect.stringContaining("mainVertex") }]);
+    expect(shaders()).toBe(before);
+    expect(gl.misuse).toEqual([]);
+  });
+
   describe("小图和探针", () => {
     // 自带 main()，看代码会当成平面
     const GENERATED = `uniform int _fvI; ${MODEL}\nvoid main() {}`;

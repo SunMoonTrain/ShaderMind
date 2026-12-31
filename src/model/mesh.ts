@@ -74,16 +74,16 @@ function torus(): Mesh {
   });
 }
 
-/** 边长 1 的正方形，中心在 normal × depth；从外侧看 right 向右、up 向上 */
-function square(normal: Vec3, right: Vec3, up: Vec3, depth: number): Mesh {
-  return grid(1, 1, (u, v) => ({
+/** 边长 1 的正方形，中心在 normal × depth；从外侧看 right 向右、up 向上。cells：每边分几格 */
+function square(normal: Vec3, right: Vec3, up: Vec3, depth: number, cells: number): Mesh {
+  return grid(cells, cells, (u, v) => ({
     position: [0, 1, 2].map((i) => normal[i] * depth + right[i] * (u - 0.5) + up[i] * (v - 0.5)) as Vec3,
     normal,
   }));
 }
 
 /** 六个面各用各的顶点，棱是硬的。顶面的下边、底面的上边和正面相接 */
-function cube(): Mesh {
+function cube(cells: number): Mesh {
   const faces: [normal: Vec3, right: Vec3, up: Vec3][] = [
     [[0, 0, -1], [1, 0, 0], [0, 1, 0]],
     [[1, 0, 0], [0, 0, 1], [0, 1, 0]],
@@ -92,21 +92,22 @@ function cube(): Mesh {
     [[0, 1, 0], [1, 0, 0], [0, 0, 1]],
     [[0, -1, 0], [1, 0, 0], [0, 0, -1]],
   ];
-  const squares = faces.map(([normal, right, up]) => square(normal, right, up, HALF));
+  const squares = faces.map(([normal, right, up]) => square(normal, right, up, HALF, cells));
   return {
     vertices: new Float32Array(squares.flatMap(({ vertices }) => [...vertices])),
     indices: new Uint16Array(squares.flatMap(({ vertices, indices }, i) => [...indices].map((at) => at + (i * vertices.length) / VERTEX_FLOATS))),
   };
 }
 
-export function buildMesh(shape: Shape): Mesh {
+/** dense：代码要变形顶点（mainVertex），方块和平面分细，不然没有顶点可动 */
+export function buildMesh(shape: Shape, dense = false): Mesh {
   switch (shape) {
     case "sphere":
       return sphere();
     case "cube":
-      return cube();
+      return cube(dense ? 48 : 1);
     case "plane":
-      return square([0, 0, -1], [1, 0, 0], [0, 1, 0], 0);
+      return square([0, 0, -1], [1, 0, 0], [0, 1, 0], 0, dense ? 128 : 1);
     case "torus":
       return torus();
   }

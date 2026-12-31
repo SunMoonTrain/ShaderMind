@@ -248,6 +248,12 @@ export const SNIPPETS: SnippetDef[] = [
       "void mainSurface(out vec4 fragColor, in vec3 pos, in vec3 normal, in vec2 uv) {\n\tvec3 view = normalize(iCameraPos - pos);\n\tfloat light = max(dot(normal, iLightDir), 0.0);\n\t${}\n\tfragColor = vec4(vec3(${0.8}) * (0.15 + light), 1.0);\n}",
   },
   {
+    label: "mainVertex",
+    detail: "顶点变形，配合 mainSurface",
+    template:
+      "void mainVertex(inout vec3 pos, inout vec3 normal, in vec2 uv) {\n\t${}\n\tpos += normal * ${0.05} * sin(pos.y * 20.0 + iTime * 3.0);\n}",
+  },
+  {
     label: "uv",
     detail: "居中并按短边归一化的坐标",
     template: "vec2 ${uv} = (fragCoord * 2.0 - iResolution.xy) / min(iResolution.x, iResolution.y);",

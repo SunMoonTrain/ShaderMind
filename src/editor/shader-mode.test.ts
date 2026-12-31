@@ -54,5 +54,7 @@ it("内建输入的说明：参数按位置，不看名字；vUV、iMouse 是模
 it("课程模式的编辑器里没有 mainSurface", () => {
   expect(labels(FLAT)).toContain("mainSurface");
   expect(labels(FLAT, false)).not.toContain("mainSurface");
+  expect(labels(SURFACE)).toContain("mainVertex");
+  expect(labels(SURFACE, false)).not.toContain("mainVertex");
   expect(labels(SURFACE, false)).not.toContain("iCameraPos");
 });

@@ -31,7 +31,7 @@ interface Buffers {
  * 显卡上下文丢了时直接扔掉，恢复后重新建一个；不用再删里面的对象。
  */
 export class ModelPainter {
-  private readonly shapes = new Map<Shape, Buffers>();
+  private readonly shapes = new Map<string, Buffers>();
   private size: [number, number] = [0, 0];
   private framebuffer: WebGLFramebuffer | null = null;
   private color: WebGLRenderbuffer | null = null;
@@ -42,12 +42,12 @@ export class ModelPainter {
   constructor(private readonly gl: WebGL2RenderingContext) {}
 
   /**
-   * 画一个模型到 target（null 是画布）。program 和 uniform 已经设好了；vao 是画平面时绑的那个，画完绑回去。
+   * 画一个模型到 target（null 是画布）。dense：代码要变形顶点，用分得细的那份。program 和 uniform 已经设好了；vao 是画平面时绑的那个，画完绑回去。
    */
-  draw(shape: Shape, width: number, height: number, target: WebGLFramebuffer | null, vao: WebGLVertexArrayObject | null): void {
+  draw(shape: Shape, dense: boolean, width: number, height: number, target: WebGLFramebuffer | null, vao: WebGLVertexArrayObject | null): void {
     const gl = this.gl;
     this.reserve(width, height);
-    const mesh = this.meshOf(shape);
+    const mesh = this.meshOf(shape, dense);
     gl.bindFramebuffer(gl.FRAMEBUFFER, this.framebuffer);
     gl.viewport(0, 0, width, height);
     gl.enable(gl.DEPTH_TEST);
@@ -70,9 +70,9 @@ export class ModelPainter {
    * 把一批小图画进现在绑着的浮点图集（要带深度缓冲）。program 和公用的 uniform 已经设好了，prepare 设第 i 张自己的。
    * blend：显卡能不能往浮点纹理里混合；不能时原画面也只留最近的表面，由着色器混到背景上
    */
-  drawCells(shape: Shape, cells: Cell[], blend: boolean, prepare: (i: number) => void, vao: WebGLVertexArrayObject | null): void {
+  drawCells(shape: Shape, dense: boolean, cells: Cell[], blend: boolean, prepare: (i: number) => void, vao: WebGLVertexArrayObject | null): void {
     const gl = this.gl;
-    const mesh = this.meshOf(shape);
+    const mesh = this.meshOf(shape, dense);
     gl.clearBufferfv(gl.COLOR, 0, [0, 0, 0, BACKDROP_ALPHA]);
     gl.clearBufferfv(gl.DEPTH, 0, [1]);
     gl.enable(gl.DEPTH_TEST);
@@ -158,11 +158,12 @@ export class ModelPainter {
   }
 
   /** 第一次画这个模型时才建 */
-  private meshOf(shape: Shape): Buffers {
-    const known = this.shapes.get(shape);
+  private meshOf(shape: Shape, dense: boolean): Buffers {
+    const key = `${shape} ${dense}`;
+    const known = this.shapes.get(key);
     if (known) return known;
     const gl = this.gl;
-    const { vertices, indices } = buildMesh(shape);
+    const { vertices, indices } = buildMesh(shape, dense);
     const vao = gl.createVertexArray();
     gl.bindVertexArray(vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
@@ -178,7 +179,7 @@ export class ModelPainter {
     });
     gl.bindBuffer(gl.ARRAY_BUFFER, null);
     const buffers = { vao, count: indices.length };
-    this.shapes.set(shape, buffers);
+    this.shapes.set(key, buffers);
     return buffers;
   }
 }

@@ -14,6 +14,7 @@ import {
 import { KNOB_UNIFORM } from "./knob";
 import { DEFAULT_VIEW, cameraPosition, viewProjection, type ModelView } from "./model/orbit";
 import { BACKGROUND, ModelPainter } from "./model/painter";
+import { buildVertexSource } from "./model/vertex";
 
 export type WrapMode = "repeat" | "clamp";
 export type FilterMode = "linear" | "nearest";
@@ -68,6 +69,8 @@ interface LinkedProgram {
   uniforms: Uniforms;
   /** 画成 3D 模型 */
   model: boolean;
+  /** 代码写了 mainVertex：模型要分得细 */
+  dense: boolean;
   /** 公式视图另外加的 uniform（见 ProgramSource.extra） */
   extra: WebGLUniformLocation | null;
 }
@@ -76,6 +79,8 @@ interface LinkedProgram {
 interface PendingLink {
   program: WebGLProgram;
   stage: WebGLShader;
+  /** 代码写了 mainVertex 时，它自己的顶点着色器 */
+  vertex: WebGLShader | null;
   userLines: number;
   mode: ShaderMode;
 }
@@ -454,6 +459,7 @@ export class Renderer {
         }
         if (!dropped) return resolve(true);
         gl.deleteShader(pending.stage);
+        gl.deleteShader(pending.vertex);
         gl.deleteProgram(pending.program);
       };
       poll();
@@ -569,22 +575,29 @@ export class Renderer {
     const gl = this.gl;
     if (!this.vertexShader || gl.isContextLost()) return null;
     const mode = model ? MODEL_MODE : shaderMode(userSource, this.models);
-    const vertexShader = mode.model ? this.modelVertices() : this.vertexShader;
+    const vertexSource = mode.model ? buildVertexSource(userSource) : null;
+    const vertex = vertexSource === null ? null : gl.createShader(gl.VERTEX_SHADER);
+    const vertexShader = vertexSource !== null ? vertex : mode.model ? this.modelVertices() : this.vertexShader;
     if (!vertexShader) return null;
     const stage = gl.createShader(gl.FRAGMENT_SHADER);
     if (!stage) return null;
+    if (vertex) {
+      gl.shaderSource(vertex, vertexSource!);
+      gl.compileShader(vertex);
+    }
     gl.shaderSource(stage, buildFragmentSource(userSource, alpha, mode));
     gl.compileShader(stage);
     // 上下文丢了时旧版浏览器会返回 null
     const program: WebGLProgram | null = gl.createProgram();
     if (!program) {
       gl.deleteShader(stage);
+      gl.deleteShader(vertex);
       return null;
     }
     gl.attachShader(program, vertexShader);
     gl.attachShader(program, stage);
     gl.linkProgram(program);
-    return { program, stage, userLines: userSource.split("\n").length, mode };
+    return { program, stage, vertex, userLines: userSource.split("\n").length, mode };
   }
 
   /** 模型模式的顶点着色器；显卡上下文丢了返回 null */
@@ -598,12 +611,13 @@ export class Renderer {
   }
 
   /** 取编译、链接的结果（还没编完的话会等）。编不过返回诊断；显卡上下文丢了返回 null */
-  private finishLink({ program, stage, userLines, mode }: PendingLink, extra?: string): LinkedProgram | ShaderDiagnostic[] | null {
+  private finishLink({ program, stage, vertex, userLines, mode }: PendingLink, extra?: string): LinkedProgram | ShaderDiagnostic[] | null {
     const gl = this.gl;
     const skipped = headerLines(mode);
     if (!gl.getShaderParameter(stage, gl.COMPILE_STATUS)) {
       const log = gl.getShaderInfoLog(stage) ?? "";
       gl.deleteShader(stage);
+      gl.deleteShader(vertex);
       gl.deleteProgram(program);
       if (gl.isContextLost()) return null;
       const diagnostics = parseShaderLog(log, skipped, userLines);
@@ -619,6 +633,17 @@ export class Renderer {
           ];
     }
     gl.deleteShader(stage);
+    // 片段着色器编得过、顶点着色器编不过：mainVertex 或它用到的函数写了顶点着色器里没有的东西
+    if (vertex && !gl.getShaderParameter(vertex, gl.COMPILE_STATUS)) {
+      const log = gl.getShaderInfoLog(vertex) ?? "";
+      gl.deleteShader(vertex);
+      gl.deleteProgram(program);
+      if (gl.isContextLost()) return null;
+      const diagnostics = parseShaderLog(log, skipped, userLines);
+      if (!diagnostics.length) return [{ severity: "error", line: null, message: "mainVertex 编译失败（驱动未给出原因）", raw: log }];
+      return diagnostics.map((d) => ({ ...d, message: `mainVertex：${d.message}` }));
+    }
+    gl.deleteShader(vertex);
 
     if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
       const log = gl.getProgramInfoLog(program) ?? "";
@@ -653,7 +678,7 @@ export class Renderer {
       cell: mode.model ? gl.getUniformLocation(program, "sm_cell") : null,
       backdrop: mode.model ? gl.getUniformLocation(program, "sm_backdrop") : null,
     };
-    return { program, uniforms, model: mode.model, extra: extra ? gl.getUniformLocation(program, extra) : null };
+    return { program, uniforms, model: mode.model, dense: vertex !== null, extra: extra ? gl.getUniformLocation(program, extra) : null };
   }
 
   // ---------------------------------------------------------------- 节点预览（公式视图）
@@ -772,7 +797,7 @@ export class Renderer {
   }
 
   /** 模型的小图，各画在图集的 places 里 */
-  private drawModelCells({ uniforms: u, extra }: LinkedProgram, jobs: PreviewJob[], places: Atlas["places"]): void {
+  private drawModelCells({ uniforms: u, extra, dense }: LinkedProgram, jobs: PreviewJob[], places: Atlas["places"]): void {
     const gl = this.gl;
     const blend = gl.getExtension("EXT_float_blend") !== null;
     const cells = jobs.map(({ width, height, output = false }, i) => ({ ...places[i], width, height, output }));
@@ -782,7 +807,7 @@ export class Renderer {
       gl.uniform4f(u.cell, cells[i].x, cells[i].y, cells[i].width, cells[i].height);
     };
     this.painter ??= new ModelPainter(gl);
-    this.painter.drawCells(this.view.shape, cells, blend, prepare, this.flatVertices);
+    this.painter.drawCells(this.view.shape, dense, cells, blend, prepare, this.flatVertices);
   }
 
   /** 准备好至少这么大的浮点纹理；画模型时再带上一样大的深度缓冲 */
@@ -1066,7 +1091,7 @@ export class Renderer {
     this.bindInputs(shown, width, height, dt, { ...options, view });
     if (shown.model) {
       this.painter ??= new ModelPainter(gl);
-      this.painter.draw(view.shape, width, height, target, this.flatVertices);
+      this.painter.draw(view.shape, shown.dense, width, height, target, this.flatVertices);
     } else gl.drawArrays(gl.TRIANGLES, 0, 3);
     if (asShown) this.drewModel = shown.model;
     return true;

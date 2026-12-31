@@ -18,8 +18,14 @@ function vertices({ vertices: v }: Mesh): Vertex[] {
 const minus = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
 const near = (a: readonly number[], b: readonly number[]) => a.every((v, i) => Math.abs(v - b[i]) < 1e-5);
 
-describe.each(SHAPES.map(({ id }) => id))("%s", (shape) => {
-  const mesh = buildMesh(shape);
+describe.each(SHAPES.flatMap(({ id }) => [[id, false], [id, true]] as const))("%s，分细：%s", (shape, dense) => {
+  const mesh = buildMesh(shape, dense);
+
+  it("编号放得进 16 位；分细时每个面都有很多顶点", () => {
+    expect(vertices(mesh).length).toBeLessThan(65536);
+    if (dense) expect(vertices(mesh).length).toBeGreaterThan(5000);
+  });
+
   const all = vertices(mesh);
 
   it("法线是单位长度，uv 在 0 到 1 之间，顶点都在外接球里、最远的正好在球面上", () => {

@@ -204,8 +204,11 @@ const appOptions = (state: EditorState): Completion[] =>
     info: infoFor("内置 uniform", doc),
   }));
 
+/** 课程模式里没有的入口 */
+const MODEL_ENTRIES = new Set(["mainSurface", "mainVertex"]);
+
 /**
- * Tab：补全列表没弹出来时（入口名是粘贴的，或者打得快、列表还没出来），单独一行的 mainImage、mainSurface 也展开成模板。
+ * Tab：补全列表没弹出来时（入口名是粘贴的，或者打得快、列表还没出来），单独一行的 mainImage、mainSurface、mainVertex 也展开成模板。
  * 别的代码片段不管：for、if 后面按 Tab 可能就是要缩进
  */
 export const expandEntry: Command = (view) => {
@@ -215,7 +218,7 @@ export const expandEntry: Command = (view) => {
   const line = state.doc.lineAt(main.head);
   const name = line.text.trim();
   if (main.head !== line.from + line.text.trimEnd().length) return false;
-  if (name !== "mainImage" && !(name === "mainSurface" && state.facet(modelsSupported))) return false;
+  if (name !== "mainImage" && !(MODEL_ENTRIES.has(name) && state.facet(modelsSupported))) return false;
   const entry = SNIPPETS.find((s) => s.label === name)!;
   snippet(entry.template)(view, null, main.head - name.length, main.head);
   return true;
@@ -279,7 +282,7 @@ export function glslCompletionSource(context: CompletionContext): CompletionResu
 
   return {
     from: word ? word.from : pos,
-    options: [...user, ...appOptions(state), ...(state.facet(modelsSupported) ? staticOptions : staticOptions.filter((o) => o.label !== "mainSurface"))],
+    options: [...user, ...appOptions(state), ...(state.facet(modelsSupported) ? staticOptions : staticOptions.filter((o) => !MODEL_ENTRIES.has(o.label)))],
     validFor: /^\w*$/,
   };
 }

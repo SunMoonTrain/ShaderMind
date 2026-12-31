@@ -84,6 +84,11 @@ describe("换成 uniform", () => {
   });
 });
 
+it("mainVertex 也认得：顶点着色器里的全局变量另有一份，要在它开头赋值", () => {
+  const out = build("const float X = «0.5»;\nvoid mainVertex(inout vec3 p, inout vec3 n, in vec2 uv) { p *= X; }\nvoid mainSurface(out vec4 c, in vec3 p, in vec3 n, in vec2 uv) { c = vec4(X); }")!;
+  expect(out.match(/\{ sm_init\(\);/g)).toHaveLength(2);
+});
+
 it("mainSurface 的入口也认得：全局 const 在它开头赋值", () => {
   const out = build("const float X = «0.5»;\nvoid mainSurface(out vec4 c, in vec3 p, in vec3 n, in vec2 uv) { c = vec4(X); }")!;
   expect(out).toContain("in vec2 uv) { sm_init(); c = vec4(X); }");
