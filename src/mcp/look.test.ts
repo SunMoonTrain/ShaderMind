@@ -22,7 +22,7 @@ const state = (extra: Partial<LookState> = {}): LookState => ({
   tabs: [tab(1), tab(4, { active: true, dirty: true }), tab(5, { name: "冰冻", path: null, claude: true })],
   compile: { kind: "done", diagnostics: [] },
   slots: [{ ...empty, path: "D:\\a.png", image, width: 432, height: 274, wrap: "clamp" }, { ...empty, path: "D:\\没了.png" }, empty, empty],
-  preview: { width: 800, height: 600, time: 1.234, paused: true },
+  preview: { width: 800, height: 600, time: 1.234, paused: true, model: null },
   ...extra,
 });
 
@@ -36,6 +36,13 @@ describe("看", () => {
     expect(text).toContain("「t4.glsl」的编译：通过");
     expect(text).toContain("```glsl\n// 4\n```");
     expect(text).toContain("预览：800×600，iTime 1.23 秒，暂停着");
+  });
+
+  it("画的是 3D 模型时写明模型和视角，并说明拍照固定用默认的", () => {
+    const { preview } = state();
+    const text = look(state({ preview: { ...preview, model: "圆环，正对正面、平视，距离是默认的 1 倍" } }), undefined, false);
+    expect(text).toContain("暂停着。画的是 3D 模型：圆环，正对正面、平视，距离是默认的 1 倍（shadermind_shoot 拍的固定是球和默认视角）");
+    expect(look(state(), undefined, false)).not.toContain("3D 模型");
   });
 
   it("纹理槽：有图的、读不出来的、空的分开写", () => {

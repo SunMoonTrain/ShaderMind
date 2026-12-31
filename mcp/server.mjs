@@ -109,7 +109,8 @@ const server = new McpServer(
   { name: "shadermind", version: "1.0.0" },
   {
     instructions:
-      "ShaderMind 是用户在用的 GLSL 着色器编辑器（写法和 Shadertoy 一样，入口是 mainImage）。" +
+      "ShaderMind 是用户在用的 GLSL 着色器编辑器。画平面的写法和 Shadertoy 一样，入口是 mainImage；" +
+      "画 3D 模型表面的入口是 mainSurface，预览是可以旋转的模型。" +
       "说到「我现在这个着色器」时先用 shadermind_look 看，代码以它给的为准，不要对着磁盘上的旧文件说话。",
   },
 );
@@ -122,7 +123,7 @@ server.registerTool(
     title: "看 ShaderMind",
     description:
       "看用户的 ShaderMind 里现在是什么：开着哪些标签、当前标签的完整代码（包括没保存的，滑块拧到哪儿也在里面）、" +
-      "编译通过没有和报错的行号、四个纹理槽、预览画布的大小和时间。只看，什么都不改。",
+      "编译通过没有和报错的行号、四个纹理槽、预览画布的大小和时间，画的是 3D 模型时还有哪个模型、从哪边看。只看，什么都不改。",
     inputSchema: {
       tab: tabId.optional(),
       code: z.boolean().optional().describe("要不要带上代码，默认要"),
@@ -133,7 +134,15 @@ server.registerTool(
 );
 
 /** 着色器从哪来的三种写法 */
-const code = z.string().describe("直接给代码，写法和 Shadertoy 一样，入口是 mainImage");
+const code = z
+  .string()
+  .describe(
+    "直接给代码，入口二选一。平面：和 Shadertoy 一样写 mainImage。" +
+      "3D 模型表面：void mainSurface(out vec4 fragColor, in vec3 pos, in vec3 normal, in vec2 uv)，" +
+      "可以用 uniform vec3 iCameraPos（相机位置）和 iLightDir（指向光源的单位向量），不用声明；" +
+      "都在模型空间，左手系（x 右、y 上、z 背离观察者，正面朝 −z），normal 在背面不翻转，fragColor.a 是不透明度，光照自己算。" +
+      "两个都写按 mainImage 画",
+  );
 const file = z.string().describe("着色器文件的绝对路径（.glsl、.frag、.fs、.fsh、.txt），代码长的时候用它");
 
 server.registerTool(
@@ -142,7 +151,8 @@ server.registerTool(
     title: "拍 ShaderMind 的画面",
     description:
       "用用户的显卡按给定的时间和参数画几帧，拼成一张图：一列一个时间点，一行一组参数，最多 16 帧。" +
-      "看动画就多给几个 times；比较参数就给几个 rows。在后台画，用户的预览、代码、纹理槽都不变。",
+      "看动画就多给几个 times；比较参数就给几个 rows。在后台画，用户的预览、代码、纹理槽都不变。" +
+      "mainSurface 的代码固定画在球上，用默认的视角和光。",
     inputSchema: {
       tab: tabId.optional(),
       code: code.optional(),
@@ -156,7 +166,7 @@ server.registerTool(
               .record(z.string(), z.union([z.string(), z.number(), z.boolean()]))
               .optional()
               .describe('这一行改哪些参数，例如 { "AUTO_PLAY": "0", "PROGRESS_VALUE": "0.45" }。只能改最外层的 const 和 #define，只影响这次拍'),
-            mouse: z.array(z.number()).optional().describe("[x, y]，0 到 1，左下角是原点，当成鼠标一直按在那里；不给就是没点过"),
+            mouse: z.array(z.number()).optional().describe("[x, y]，0 到 1，左下角是原点，当成鼠标一直按在那里；不给就是没点过。对 mainSurface 的代码不适用"),
           }),
         )
         .optional()

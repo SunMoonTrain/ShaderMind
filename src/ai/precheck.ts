@@ -69,9 +69,10 @@ export type CheckedFrame<T> =
  *
  * 第一个是设置里的截帧时间点，通过了就只截这一帧。只看它会误判：周期效果可能正好回到起点（每秒一轮的圆环在第 1 秒
  * 只剩中心一个点，实测），一次性的效果可能已经结束。所以它判为单色时再看备用时间点，都是单色才算不通过。
+ * 画的是 3D 模型时不做这项检查，截了就算通过：模型周围总有一圈背景，全黑的模型也判不出来。
  * 没有能画的着色器时返回 null。
  */
-export function firstVisibleFrame<T extends { pixels: ArrayLike<number> }>(
+export function firstVisibleFrame<T extends { pixels: ArrayLike<number>; view?: unknown }>(
   times: readonly number[],
   capture: (time: number) => T | null,
   varianceThreshold: number,
@@ -80,7 +81,9 @@ export function firstVisibleFrame<T extends { pixels: ArrayLike<number> }>(
   for (const time of times) {
     const shot = capture(time);
     if (!shot) break;
-    const result = precheckFrame(frameStats(shot.pixels), varianceThreshold);
+    const stats = frameStats(shot.pixels);
+    if (shot.view) return { passed: true, shot, stats, flat: null };
+    const result = precheckFrame(stats, varianceThreshold);
     if (result.ok) return { passed: true, shot, stats: result.stats, flat: first && first.flat };
     if (first) first.flat.times.push(time);
     else first = { shot, stats: result.stats, flat: { times: [time], message: result.message } };

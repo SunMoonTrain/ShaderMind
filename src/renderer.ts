@@ -1089,15 +1089,18 @@ export class Renderer {
    * fixedTime 为空时截的是当前画面（当前时间和输入）；给了就按这个时间画。按固定时间截完会在同一个任务里
    * 按当前时间再画一帧，屏幕上看到的始终是正常的画面，不会闪一下。
    * 截的永远是用户代码的画面，探针打开时也一样（探针同样在同一个任务里画回去）。
+   *
+   * 画的是 3D 模型时 view 是用的模型和视角，否则是 null：当前画面用现在的；按固定时间截的用现在的模型、默认的视角和光。
    */
   capture(
     maxWidth: number,
     quality: number,
     fixedTime?: number,
-  ): { dataUrl: string; width: number; height: number; time: number; pixels: Uint8ClampedArray } | null {
+  ): { dataUrl: string; width: number; height: number; time: number; pixels: Uint8ClampedArray; view: ModelView | null } | null {
     if (this.gl.isContextLost()) return null;
     const [width, height] = this.resize();
-    if (!this.render(width, height, 0, { fixedTime, asShown: false })) return null;
+    const view = fixedTime === undefined ? this.view : { ...DEFAULT_VIEW, shape: this.view.shape };
+    if (!this.render(width, height, 0, { fixedTime, asShown: false, view })) return null;
 
     const scale = Math.min(1, maxWidth / width);
     const out = document.createElement("canvas");
@@ -1116,6 +1119,7 @@ export class Renderer {
       height: out.height,
       time: fixedTime ?? this.clock.elapsed,
       pixels: ctx.getImageData(0, 0, out.width, out.height).data,
+      view: this.program?.model ? view : null,
     };
   }
 

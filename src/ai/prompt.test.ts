@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { FRAGMENT_HEADER, HEADER_LINES, parseShaderLog } from "../glsl";
+import { FRAGMENT_HEADER, HEADER_LINES, SURFACE_HEADER, parseShaderLog } from "../glsl";
 import type { MessageParam } from "./api";
 import {
   SYSTEM_PROMPT,
@@ -326,5 +326,27 @@ describe("buildMessages", () => {
     const [message] = buildMessages({ ...base, errors: ["ERROR: 0:4: 'foo' : undeclared identifier"], frame });
     const [, text] = message.content as { type: string; text?: string }[];
     expect(text.text).toContain("截图是上一次编译成功时的画面");
+  });
+});
+
+describe("模型模式", () => {
+  const model = "圆环，从正面向左偏 30°、俯视 20°，距离是默认的 1 倍";
+  const frame = { data: "x", width: 512, height: 495, time: 1 };
+  const textOf = (blocks: unknown) => JSON.stringify(blocks);
+
+  it("系统提示词里两种入口都有，头部取自源码", () => {
+    expect(SYSTEM_PROMPT).toContain("void mainImage(out vec4 fragColor, in vec2 fragCoord)");
+    expect(SYSTEM_PROMPT).toContain("void mainSurface(out vec4 fragColor, in vec3 pos, in vec3 normal, in vec2 uv)");
+    expect(SYSTEM_PROMPT).toContain(SURFACE_HEADER.trimEnd());
+    expect(SYSTEM_PROMPT).toContain("编辑器里已有代码时沿用它的入口");
+  });
+
+  it("附图和自检写明模型和视角；画平面时不写", () => {
+    const attached = (f: typeof frame & { model?: string }) =>
+      textOf(buildMessages({ request: "亮一点", source: SOURCE, canvas: { width: 1, height: 1 }, history: [], errors: [], frame: f }));
+    expect(attached({ ...frame, model })).toContain(`画面是 3D 模型：${model}。`);
+    expect(attached(frame)).not.toContain("3D 模型");
+    expect(textOf(selfCheckContent("亮一点", { ...frame, model }, SOURCE, SOURCE))).toContain(`画面是 3D 模型：${model}（固定的默认视角和光，不是用户现在看的角度）。`);
+    expect(textOf(selfCheckContent("亮一点", frame, SOURCE, SOURCE))).not.toContain("3D 模型");
   });
 });

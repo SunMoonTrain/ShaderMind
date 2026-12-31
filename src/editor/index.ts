@@ -35,6 +35,7 @@ import { glsl } from "./glsl-language";
 import { variablePeek, type PeekProvider } from "./peek";
 import { openedSlider, valueSliders } from "./sliders";
 import { definitionNavigation } from "./definition";
+import { modelsSupported, surfaceClass } from "./shader-mode";
 import { signatureHelp } from "./signature-help";
 import { vscodeKeymap } from "./keymap";
 import { findTheme } from "./themes";
@@ -73,7 +74,9 @@ const baseTheme = EditorView.theme({
     backgroundColor: "var(--bg-card)",
     "--indent-marker-bg-color": "var(--ed-indent)",
     "--indent-marker-active-bg-color": "var(--ed-indent-active)",
+    "--syn-surface": "var(--syn-variable)",
   },
+  "&.sm-surface": { "--syn-surface": "var(--syn-uniform)" },
   "&.cm-focused": { outline: "none" },
   ".cm-scroller": { overflowX: "auto" },
   // 行号和代码之间的 --gutter-gap 全部由行号右边的两栏占：折叠箭头（--gutter-gap 减去改动标记那 6px）+ 改动标记（6px），
@@ -451,6 +454,8 @@ export interface EditorOptions {
   onCursor(info: CursorInfo): void;
   /** 双击变量弹出的悬浮窗里画什么（见 peek.ts）；不给就没有这个功能 */
   peek?: PeekProvider;
+  /** 支不支持 mainSurface；课程模式不支持 */
+  models?: boolean;
 }
 
 export function cursorInfo(state: EditorState): CursorInfo {
@@ -530,6 +535,8 @@ export function createEditor(options: EditorOptions): EditorHandle {
         scrollPastEnd(),
         glsl(),
         glslHover,
+        modelsSupported.of(options.models ?? true),
+        surfaceClass,
         options.peek ? variablePeek(options.peek) : [],
         numberScrub,
         definitionNavigation,

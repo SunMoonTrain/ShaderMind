@@ -330,6 +330,7 @@ export class CourseView {
       onChange: (source, live) => this.onEdit(source, live !== null),
       onCursor: (info) => host.onCursor(info),
       peek: peekWith(this.preview, () => this.togglePause()),
+      models: false,
     });
 
     // 公式视图只看编辑器里的代码，探针画在预览上；「检查」判的还是编辑器里的代码，不受探针影响

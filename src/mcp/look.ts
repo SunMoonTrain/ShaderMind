@@ -26,7 +26,8 @@ export interface LookState {
   tabs: TabInfo[];
   compile: CompileState;
   slots: SlotInfo[];
-  preview: { width: number; height: number; time: number; paused: boolean };
+  /** model：画面是 3D 模型时，哪个模型、从哪边看；画平面时是 null */
+  preview: { width: number; height: number; time: number; paused: boolean; model: string | null };
 }
 
 /** 一条报错写成一行；没有行号的（比如链接失败）不写行号 */
@@ -69,7 +70,7 @@ export function findTab(tabs: TabInfo[], id: number | undefined): TabInfo {
 
 export function look(state: LookState, id: number | undefined, withCode: boolean): string {
   const tab = findTab(state.tabs, id);
-  const { width, height, time, paused } = state.preview;
+  const { width, height, time, paused, model } = state.preview;
   const parts = [
     `ShaderMind ${state.version}${state.dev ? "（开发版）" : ""}，现在是${
       state.course ? "课程模式：用户眼前是课程，下面说的都是自由模式的标签" : "自由模式"
@@ -77,7 +78,7 @@ export function look(state: LookState, id: number | undefined, withCode: boolean
     `标签：\n${listTabs(state.tabs)}`,
     `「${tab.name}」的编译：${tab.active ? describeCompile(state.compile) : "没编译（只编当前标签），不要当成通过"}`,
     `纹理槽：\n${state.slots.map((slot, i) => `- iChannel${i}：${describeSlot(slot)}`).join("\n")}`,
-    `预览：${width}×${height}，iTime ${time.toFixed(2)} 秒，${paused ? "暂停着" : "在播放"}`,
+    `预览：${width}×${height}，iTime ${time.toFixed(2)} 秒，${paused ? "暂停着" : "在播放"}${model ? `。画的是 3D 模型：${model}（shadermind_shoot 拍的固定是球和默认视角）` : ""}`,
   ];
   if (withCode) parts.push(`${tab.id}「${tab.name}」的代码：\n\`\`\`glsl\n${tab.source}\n\`\`\``);
   return parts.join("\n\n");

@@ -10,7 +10,7 @@ import { baseName, readTextFile } from "../config";
 import { sourceRef, type Args } from "./args";
 import { Camera } from "./camera";
 import { McpError, TIMED_OUT } from "./error";
-import { findTab, look, type CompileState, type TabInfo } from "./look";
+import { findTab, look, type CompileState, type LookState, type TabInfo } from "./look";
 import { checkCourse, put, putName, type PutResult } from "./put";
 import { shoot } from "./shoot";
 
@@ -24,8 +24,8 @@ export interface McpHost {
   /** 当前标签的编译情况 */
   compileState(): CompileState;
   slots(): SlotInfo[];
-  /** 自由模式的预览：画布上一次的像素宽高、iTime、是不是暂停 */
-  preview(): { width: number; height: number; time: number; paused: boolean };
+  /** 自由模式的预览：画布上一次的像素宽高、iTime、是不是暂停、画的是哪个 3D 模型（见 LookState） */
+  preview(): LookState["preview"];
   /** 放进标签：更新还是新开、换不换过去都在这一下里定 */
   put(name: string, source: string): PutResult;
 }

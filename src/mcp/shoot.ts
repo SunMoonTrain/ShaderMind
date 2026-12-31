@@ -2,6 +2,8 @@
 import { usedChannels } from "../channel-usage";
 import type { SlotInfo } from "../channels";
 import { loadImageDataUrl } from "../config";
+import { shaderMode } from "../glsl";
+import { DEFAULT_VIEW, describeView } from "../model/orbit";
 import { shootArgs, type Args, type ImageRef, type Row } from "./args";
 import type { Camera } from "./camera";
 import { McpError } from "./error";
@@ -57,11 +59,11 @@ async function loadSlot(ref: ImageRef): Promise<SlotInfo> {
   return { ...ref, image, width: image.naturalWidth, height: image.naturalHeight };
 }
 
-/** 没写 label 的行标什么：改了哪些参数，什么都没改就写第几行 */
-function rowLabel(row: Row, index: number): string {
+/** 没写 label 的行标什么：改了哪些参数，什么都没改就写第几行。model：画的是 3D 模型，鼠标不起作用，不标 */
+export function rowLabel(row: Row, index: number, model: boolean): string {
   if (row.label) return row.label;
   const changes = Object.entries(row.params).map(([name, value]) => `${name} = ${value}`);
-  if (row.mouse) changes.push(`鼠标 ${row.mouse.join(", ")}`);
+  if (row.mouse && !model) changes.push(`鼠标 ${row.mouse.join(", ")}`);
   return changes.join("，") || `第 ${index + 1} 行`;
 }
 
@@ -70,6 +72,13 @@ export function missingSlots(source: string, slots: readonly SlotInfo[]): string
   return usedChannels(source)
     .filter((i) => !slots[i].image)
     .map((i) => `- iChannel${i}：${describeSlot(slots[i])}`);
+}
+
+/** 画的是 3D 模型时告诉 Claude 的：用的哪个模型和视角；给了鼠标就说明不适用 */
+export function modelNotes(model: boolean, rows: readonly Row[]): string[] {
+  if (!model) return [];
+  const mouse = rows.some((row) => row.mouse) ? ["鼠标不适用：mainSurface 的 iMouse 恒为 0，给的 mouse 没有用上"] : [];
+  return [`画的是 3D 模型：${describeView(DEFAULT_VIEW)}，光是默认的。固定用这个，和用户预览里选的模型、转的视角无关`, ...mouse];
 }
 
 const base64Of = (canvas: HTMLCanvasElement, quality: number) => canvas.toDataURL("image/jpeg", quality).replace(/^data:[^,]*,/, "");
@@ -83,7 +92,8 @@ export async function shoot(args: Args, deps: ShootDeps): Promise<{ text: string
   const aspect = rest.aspect ?? preview.width / preview.height;
   const slots = await Promise.all(deps.slots().map((slot, i) => (images.has(i) ? loadSlot(images.get(i)!) : slot)));
 
-  const labels = rows.length > 1 || rows[0].label ? rows.map(rowLabel) : null;
+  const { model } = shaderMode(source);
+  const labels = rows.length > 1 || rows[0].label ? rows.map((row, i) => rowLabel(row, i, model)) : null;
   const shape = { cols: times.length, rows: rows.length, labels: labels !== null };
   const compileTimes: (number | null)[] = [];
 
@@ -135,10 +145,11 @@ export async function shoot(args: Args, deps: ShootDeps): Promise<{ text: string
       size.width === width ? "" : `（要的是 ${width} 宽，${size === wanted ? "拼起来太长" : "图超过 1 MB"}，所以画小了）`
     }，整张图 ${sheet.width}×${sheet.height}，JPEG 质量 ${quality}`,
     `时间（秒）：${times.join("、")}`,
+    ...modelNotes(model, rows),
     `编译：\n${rows
       .map((row, r) => {
         const ms = compileTimes[r];
-        return `- ${rowLabel(row, r)}：${ms === null ? "和刚编过的是同一份代码，没有再编" : `${Math.round(ms)} 毫秒`}`;
+        return `- ${rowLabel(row, r, model)}：${ms === null ? "和刚编过的是同一份代码，没有再编" : `${Math.round(ms)} 毫秒`}`;
       })
       .join("\n")}`,
     `纹理槽：\n${slots.map((slot, i) => `- iChannel${i}：${describeSlot(slot)}${images.has(i) ? "（这次换的）" : ""}`).join("\n")}`,

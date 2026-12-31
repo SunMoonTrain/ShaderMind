@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { shootArgs, sourceRef } from "./args";
 import { MAX_SIDE, frameSize } from "./sheet";
+import { modelNotes, rowLabel } from "./shoot";
 
 describe("拍的参数", () => {
   it("什么都不给：当前标签、1.3 秒、一行、320 宽、预览的比例", () => {
@@ -72,5 +73,20 @@ describe("每帧画多大", () => {
         }
       }
     }
+  });
+});
+
+describe("画的是 3D 模型", () => {
+  const { rows } = shootArgs({ rows: [{ params: { P: "0.5" }, mouse: [0.5, 0.5] }, {}] });
+
+  it("写明用的模型和视角；给了鼠标说明不适用，行的标注里也不写鼠标", () => {
+    expect(modelNotes(true, rows)).toEqual([expect.stringContaining("球，从正面向左偏 30°、俯视 20°"), expect.stringContaining("鼠标不适用")]);
+    expect(modelNotes(true, [rows[1]])).toHaveLength(1);
+    expect(rowLabel(rows[0], 0, true)).toBe("P = 0.5");
+  });
+
+  it("画平面时和以前一样", () => {
+    expect(modelNotes(false, rows)).toEqual([]);
+    expect(rowLabel(rows[0], 0, false)).toBe("P = 0.5，鼠标 0.5, 0.5");
   });
 });

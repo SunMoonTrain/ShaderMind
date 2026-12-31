@@ -4,6 +4,7 @@ import { EditorView, keymap, repositionTooltips, showTooltip, type Tooltip } fro
 
 import { collectUserSymbols, renderSymbolInfo } from "./completion";
 import { KEYWORDS, lookupSymbol, QUALIFIERS, TYPES } from "./glsl-data";
+import { modeOf } from "./shader-mode";
 
 /**
  * 双击变量，旁边弹出悬浮窗，画出这一步算出来的值（内容见 formula/peek-view.ts）。
@@ -67,7 +68,7 @@ export function peekWordAt(state: EditorView["state"], pos: number): { name: str
   // 分量（.xy）、预处理指令、注释
   if (/\.\s*$/.test(line.text.slice(0, from)) || /^\s*#/.test(line.text)) return null;
   if (/comment/i.test(syntaxTree(state).resolveInner(line.from + from, 1).name)) return null;
-  const builtin = lookupSymbol(name)?.kind;
+  const builtin = lookupSymbol(name, modeOf(state))?.kind;
   if (builtin === "内置函数" || builtin === "类型") return null;
   const user = collectUserSymbols(state.doc.toString()).find((s) => s.name === name);
   if (user && user.kind !== "variable") return null;
@@ -90,7 +91,7 @@ export function variablePeek(provider: PeekProvider): Extension {
       const host = document.createElement("div");
       host.className = "sm-peek-value";
       const known = collectUserSymbols(view.state.doc.toString()).find((s) => s.name === word.name);
-      const builtin = lookupSymbol(word.name);
+      const builtin = lookupSymbol(word.name, modeOf(view.state));
       const info = (signature: string, line: number | null) =>
         renderSymbolInfo(line === null && builtin ? builtin.kind : "变量", { signature, doc: "" }, line === null ? undefined : `第 ${line} 行`);
       let head = info(known?.signature ?? word.name, known && !builtin ? known.line : null);

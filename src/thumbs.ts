@@ -4,6 +4,7 @@
  * - 图存在文件所在文件夹的 `.shadermind/thumbs/` 里，40×40 的 PNG。缓存的键是「文件路径 + 文件内容的哈希」：
  *   文件夹就是缓存所在的地方，文件名是「文件名的哈希-内容的哈希.png」。
  * - 什么时候有图：保存文件时截当前预览的一帧（saved）；没有图的文件在后台按 iTime = 2 秒离屏渲染一帧。
+ *   画成 3D 模型的文件保存时也在后台渲染（refresh）：固定用球和默认视角，不跟着预览转。
  *   后台一次只处理一个文件，排着队来。
  * - 内容哈希按磁盘上的文件算：编辑器里改了还没保存，图不变。
  * - 编译不过的文件没有图（界面上显示彩色方块 + 首字）；内容变了才会再试。
@@ -118,6 +119,12 @@ export class ThumbStore {
     entry.failed = null;
     this.show(entry, image, hash);
     await this.store(path, content, image);
+  }
+
+  /** 文件刚保存，不截预览：马上重新核对，内容变了就在后台渲染 */
+  refresh(path: string): void {
+    this.entry(path).checkedAt = -Infinity;
+    this.want([path]);
   }
 
   /** 排着的都处理完时兑现 */

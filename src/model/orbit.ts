@@ -2,7 +2,7 @@
  * 模型模式的相机：绕着模型转，模型不动。纯函数，不碰界面和 WebGL。
  * 坐标系和 Unity 一样是左手系：x 向右，y 向上，z 背离观察者。模型正面朝 −z，从正面看时相机在 −z 方向。
  */
-import { SHAPES, boundingRadius, type Shape } from "./mesh";
+import { SHAPES, boundingRadius, shapeName, type Shape } from "./mesh";
 
 export type Vec3 = [number, number, number];
 
@@ -145,4 +145,13 @@ export function sanitizeView(value: unknown): ModelView {
     zoom: number(zoom, DEFAULT_VIEW.zoom, ZOOM_RANGE.min, ZOOM_RANGE.max),
     light: lit ? normalize(light as Vec3) : DEFAULT_VIEW.light,
   };
+}
+
+/** 写给 AI 看的：哪个模型、从哪边看 */
+export function describeView(view: ModelView): string {
+  const yaw = Math.round(view.yaw);
+  const pitch = Math.round(view.pitch);
+  const turned = yaw ? `从正面向${yaw > 0 ? "左" : "右"}偏 ${Math.abs(yaw)}°` : "正对正面";
+  const tilted = pitch ? `${pitch > 0 ? "俯视" : "仰视"} ${Math.abs(pitch)}°` : "平视";
+  return `${shapeName(view.shape)}，${turned}、${tilted}，距离是默认的 ${+view.zoom.toFixed(2)} 倍`;
 }

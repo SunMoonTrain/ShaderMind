@@ -1,4 +1,5 @@
 import type { ShaderDiagnostic } from "../glsl";
+import { describeView, type ModelView } from "../model/orbit";
 import type { FilterMode, WrapMode } from "../renderer";
 import type { EditorSettings } from "../settings";
 import { AiPanel, type RequestView } from "../ui/ai-panel";
@@ -43,11 +44,10 @@ export interface AssistantHost {
   compile(): ShaderDiagnostic[];
   /**
    * 按设置的宽度和质量截一帧（JPEG data URL + 缩小后的像素）：fixedTime 为空时是当前画面，
-   * 给了就按这个时间画（截帧自检用）。还没有能画的着色器、显卡上下文丢了时返回 null
+   * 给了就按这个时间画（截帧自检用）。还没有能画的着色器、显卡上下文丢了时返回 null。
+   * view：画的是 3D 模型时用的模型和视角，画平面时是 null
    */
-  captureFrame(
-    fixedTime?: number,
-  ): { dataUrl: string; width: number; height: number; time: number; pixels: Uint8ClampedArray } | null;
+  captureFrame(fixedTime?: number): Shot | null;
   /** 预览的显卡上下文丢了（显卡重置）：编译检查和截帧都做不了，等它恢复 */
   gpuLost(): boolean;
   /** 预览画布的像素尺寸 */
@@ -73,6 +73,24 @@ export interface AssistantHost {
   /** 弹出选图片的对话框，返回选中图片的 data URL 和文件名；取消时为空数组 */
   pickReferenceImages(): Promise<{ dataUrl: string; name: string }[]>;
 }
+
+interface Shot {
+  dataUrl: string;
+  width: number;
+  height: number;
+  time: number;
+  pixels: Uint8ClampedArray;
+  view: ModelView | null;
+}
+
+/** 发给模型的一帧 */
+const attachmentOf = (shot: Shot): FrameAttachment => ({
+  data: shot.dataUrl.slice(shot.dataUrl.indexOf(",") + 1),
+  width: shot.width,
+  height: shot.height,
+  time: shot.time,
+  model: shot.view && describeView(shot.view),
+});
 
 type Done = Extract<Outcome, { kind: "done" }> & { message: Message };
 
@@ -280,12 +298,12 @@ export class Assistant {
     if (attach && !from && !gpuLost) {
       const shot = this.host.captureFrame();
       if (shot) {
-        frame = { data: shot.dataUrl.slice(shot.dataUrl.indexOf(",") + 1), width: shot.width, height: shot.height, time: shot.time };
+        frame = attachmentOf(shot);
       } else {
         view.note("预览还没有能画的着色器，这次没附画面", "warn");
       }
     }
-    if (frame) view.attachment(`data:image/jpeg;base64,${frame.data}`, `附上的画面：第 ${frame.time.toFixed(2)} 秒，${frame.width}×${frame.height}`);
+    if (frame) view.attachment(`data:image/jpeg;base64,${frame.data}`, `附上的画面：第 ${frame.time.toFixed(2)} 秒，${frame.width}×${frame.height}${frame.model ? `，${frame.model}` : ""}`);
     this.history = trimHistory(this.history, settings.aiHistoryTurns);
     const messages = buildMessages({
       request,
@@ -505,7 +523,7 @@ export class Assistant {
           break;
         }
         const { shot } = checked;
-        view.attachment(shot.dataUrl, `自检截图：第 ${shot.time.toFixed(2)} 秒，${shot.width}×${shot.height}，${describeStats(checked.stats)}`);
+        view.attachment(shot.dataUrl, `自检截图：第 ${shot.time.toFixed(2)} 秒，${shot.width}×${shot.height}，${shot.view ? describeView(shot.view) : describeStats(checked.stats)}`);
         if (!checked.passed) {
           const problem = `${atSeconds(checked.flat.times)}${checked.flat.message}`;
           if (rejected >= settings.aiPrecheckRetries || outOfCalls()) {
@@ -543,14 +561,8 @@ export class Assistant {
             break;
           }
           round++;
-          const frameShot: FrameAttachment = {
-            data: shot.dataUrl.slice(shot.dataUrl.indexOf(",") + 1),
-            width: shot.width,
-            height: shot.height,
-            time: shot.time,
-          };
           await followUp(
-            selfCheckContent(request, frameShot, expected, seen, checked.flat, references.length) as ContentBlockParam[],
+            selfCheckContent(request, attachmentOf(shot), expected, seen, checked.flat, references.length) as ContentBlockParam[],
             CHECK_STEP_TOOLS,
             `正在自检第 ${shot.time.toFixed(2)} 秒的画面…`,
           );

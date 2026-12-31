@@ -83,3 +83,9 @@ describe("换成 uniform", () => {
     expect(build("const float X = «0.5»;")).toBeNull();
   });
 });
+
+it("mainSurface 的入口也认得：全局 const 在它开头赋值", () => {
+  const out = build("const float X = «0.5»;\nvoid mainSurface(out vec4 c, in vec3 p, in vec3 n, in vec2 uv) { c = vec4(X); }")!;
+  expect(out).toContain("in vec2 uv) { sm_init(); c = vec4(X); }");
+  expect(out).toMatch(/\nX = +\(sm_knob\.x\);\n/);
+});

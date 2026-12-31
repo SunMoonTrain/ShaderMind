@@ -15,6 +15,7 @@ import {
   BUILTIN_VARIABLES,
   KEYWORDS,
   QUALIFIERS,
+  SURFACE_SYMBOLS,
   TYPES,
 } from "./glsl-data";
 
@@ -38,6 +39,8 @@ interface GlslState {
  * 颜色完全交给括号配对着色（decorations.ts）。节点类型统一，括号匹配照常工作。
  */
 const bracketTag = Tag.define();
+/** iCameraPos、iLightDir：含 mainSurface 的代码里是内置 uniform 的颜色，别的代码里是普通变量的（见 shader-mode.ts） */
+const surfaceTag = Tag.define();
 
 const NUMBER = /^(?:0[xX][0-9a-fA-F]+[uU]?|(?:\d+\.\d*|\.\d+|\d+)(?:[eE][+-]?\d+)?[fFuU]?)/;
 const OPERATOR = /^(?:<<=|>>=|\+\+|--|<<|>>|<=|>=|==|!=|&&|\|\||\^\^|[-+*/%&|^]=|[-+*/%<>=!~&|^?:])/;
@@ -113,6 +116,7 @@ const parser: StreamParser<GlslState> = {
 
       const isCall = stream.match(/^\s*\(/, false);
       if (isCall) return word in BUILTIN_FUNCTIONS ? "builtinFunction" : "function";
+      if (word in SURFACE_SYMBOLS) return "surfaceUniform";
       if (/^[A-Z][A-Z0-9_]+$/.test(word)) return "constant";
       return "variable";
     }
@@ -162,6 +166,7 @@ const parser: StreamParser<GlslState> = {
     type: t.typeName,
     bool: t.bool,
     uniform: t.special(t.variableName),
+    surfaceUniform: surfaceTag,
     builtinVar: t.standard(t.variableName),
     builtinFunction: t.standard(t.function(t.variableName)),
     function: t.function(t.variableName),
@@ -189,6 +194,7 @@ export const glslHighlightStyle = HighlightStyle.define([
   { tag: t.typeName, color: "var(--syn-type)" },
   { tag: t.bool, color: "var(--syn-bool)" },
   { tag: t.special(t.variableName), color: "var(--syn-uniform)" },
+  { tag: surfaceTag, color: "var(--syn-surface)" },
   { tag: t.standard(t.variableName), color: "var(--syn-builtin-var)" },
   { tag: t.standard(t.function(t.variableName)), color: "var(--syn-builtin-fn)" },
   { tag: t.function(t.variableName), color: "var(--syn-function)" },

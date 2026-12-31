@@ -8,7 +8,6 @@ import { syntaxTree } from "@codemirror/language";
 import type { EditorState } from "@codemirror/state";
 import { hoverTooltip } from "@codemirror/view";
 import {
-  APP_SYMBOLS,
   BOOLEANS,
   BUILTIN_FUNCTIONS,
   BUILTIN_VARIABLES,
@@ -17,10 +16,12 @@ import {
   SNIPPETS,
   TYPE_DOCS,
   TYPES,
+  appSymbols,
   lookupSymbol,
   type SymbolDoc,
 } from "./glsl-data";
 import { opensPeek, peekShown } from "./peek";
+import { modeOf, modelsSupported } from "./shader-mode";
 
 // ------------------------------------------------------------------ 签名着色
 
@@ -180,13 +181,6 @@ const staticOptions: Completion[] = [
     detail: "内置",
     info: infoFor("内置函数", doc),
   })),
-  ...Object.entries(APP_SYMBOLS).map(([label, doc]) => ({
-    label,
-    type: "variable",
-    detail: doc.signature.split(" ").slice(-2, -1)[0],
-    boost: 3,
-    info: infoFor("内置 uniform", doc),
-  })),
   ...Object.entries(BUILTIN_VARIABLES).map(([label, doc]) => ({
     label,
     type: "variable",
@@ -198,6 +192,16 @@ const staticOptions: Completion[] = [
     snippetCompletion(s.template, { label: s.label, detail: s.detail, type: "snippet", boost: -3 }),
   ),
 ];
+
+/** 注入的 uniform 和输入输出：含 mainSurface 的代码里多两个，有的说明也不一样 */
+const appOptions = (state: EditorState): Completion[] =>
+  Object.entries(appSymbols(modeOf(state))).map(([label, doc]) => ({
+    label,
+    type: "variable",
+    detail: doc.signature.split(" ").slice(-2, -1)[0],
+    boost: 3,
+    info: infoFor("内置 uniform", doc),
+  }));
 
 const SWIZZLES = [
   "x", "y", "z", "w", "xy", "xz", "yz", "yx", "zy", "xyz", "xxx",
@@ -257,7 +261,7 @@ export function glslCompletionSource(context: CompletionContext): CompletionResu
 
   return {
     from: word ? word.from : pos,
-    options: [...user, ...staticOptions],
+    options: [...user, ...appOptions(state), ...(state.facet(modelsSupported) ? staticOptions : staticOptions.filter((o) => o.label !== "mainSurface"))],
     validFor: /^\w*$/,
   };
 }
@@ -281,7 +285,7 @@ export const glslHover = hoverTooltip(
     if (line.text[start - line.from - 1] === ".") return null;
 
     let dom: HTMLElement | null = null;
-    const builtin = lookupSymbol(word);
+    const builtin = lookupSymbol(word, modeOf(view.state));
     if (builtin) {
       dom = renderSymbolInfo(builtin.kind, builtin.doc);
     } else {

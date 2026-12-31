@@ -2,6 +2,8 @@
  * GLSL ES 3.00 的词表与内置函数文档，供语法高亮、自动补全和悬停提示共用。
  */
 
+import type { ShaderMode } from "../glsl";
+
 export const KEYWORDS = [
   "if", "else", "for", "while", "do", "switch", "case", "default",
   "break", "continue", "return", "discard", "struct",
@@ -67,6 +69,26 @@ export const APP_SYMBOLS: Record<string, SymbolDoc> = {
     doc: "片段着色器的输出颜色。写 mainImage() 时它是参数；直接写 main() 时写入这个全局输出。",
   },
 };
+
+/** 代码里出现 mainSurface 时才有的 uniform */
+export const SURFACE_SYMBOLS: Record<string, SymbolDoc> = {
+  iCameraPos: {
+    signature: "uniform vec3 iCameraPos",
+    doc: "相机的位置，和 pos 同一个坐标系。视线方向是 normalize(iCameraPos - pos)。",
+  },
+  iLightDir: { signature: "uniform vec3 iLightDir", doc: "指向光源的单位向量，右键拖动预览可以改。漫反射是 max(dot(normal, iLightDir), 0.0)。" },
+};
+
+/** 画成 3D 模型时含义不一样的 */
+const MODEL_SYMBOLS: Record<string, SymbolDoc> = {
+  iMouse: { signature: "uniform vec4 iMouse", doc: "画 3D 模型时恒为 0：鼠标用来转视角和光。" },
+  vUV: { signature: "in vec2 vUV", doc: "模型的贴图坐标，0 到 1，等于 mainSurface 的参数 uv。屏幕坐标用 gl_FragCoord。" },
+};
+
+/** 这种代码里有哪些注入的 uniform 和输入输出 */
+export function appSymbols({ surface, model }: ShaderMode): Record<string, SymbolDoc> {
+  return { ...APP_SYMBOLS, ...(surface ? SURFACE_SYMBOLS : {}), ...(model ? MODEL_SYMBOLS : {}) };
+}
 
 /** GLSL 内置变量。 */
 export const BUILTIN_VARIABLES: Record<string, SymbolDoc> = {
@@ -206,6 +228,12 @@ export const SNIPPETS: SnippetDef[] = [
       "void mainImage(out vec4 fragColor, in vec2 fragCoord) {\n\tvec2 uv = fragCoord / iResolution.xy;\n\t${}\n\tfragColor = vec4(${uv, 0.0}, 1.0);\n}",
   },
   {
+    label: "mainSurface",
+    detail: "3D 模型入口",
+    template:
+      "void mainSurface(out vec4 fragColor, in vec3 pos, in vec3 normal, in vec2 uv) {\n\tvec3 view = normalize(iCameraPos - pos);\n\tfloat light = max(dot(normal, iLightDir), 0.0);\n\t${}\n\tfragColor = vec4(vec3(${0.8}) * (0.15 + light), 1.0);\n}",
+  },
+  {
     label: "uv",
     detail: "居中并按短边归一化的坐标",
     template: "vec2 ${uv} = (fragCoord * 2.0 - iResolution.xy) / min(iResolution.x, iResolution.y);",
@@ -269,8 +297,9 @@ export const SNIPPETS: SnippetDef[] = [
   },
 ];
 
-export function lookupSymbol(word: string): { kind: string; doc: SymbolDoc } | null {
-  if (APP_SYMBOLS[word]) return { kind: "内置 uniform", doc: APP_SYMBOLS[word] };
+export function lookupSymbol(word: string, mode: ShaderMode): { kind: string; doc: SymbolDoc } | null {
+  const app = appSymbols(mode)[word];
+  if (app) return { kind: "内置 uniform", doc: app };
   if (BUILTIN_VARIABLES[word]) return { kind: "内置变量", doc: BUILTIN_VARIABLES[word] };
   if (BUILTIN_FUNCTIONS[word]) return { kind: "内置函数", doc: BUILTIN_FUNCTIONS[word] };
   if (TYPE_DOCS[word]) return { kind: "类型", doc: { signature: word, doc: TYPE_DOCS[word] } };

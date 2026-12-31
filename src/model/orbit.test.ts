@@ -4,6 +4,7 @@ import {
   DEFAULT_VIEW,
   ZOOM_RANGE,
   cameraPosition,
+  describeView,
   lightBehind,
   orbit,
   resetView,
@@ -119,4 +120,10 @@ describe("读配置", () => {
     expect(sanitizeView(undefined)).toEqual(DEFAULT_VIEW);
     expect(sanitizeView({ shape: "cat", yaw: "1", pitch: null, zoom: 99, light: [0, 0, 0] })).toEqual({ ...DEFAULT_VIEW, zoom: 4 });
   });
+});
+
+it("写给 AI 看的视角", () => {
+  expect(describeView(DEFAULT_VIEW)).toBe("球，从正面向左偏 30°、俯视 20°，距离是默认的 1 倍");
+  expect(describeView({ ...front, shape: "torus", yaw: -170.4, pitch: -5, zoom: 1.4918 })).toBe("圆环，从正面向右偏 170°、仰视 5°，距离是默认的 1.49 倍");
+  expect(describeView(front)).toBe("球，正对正面、平视，距离是默认的 1 倍");
 });

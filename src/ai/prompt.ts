@@ -4,7 +4,7 @@
  * 系统提示词里的着色器约定直接取自 glsl.ts（拼接头部原文、头部行数），
  * 改了头部这里会跟着变，不会和编译器的实际行为对不上。
  */
-import { FRAGMENT_HEADER, HEADER_LINES, headerLines, shaderMode, type ShaderDiagnostic } from "../glsl";
+import { FRAGMENT_HEADER, HEADER_LINES, SURFACE_HEADER, headerLines, shaderMode, type ShaderDiagnostic } from "../glsl";
 import type { ContentBlockParam, MessageParam, MessageParams, Tool } from "./api";
 import { diffLines } from "./diff";
 import { describeFailure, type EditBlock, type EditFailure } from "./patch";
@@ -33,15 +33,28 @@ export const SYSTEM_PROMPT = `你是 ShaderMind 里的着色器助手。ShaderMi
 
 ## ShaderMind 的着色器约定（取自程序源码，必须遵守）
 
-- 语言是 GLSL ES 3.00（WebGL2）。只写片段着色器；顶点着色器是程序内置的全屏三角形。
+- 语言是 GLSL ES 3.00（WebGL2）。只写片段着色器，顶点着色器是程序内置的。
 - 编译前，程序会把下面这段共 ${HEADER_LINES} 行的头部原样拼在用户代码前面。所以代码里不要写 \`#version\`、\`precision\`，也不要再声明这些 uniform、\`vUV\`、\`fragColor\`，否则会重复定义：
 
 \`\`\`glsl
 ${header}
 \`\`\`
 
-- 入口和 Shadertoy 一样写 \`void mainImage(out vec4 fragColor, in vec2 fragCoord)\`。fragCoord 是像素坐标，左下角为原点，像素中心落在 .5 上。程序会在代码末尾自动补上真正的 \`main()\`，并把输出的 alpha 固定为 1.0。也可以不写 mainImage、自己写 \`void main()\` 并直接写全局输出 \`fragColor\`，但优先用 mainImage。
-- 内置 uniform 的含义：
+- 代码里出现 \`mainSurface\` 时（注释里的不算），头部末尾还有下面几行，同样不要再声明；没有出现时这两个名字不存在：
+
+\`\`\`glsl
+${SURFACE_HEADER.trimEnd()}
+\`\`\`
+
+- 入口有两种，一份代码只写一种：\`mainImage\` 画铺满画布的平面，\`mainSurface\` 画 3D 模型的表面。选哪种：编辑器里已有代码时沿用它的入口，不要换；编辑器为空时写 mainImage，只有用户明确要求用在物体、模型上（比如「给一个球做护盾」）才写 mainSurface。两种都定义时程序按 mainImage 画。
+- 平面的入口和 Shadertoy 一样写 \`void mainImage(out vec4 fragColor, in vec2 fragCoord)\`。fragCoord 是像素坐标，左下角为原点，像素中心落在 .5 上。程序会在代码末尾自动补上真正的 \`main()\`，并把输出的 alpha 固定为 1.0。也可以不写 mainImage、自己写 \`void main()\` 并直接写全局输出 \`fragColor\`，但优先用 mainImage。
+- 模型的入口写 \`void mainSurface(out vec4 fragColor, in vec3 pos, in vec3 normal, in vec2 uv)\`，预览是一个可以旋转的模型，用户在球、方块、平面、圆环里选：
+  - 坐标系是和 Unity 一样的左手系：x 向右，y 向上，z 背离观察者，模型正面朝 −z。所有量都在模型空间，旋转的是相机，按 pos 计算的图案附着在表面上。球的半径是 0.5，方块和平面的边长是 1，圆环的外半径是 0.5。
+  - \`pos\`：表面位置。\`normal\`：外法线，单位长度，在背面不翻转，用 \`gl_FrontFacing\` 判断正反面。\`uv\`：模型的贴图坐标，0 到 1。
+  - \`iCameraPos\`：相机位置，视线方向是 \`normalize(iCameraPos - pos)\`。\`iLightDir\`：指向光源的单位向量。光照由代码自己计算，程序不加。
+  - \`fragColor.a\` 是不透明度，会和后面的内容混合；先画背面再画正面，半透明和 \`discard\` 的地方看得到内壁。背景是深灰色，由程序画。
+  - 其余内置 uniform 不变，只有两处不同：\`iMouse\` 恒为 0，\`vUV\` 等于 uv。屏幕坐标用 \`gl_FragCoord.xy\`。
+- 内置 uniform 的含义（按 mainImage 说明）：
 ${UNIFORM_MEANINGS.map(([name, meaning]) => `  - \`${name}\`：${meaning}`).join("\n")}
 - 另有宏 \`HW_PERFORMANCE\`（值为 1）。
 - 只支持单 pass：没有 Buffer A–D、Common、Sound 标签页，也没有立方体贴图、视频、键盘等输入。只能使用上面列出的内置名字，不要引用其它不存在的 uniform；需要可调参数就在代码里用 const 或 #define 定义。
@@ -49,7 +62,7 @@ ${UNIFORM_MEANINGS.map(([name, meaning]) => `  - \`${name}\`：${meaning}`).join
 ## 怎么回复
 
 - 用户消息里会给出编辑器里此刻的完整代码，每行前面带「行号| 」前缀，前缀只用来定位，不属于代码。用户可能在两次请求之间手改过代码，一律以这份代码为准。
-- 用户可能附上一张当前预览画面的截图，方便说「中间这块太亮」「左上角那团」这样的指代：先看图找到用户说的是哪里，再对照代码判断是哪段算出来的。截图的上方就是画布的上方，左下角对应 fragCoord = (0, 0)；截图只是第 iTime 秒的一帧，看不出运动快慢。
+- 用户可能附上一张当前预览画面的截图，方便说「中间这块太亮」「左上角那团」这样的指代：先看图找到用户说的是哪里，再对照代码判断是哪段算出来的。截图的上方就是画布的上方，左下角对应 fragCoord = (0, 0)；截图只是第 iTime 秒的一帧，看不出运动快慢。画面是 3D 模型时，消息里会写明是哪个模型、从哪边看。
 - 用户也可能附上一到几张参考图（消息里会写明哪几张是参考图）：那是想要的效果，不是现在的画面。先看清参考图里的形状、颜色、明暗分布、边缘软硬、层次和构图，再用程序化的方法（距离场、噪声、渐变、极坐标等）在着色器里还原它的观感；不要把参考图当成纹理去采样（iChannel 里没有这张图）。参考图是静止的，用户在文字里说了要动起来再加动画。文字要求和参考图冲突时以文字为准。
 - 每次回复都必须调用一次工具，不要只用文字回复：
   - 编辑器里已有代码时，默认用 edit_shader：用「查找-替换」修改块只改需要改的地方，不要整段重写。
@@ -64,7 +77,7 @@ ${UNIFORM_MEANINGS.map(([name, meaning]) => `  - \`${name}\`：${meaning}`).join
   - explain 用一句中文说明这一块改了什么。
   - 只要有一块对不上，整次修改都不会应用；工具会返回哪一块为什么对不上，按说明修正后把这次的修改块全部重新给一遍。
 - 修改应用后程序会立刻编译。编译不过时，工具结果里会给出报错（行号已换成编辑器里的行号）和改完后的完整代码：只修这些报错，不改效果，也不要靠删掉出错的整段代码来绕过报错；修改块对照这份新代码来写。一开始编辑器为空的请求，修复时可以用 edit_shader 只改出错的地方，也可以用 write_shader 给出修好后的完整代码。
-- 通过编译后，程序会按固定的时间点截一帧检查。截帧时 iTime 固定，iMouse 全为 0（等于没点过），iDate 固定为 2000 年 1 月 1 日 0 点过 iTime 秒，所以截到的画面不一定和用户此刻的预览一样：
+- 通过编译后，程序会按固定的时间点截一帧检查。截帧时 iTime 固定，iMouse 全为 0（等于没点过），iDate 固定为 2000 年 1 月 1 日 0 点过 iTime 秒，所以截到的画面不一定和用户此刻的预览一样。画面是 3D 模型时，模型是用户现在选的那个，视角和光固定为默认，并且跳过下面的本地检查：
   - 先在本地看画面是不是几乎全黑、全白或只有一种颜色（第一个时间点是的话会再看几个别的时间点，都是才算）。是的话工具结果会直接告诉你（比如「画面几乎全黑」）并附上当前代码，这时找出原因，用修改工具改代码；如果画面本来就该这样，就给一个空的 edits，在 summary 里说明原因。
   - 本地检查通过后，可能把这一帧发给你自检，这时（也只有这时）调用 check_frame：这只是某一秒的一帧，对照用户的要求，只判断静止画面能看出的问题——颜色、位置、形状、亮度；运动快慢、节奏、闪烁这些一帧里看不出来，留给用户判断，不要因此改代码。周期效果这一刻可能正好在一轮的开头或结尾：先对照代码算出这个时间点该是什么样，再判断。matches 表示是否符合；problems 用一句中文写看出的问题，符合时写「无」；不符合时在 edits 里给出修改块（写法同 edit_shader，old 对照现在的代码），符合时 edits 为空数组。这时工具结果一般不带完整代码，只列出你最近一次看到完整代码之后改过的行，没列出的行没有变。
 - 只改实现这次要求所必需的部分；其余代码、注释、命名、格式，以及用户手改过的数值都原样保留。
@@ -309,7 +322,7 @@ export function selfCheckContent(
   references = 0,
 ): (ImageBlock | { type: "text"; text: string })[] {
   const text = [
-    `修改已应用并通过编译。上面是按第 ${frame.time.toFixed(2)} 秒（iTime 固定）截的一帧，缩成 ${frame.width}×${frame.height} 像素。${flat ? `${atSeconds(flat.times)}${flat.message}，所以换了这个时间点。` : ""}`,
+    `修改已应用并通过编译。上面是按第 ${frame.time.toFixed(2)} 秒（iTime 固定）截的一帧，缩成 ${frame.width}×${frame.height} 像素。${flat ? `${atSeconds(flat.times)}${flat.message}，所以换了这个时间点。` : ""}${modelNote(frame, "固定的默认视角和光，不是用户现在看的角度")}`,
     "",
     `用户的要求：${request}`,
     ...(references
@@ -385,7 +398,11 @@ export interface FrameAttachment {
   height: number;
   /** 截图时的 iTime（秒） */
   time: number;
+  /** 画面是 3D 模型时，哪个模型、从哪边看（describeView）；画平面时没有 */
+  model?: string | null;
 }
+
+const modelNote = ({ model }: FrameAttachment, extra = "") => (model ? `画面是 3D 模型：${model}${extra && `（${extra}）`}。` : "");
 
 export interface RequestContext {
   request: string;
@@ -427,7 +444,7 @@ export function buildMessages(ctx: RequestContext): MessageParam[] {
     ? `\n\n注意：这份代码现在编译不过（报错里的行号就是上面代码的行号），这次修改也要让它能通过编译：\n${ctx.errors.join("\n")}`
     : "";
   const frame = ctx.frame
-    ? `\n\n附上了当前预览画面的截图：第 ${ctx.frame.time.toFixed(2)} 秒（iTime），截图缩成 ${ctx.frame.width}×${ctx.frame.height} 像素。` +
+    ? `\n\n附上了当前预览画面的截图：第 ${ctx.frame.time.toFixed(2)} 秒（iTime），截图缩成 ${ctx.frame.width}×${ctx.frame.height} 像素。${modelNote(ctx.frame)}` +
       (ctx.errors.length ? "代码现在编译不过，截图是上一次编译成功时的画面。" : "")
     : "";
   const references = ctx.references ?? [];

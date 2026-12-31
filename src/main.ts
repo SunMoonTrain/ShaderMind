@@ -51,7 +51,7 @@ import { DEFAULT_SHADER, shaderMode, type ShaderDiagnostic } from "./glsl";
 import { LatestJob } from "./latest-job";
 import { LiveKnob } from "./live-knob";
 import { SHAPES, type Shape } from "./model/mesh";
-import { lightBehind, orbit, resetView, turnLight, zoomBy, type ModelView } from "./model/orbit";
+import { describeView, lightBehind, orbit, resetView, turnLight, zoomBy, type ModelView } from "./model/orbit";
 import { ThumbStore, thumbKey } from "./thumbs";
 import { CHANNEL_COUNT, Renderer } from "./renderer";
 import { FONT_SIZE_RANGE, UI_FONT_SIZE_RANGE, sanitizeSettings, type EditorSettings } from "./settings";
@@ -1002,7 +1002,12 @@ async function main(): Promise<void> {
               return { kind: "done", diagnostics: checked.diagnostics };
             },
             slots: () => channels.info(),
-            preview: () => ({ ...renderer.size, time: renderer.getTime(), paused: renderer.isPaused() }),
+            preview: () => ({
+              ...renderer.size,
+              time: renderer.getTime(),
+              paused: renderer.isPaused(),
+              model: renderer.showsModel ? describeView(renderer.modelView) : null,
+            }),
             put: putFromClaude,
           },
           (status) => setMcpStatus(statusText(status)),
@@ -1367,8 +1372,10 @@ async function main(): Promise<void> {
   /**
    * 保存之后更新这个文件的缩略图：截当前预览的那一帧。预览画的不是刚存下去的这份内容（停止输入后还没到自动编译的时间）
    * 就先编一次；编译不过的文件没有缩略图。存的不是当前标签、或者现在截不了（显卡上下文丢了），交给后台去渲染。
+   * 含 mainSurface 的也交给后台：预览里的模型、视角、光是所有文件共用的，截下来每次都不一样。
    */
   function thumbOnSave(tab: Tab, path: string, content: string): void {
+    if (shaderMode(content).surface) return thumbs.refresh(path);
     if (tab !== active || courseActive || renderer.isContextLost()) return thumbs.want([path]);
     if (editor.getSource() !== content) return thumbs.want([path]);
     if (compiledSource !== content) {

@@ -126,3 +126,13 @@ describe("firstVisibleFrame：第一个时间点判为单色时再看备用时�
     expect(firstVisibleFrame(TIMES, () => null, THRESHOLD)).toBeNull();
   });
 });
+
+it("画的是 3D 模型时不检查：全黑也直接用第一帧", () => {
+  const asked: number[] = [];
+  const capture = (time: number) => {
+    asked.push(time);
+    return { time, pixels: new Uint8ClampedArray(64), view: {} };
+  };
+  expect(firstVisibleFrame([1, 2], capture, 0.001)).toMatchObject({ passed: true, flat: null, shot: { time: 1 } });
+  expect(asked).toEqual([1]);
+});

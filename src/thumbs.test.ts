@@ -197,3 +197,20 @@ describe("文件缩略图", () => {
     expect(store.get("c:/shaders/AURORA.glsl")).toBe("图(极光)");
   });
 });
+
+describe("保存时交给后台", () => {
+  it("刚核对过也马上再核对一次，内容变了就重画", async () => {
+    const { backend, log, disk } = fake({ [A]: "a" });
+    const store = new ThumbStore(backend);
+    store.want([A]);
+    await store.whenIdle();
+    disk.set(A, "b");
+    store.want([A]);
+    await store.whenIdle();
+    expect(store.get(A)).toBe("图(a)");
+    store.refresh(A);
+    await store.whenIdle();
+    expect(store.get(A)).toBe("图(b)");
+    expect(log.filter((line) => line.startsWith("render"))).toEqual(["render a", "render b"]);
+  });
+});

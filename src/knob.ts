@@ -3,7 +3,7 @@
  * 这里是纯文本处理：认出能换的数，改写代码。怎么用见 live-knob.ts。
  *
  * GLSL ES 3.00 里 const 和全局变量的初始值必须是编译时就知道的，不能用 uniform。所以用到这个数的（隔着几层也算）：
- * 全局的改成不带初始值的普通变量，在 mainImage 开头赋值；函数里的只去掉 const。名字不变，别处照用。
+ * 全局的改成不带初始值的普通变量，在入口（mainImage、mainSurface、main）开头赋值；函数里的只去掉 const。名字不变，别处照用。
  * 数组大小、#if 这些真的要写死的地方改写不了，编不过，由调用方退回重新编译。
  */
 import { stripComments } from "./channel-usage";
@@ -44,7 +44,7 @@ interface Declaration {
   to: number;
   /** 改成什么 */
   text: string;
-  /** 全局变量在 mainImage 开头怎么赋值；函数里的没有 */
+  /** 全局变量在入口开头怎么赋值；函数里的没有 */
   assign?: string;
 }
 
@@ -140,7 +140,7 @@ function declarations(code: string): Declaration[] {
   return found.filter((d) => d !== null);
 }
 
-const ENTRY = /\bvoid\s+main(?:Image)?\s*\([^)]*\)\s*\{/g;
+const ENTRY = /\bvoid\s+main(?:Image|Surface)?\s*\([^)]*\)\s*\{/g;
 
 /** 换上 uniform 以后的代码（值从 KNOB_UNIFORM 传，vec4）；改写不了返回 null。只拿来画，行号和原来的对不上 */
 export function knobSource({ before, after, values }: Knob): string | null {
